@@ -1,0 +1,26 @@
+diff --git a/crates/protocol/src/media_start.rs b/crates/protocol/src/media_start.rs
+index 62ba29687..1922ade04 100644
+--- a/crates/protocol/src/media_start.rs
++++ b/crates/protocol/src/media_start.rs
+@@ -443,6 +443,21 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn a_remembered_subtagged_language_matches_the_base_language_on_another_video() {
++        let offered = [MediaSubtitle {
++            id: "sub:en".into(),
++            language: "en".into(),
++            name: "English".into(),
++            auto: false,
++        }];
++        let languages = vec!["en-us".to_owned()];
++        assert_eq!(
++            preselected_subtitles(&offered, &languages, true),
++            ["sub:en"]
++        );
++    }
++
+     /// Off takes nothing whatever is saved; on takes the saved languages the video has, and only
+     /// with none saved its own language: a saved language it lacks is not replaced.
+     #[test]

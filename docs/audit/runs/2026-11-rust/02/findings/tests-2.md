@@ -1,0 +1,10 @@
+# tests-2 [P3] `media_start.rs` tests miss default bitrate, subtitle fallback, and empty-options branches, leaving mutations unguarded
+
+- Where: `crates/protocol/src/media_start.rs`, `audio_kbps`, `own_language`, `MediaDefaults::start`, `media_start::tests`
+- Scope: chunk
+- Category: fake test
+- Failure: Mutating `audio_kbps` to drop `format.default_kbps().or_else(|| choices.first().copied())` (so converting to MP3/M4A/Opus with `audio_kbps: None` omits a bitrate), deleting the non-`-orig` auto-subtitle fallback in `own_language`, changing `offered.first()` to `offered.last()` in `own_language`, or breaking `MediaDefaults::start` on empty `options` leaves all tests in `cargo test -p wirecatch-protocol` passing.
+- Evidence: `docs/audit/runs/2026-11-rust/02/facts.md` (`cargo llvm-cov -p wirecatch-protocol --tests --show-missing-lines`) shows `MediaDefaults::start`'s empty-options fallback and `audio_kbps`'s `None`/default-bitrate fallback (`format.default_kbps().or_else(...)`) are uncovered (0% execution). In `media_start::tests::the_saved_format_and_audio_quality_are_kept_when_offered`, `OutputFormat::Mp3` (`StreamAction::Encode`) is tested only with `audio_kbps: Some(200)` and `OutputFormat::Opus` (`StreamAction::Copy`) only with `audio_kbps: None` (never `Encode` with `None`, and never `Copy` with `Some(kbps)`). In `media_start::tests::switching_on_always_selects_something_a_video_offers`, `own_language` is tested with `auto:en-orig` (never an auto-generated subtitle without `-orig`), and the no-auto fallback (`offered.first()`) is tested only with a single-element slice `[subtitle("sub:fr", "fr", false)]`, making `.first()` indistinguishable from `.last()`.
+- Confidence: certain
+- Fix direction: Add cases to `media_start::tests` covering `Mp3` (`StreamAction::Encode`) with `audio_kbps: None` (expecting `Some(192)`), `Opus` (`StreamAction::Copy`) with `audio_kbps: Some(160)` (expecting `Some(160)`), `own_language` with a non-`-orig` auto subtitle, `own_language` with two human-written subtitles and no auto subtitles, and `MediaDefaults::start(&defaults, &[], &subtitles, true)`.
+- Gate check idea: none

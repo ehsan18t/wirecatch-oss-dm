@@ -1,0 +1,10 @@
+# size-4 [P3] Duplicate `nearest_kbps` logic, unreachable fallback, and unused `Serialize` / `pub` visibility in `media_start.rs`
+
+- Where: `crates/protocol/src/media_start.rs`, `audio_kbps`, `MediaStart`, `preselected_subtitles`
+- Scope: chunk
+- Category: duplicate
+- Failure: `audio_kbps` re-implements `OutputFormat::nearest_kbps` (`choices.iter().copied().min_by_key(|c| c.abs_diff(wanted))`) instead of calling `format.nearest_kbps(wanted)` and includes an unreachable `.or_else(|| choices.first().copied())` fallback (because `OutputFormat::default_kbps()` returns `Some(...)` for every variant whose `kbps_choices()` is non-empty), while `MediaStart` derives `serde::Serialize` with zero serialization callers and `preselected_subtitles` is `pub` with zero callers outside `crates/protocol/src/media_start.rs`, adding roughly 10 lines of redundant/dead code and uncovered branches.
+- Evidence: `crates/protocol/src/app.rs` defines `OutputFormat::nearest_kbps` using `self.kbps_choices().iter().copied().min_by_key(|choice| (choice.abs_diff(wanted), *choice))`, and `OutputFormat::default_kbps` returns `Some(192)` for `Mp3`/`M4a` and `Some(128)` for `Opus`, which is the exact set of variants where `OutputFormat::kbps_choices` is non-empty. Searching the workspace shows zero callers of `preselected_subtitles` outside `crates/protocol/src/media_start.rs` and zero serialization of `MediaStart` anywhere, while `cargo llvm-cov -p wirecatch-protocol --tests --show-missing-lines` confirms the `.or_else(|| choices.first().copied())` expression in `audio_kbps` is uncovered.
+- Confidence: certain
+- Fix direction: Replace the `if let Some(wanted) = saved` branch and `choices.is_empty()` guard in `crates/protocol/src/media_start.rs` (`audio_kbps`) with `format.nearest_kbps(wanted)` and `format.default_kbps()`, drop `Serialize` (and the `use serde::Serialize;` import) from `MediaStart`, and make `preselected_subtitles` private.
+- Gate check idea: Check for `#[derive(Serialize)]` or `#[derive(Deserialize)]` on structs/enums with zero serialization/deserialization callers and non-exported visibility.

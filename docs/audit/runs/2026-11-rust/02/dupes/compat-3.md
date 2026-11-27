@@ -1,0 +1,1 @@
+Duplicate of `tests-1`: same root cause (`AppSettingsPatch` in `crates/protocol/src/app.rs` has `#[ts(export, optional_fields)]` without `#[serde(skip_serializing_if = "Option::is_none")]`, so `Option::None` serializes as JSON `null` while generated `AppSettingsPatch.ts` and `isAppSettingsPatch` reject `null`).

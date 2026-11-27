@@ -1,0 +1,22 @@
+diff --git a/crates/protocol/src/app.rs b/crates/protocol/src/app.rs
+index a04e0d040..e49c260a7 100644
+--- a/crates/protocol/src/app.rs
++++ b/crates/protocol/src/app.rs
+@@ -2554,4 +2554,17 @@ mod tests {
+         // A lossless format has no bit rate to pick.
+         assert!(lossless.iter().all(|f| f.kbps_choices().is_empty()));
+     }
++
++    #[test]
++    fn app_settings_keeps_loading_when_media_format_is_unknown() {
++        let mut future = stored_settings();
++        future["media"] = serde_json::json!({
++            "video": { "format": "av1" },
++            "audio": { "format": "ogg" }
++        });
++        let settings = read_settings(future);
++        assert_eq!(settings.media.video.format, OutputFormat::Original);
++        assert_eq!(settings.media.audio.format, OutputFormat::Original);
++        assert_eq!(settings.theme, Theme::Dark);
++    }
+ }
