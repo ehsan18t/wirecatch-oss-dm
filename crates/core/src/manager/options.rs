@@ -312,20 +312,8 @@ fn format_label(format: OutputFormat) -> &'static str {
     }
 }
 
-const ALL_FORMATS: [OutputFormat; 9] = [
-    OutputFormat::Original,
-    OutputFormat::Mp4,
-    OutputFormat::Mkv,
-    OutputFormat::Webm,
-    OutputFormat::Mp3,
-    OutputFormat::M4a,
-    OutputFormat::Opus,
-    OutputFormat::Flac,
-    OutputFormat::Wav,
-];
-
 fn format_choices(keep: fn(OutputFormat) -> bool) -> Vec<OptionChoice> {
-    ALL_FORMATS
+    OutputFormat::ALL
         .into_iter()
         .filter(|&f| keep(f))
         .map(|f| OptionChoice {

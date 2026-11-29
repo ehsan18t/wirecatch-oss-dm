@@ -117,3 +117,12 @@ test('a branded id is checked as the value it brands, and a type naming it uses 
   assert.equal(guards.isRow({ id: 3, ids: [4] }), true);
   assert.equal(guards.isRow({ id: 3, ids: ['4'] }), false);
 });
+
+test('a branded number that is not an id may be below 0', async () => {
+  const { guards } = await guardsFor({ UnixMillis: 'number & { readonly __brand: "UnixMillis" }' });
+  assert.equal(guards.isUnixMillis(-1000), true);
+  assert.equal(guards.isUnixMillis(0), true);
+  for (const notOne of [1.5, Number.NaN, 2 ** 53, '3']) {
+    assert.equal(guards.isUnixMillis(notOne), false, String(notOne));
+  }
+});

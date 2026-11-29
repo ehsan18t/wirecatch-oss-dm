@@ -1,22 +1,18 @@
 //! How a queue adds new downloads: manually, or automatically by its rules (D72.2, D72.6, D72.10). The core alone matches rules (`wirecatch-queues`); the windows send rules and show the answers.
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use crate::QueueId;
 use crate::app::Category;
 
-crate::exported::exported_consts! {
-    /// Most rules of one kind in one queue.
-    pub const MAX_RULES_PER_KIND: usize = 200;
-    /// Most characters in one rule as the person writes it.
-    pub const MAX_RULE_CHARS: usize = 256;
-}
+/// Most rules of one kind in one queue.
+pub const MAX_RULES_PER_KIND: usize = 200;
+/// Most characters in one rule as the person writes it.
+pub const MAX_RULE_CHARS: usize = 256;
 
 /// Whether a queue holds only the downloads the person adds to it, or also new downloads its rules match.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-#[ts(export)]
 pub enum AddDownloads {
     #[default]
     Manual,
@@ -24,8 +20,7 @@ pub enum AddDownloads {
 }
 
 /// An auto queue's rules, by kind; a new download goes to the first rule that applies, in the order of the fields (D72.3, D72.6).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueRules {
     /// Off, the queue rules nothing and keeps its rules for when it is on again (D72.4).
     pub enabled: bool,
@@ -41,9 +36,8 @@ pub struct QueueRules {
     pub protocols: Vec<LinkProtocol>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum NameSyntax {
     /// `*` for any characters and `?` for one, matching the whole name, ignoring case.
     #[default]
@@ -53,9 +47,8 @@ pub enum NameSyntax {
 }
 
 /// A link's protocol, as a rule names it; FTP covers FTPS.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum LinkProtocol {
     Http,
     Https,
@@ -63,9 +56,8 @@ pub enum LinkProtocol {
 }
 
 /// Why a download is in its queue (D72.3, D72.8).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "rule", rename_all = "snake_case")]
-#[ts(export)]
 pub enum QueueReason {
     /// The person picked the queue, when adding the download or by moving it.
     Picked,
@@ -78,9 +70,8 @@ pub enum QueueReason {
 }
 
 /// The one rule that sent a download to its queue, as the person wrote it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
-#[ts(export)]
 pub enum Rule {
     Site(String),
     FileName(String),
@@ -90,16 +81,14 @@ pub enum Rule {
 }
 
 /// A link to try against the rules, for Try a link (D72.5, D72.7).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkTrial {
     pub url: String,
     /// One queue's rules as its editor has them, tried in its place before they are saved; `None` tries the saved rules.
     pub draft: Option<DraftRules>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DraftRules {
     /// `None` for a queue not made yet, tried after every saved queue.
     pub queue: Option<QueueId>,
@@ -107,15 +96,13 @@ pub struct DraftRules {
 }
 
 /// What the rules make of a link: the rule that matches it, and a switched-off queue that would have matched it instead. A queue of `None` is the queue being made.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LinkMatch {
     pub matched: Option<RuleMatch>,
     pub switched_off: Option<RuleMatch>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleMatch {
     pub queue: Option<QueueId>,
     pub rule: Rule,
