@@ -82,7 +82,8 @@ impl Progress {
     /// The try a connection is making again after it failed or dropped, while no new data has
     /// arrived since on any connection; `None` while data flows.
     pub fn retry(&self) -> Option<Retry> {
-        let attempt = self.retry.load(Ordering::Relaxed);
+        // Pairs with `retrying`'s release: a reader that sees the try also sees its `of`.
+        let attempt = self.retry.load(Ordering::Acquire);
         // Another connection still receiving clears the try only with its next chunk.
         (attempt > 0 && self.connections() == 0).then(|| Retry {
             attempt,
@@ -92,7 +93,7 @@ impl Progress {
 
     pub(crate) fn retrying(&self, attempt: u32, of: u32) {
         self.retries.store(of, Ordering::Relaxed);
-        self.retry.fetch_max(attempt, Ordering::Relaxed);
+        self.retry.fetch_max(attempt, Ordering::Release);
     }
 
     /// The name the file is saved under, once decided.
