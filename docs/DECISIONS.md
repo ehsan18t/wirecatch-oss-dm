@@ -1953,3 +1953,10 @@ Decided with the maintainer on 2026-11-27. It amends D31, D79 and D81.2.
 1. `crates/media-formats` (`wirecatch-media-formats`, unpublished, depending on serde only) holds the codec and container policy that was `wirecatch-streams`' `codec` module: the video and audio codecs, the containers, reading RFC 6381 codec names, the subtitle check DASH uses, and the containers, encoders and muxers ffmpeg is given. `wirecatch-streams`, `wirecatch-media` and `wirecatch-records` depend on it.
 2. `wirecatch-records` takes the codec and container names a media job saves from it, no longer from `wirecatch-streams`, so the saved-data crates (records, the store, settings) do not build the stream downloader. The serialized names are unchanged.
 3. Rejected: moving the policy into `wirecatch-records`, which would make the crate of saved data own ffmpeg's muxer rules and give `wirecatch-streams` a dependency on `wirecatch-protocol` through it.
+
+### D294. Starting over where the part file is gone takes the part file first
+
+Decided on 2026-11-29. It amends D154.2.
+
+1. A download into a folder that starts over at a name with a resume file but no part file creates the part file there (`create_new`) and takes its lock before it deletes the resume file, and sizes it only after. Of two runs that found the name this way, the second's create fails and it looks again past the name, so neither empties nor shares the other's part file.
+2. The new part file stays empty until the resume file is gone, so its zeros are still never counted as downloaded. When the resume file cannot be deleted, or the part file cannot be sized, the new part file is deleted again and the run ends.

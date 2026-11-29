@@ -5,6 +5,7 @@
 //! file system work (folders, the resume file, the part file), which blocks and
 //! so runs on the blocking pool.
 
+use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -134,7 +135,7 @@ impl Destination {
         min_split: u64,
         abandoned: &Abandoned,
     ) -> Result<Prepared> {
-        let plan = match self {
+        let plan = match &self {
             Self::Exact(path, existing) => {
                 if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
                     std::fs::create_dir_all(parent).context(IoAction::CreateFolder, parent)?;
@@ -143,11 +144,11 @@ impl Destination {
                     ExistingFile::Refuse => Finish::Refuse,
                     _ => Finish::Replace,
                 };
-                let (target, resume) = plan_exact(path, finish, saved_url, file)?;
+                let (target, resume) = plan_exact(path.clone(), finish, saved_url, file)?;
                 Plan::Planned(target, resume.map(Box::new))
             }
             Self::InFolder { dir, name } => {
-                std::fs::create_dir_all(&dir).context(IoAction::CreateFolder, &dir)?;
+                std::fs::create_dir_all(dir).context(IoAction::CreateFolder, dir)?;
                 plan_in_folder(dir, name, saved_url, file)?
             }
         };
@@ -181,19 +182,19 @@ impl Destination {
                 }
                 target
             }
+            Plan::Claim(target) => match claim(target, file.total)? {
+                Some(target) => target,
+                // Another run took the name first: look again, past it.
+                None => return self.prepare(saved_url, file, min_split, abandoned),
+            },
             Plan::FreeName { dir, name } => {
                 let (path, part, lock) = naming::create_free_part(&dir, &name)
                     .context(IoAction::CreateFile, &dir.join(&name))?;
                 let mut target = self::target(path, Finish::FreeName { dir, name });
                 target.lock = lock;
-                if let Err(e) = storage::size_part(&target.part, &part, file.total) {
-                    drop(part);
-                    target.lock = PartLock::default();
-                    // Nothing was downloaded under the name: give it back.
-                    discard(&target.part);
-                    return Err(e).context(IoAction::CreateFile, &target.part);
-                }
-                target
+                let sized = storage::size_part(&target.part, &part, file.total)
+                    .context(IoAction::CreateFile, &target.part);
+                ready_or_given_back(target, part, sized)?
             }
         };
         target.hide();
@@ -292,6 +293,8 @@ enum Plan {
     /// These files, continuing the earlier run when there is a resume state
     /// (boxed: it is most of the plan's size and rarely there).
     Planned(Target, Option<Box<ResumeState>>),
+    /// A name whose part file is gone, started over there ([`claim`]).
+    Claim(Target),
     /// The first free name of `name` in `dir` ([`naming::create_free_part`]).
     FreeName { dir: PathBuf, name: String },
 }
@@ -300,14 +303,14 @@ enum Plan {
 /// number of it, continued or started over; else what a run left that nothing
 /// can continue; else the first free name. A run still going is not an earlier
 /// one, and another link's partial file is that link's: both keep their files.
-fn plan_in_folder(dir: PathBuf, name: String, url: &str, file: &Described) -> Result<Plan> {
+fn plan_in_folder(dir: &Path, name: &str, url: &str, file: &Described) -> Result<Plan> {
     let found = {
-        let mut names = naming::candidates(&dir, &name);
+        let mut names = naming::candidates(dir, name);
         let mut free_in_a_row = 0;
         loop {
             let finish = Finish::FreeName {
-                dir: dir.clone(),
-                name: name.clone(),
+                dir: dir.to_path_buf(),
+                name: name.to_owned(),
             };
             match look_at_name(target(names.next_name(), finish), url, file)? {
                 Look::Take(plan) => break Some(plan),
@@ -317,7 +320,10 @@ fn plan_in_folder(dir: PathBuf, name: String, url: &str, file: &Described) -> Re
             }
         }
     };
-    Ok(found.unwrap_or(Plan::FreeName { dir, name }))
+    Ok(found.unwrap_or_else(|| Plan::FreeName {
+        dir: dir.to_path_buf(),
+        name: name.to_owned(),
+    }))
 }
 
 /// How many free names a look for an earlier run goes on past: the file that made an earlier run take a number may have been moved since. Bounded, so a run further along than this starts anew.
@@ -332,17 +338,33 @@ enum Look {
 }
 
 fn look_at_name(mut candidate: Target, url: &str, file: &Described) -> Result<Look> {
-    let finished = candidate.file.exists();
-    let Some(saved) = saved_state(&candidate.state)? else {
-        return Ok(look_past_lost_state(candidate, finished));
-    };
-    if finished || !same_download(&saved.url, url) {
+    if candidate.file.exists() {
         return Ok(Look::Occupied);
     }
-    let Some(lock) = PartLock::open(&candidate.part) else {
-        return Ok(Look::Occupied);
+    let Some(saved) = saved_state(&candidate.state)? else {
+        return Ok(look_past_lost_state(candidate));
     };
-    candidate.lock = lock;
+    if !same_download(&saved.url, url) {
+        return Ok(Look::Occupied);
+    }
+    // Not `metadata`: a link to nothing reads as missing, and `create_new` would never take its name.
+    match std::fs::symlink_metadata(&candidate.part) {
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Ok(Look::Take(Plan::Claim(candidate)));
+        }
+        Err(e) => return Err(e).context(IoAction::OpenFile, &candidate.part),
+    }
+    candidate.lock = match storage::open_for_write(&candidate.part) {
+        Ok(part) => match PartLock::hold(part) {
+            Some(lock) => lock,
+            None => return Ok(Look::Occupied),
+        },
+        // Gone since the look, or a link to nothing: not this run's to start over unlocked.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Look::Occupied),
+        // Held by another program: D154.1 decides at the run's first save.
+        Err(_) => PartLock::default(),
+    };
     if continues(&saved, url, &candidate, file)? {
         return Ok(Look::Take(Plan::Planned(candidate, Some(Box::new(saved)))));
     }
@@ -355,10 +377,7 @@ fn look_at_name(mut candidate: Target, url: &str, file: &Described) -> Result<Lo
 /// A name whose resume file is missing or unreadable. A part file there that no
 /// run holds can never be continued, so it is taken over; without a real lock
 /// (a file system that has none) it may be a run's that has yet to save.
-fn look_past_lost_state(mut candidate: Target, finished: bool) -> Look {
-    if finished {
-        return Look::Occupied;
-    }
+fn look_past_lost_state(mut candidate: Target) -> Look {
     let part_exists = match std::fs::symlink_metadata(&candidate.part) {
         Ok(_) => true,
         Err(e) if e.kind() == io::ErrorKind::NotFound => false,
@@ -367,7 +386,7 @@ fn look_past_lost_state(mut candidate: Target, finished: bool) -> Look {
     };
     if !part_exists {
         return if std::fs::symlink_metadata(&candidate.state).is_ok() {
-            Look::Take(Plan::Planned(candidate, None))
+            Look::Take(Plan::Claim(candidate))
         } else {
             Look::Free
         };
@@ -410,6 +429,42 @@ fn part_len(path: &Path) -> Result<Option<u64>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).context(IoAction::OpenFile, path),
     }
+}
+
+/// Starts over at a name whose part file is gone. The part file is created (`create_new`) and held before the old resume file is deleted, so of two runs that found the name this way only one takes it. `None` when another run took it first.
+fn claim(mut target: Target, total: Option<u64>) -> Result<Option<Target>> {
+    let created =
+        storage::created_hidden(OpenOptions::new().write(true).create_new(true)).open(&target.part);
+    let part = match created {
+        Ok(part) => part,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(None),
+        Err(e) => return Err(e).context(IoAction::CreateFile, &target.part),
+    };
+    match part.try_clone().map(PartLock::hold) {
+        Ok(Some(lock)) => target.lock = lock,
+        // Another run took the new, empty file for one left behind, and has it now.
+        Ok(None) => return Ok(None),
+        Err(e) => {
+            let failed = Err(e).context(IoAction::CreateFile, &target.part);
+            return ready_or_given_back(target, part, failed).map(Some);
+        }
+    }
+    let ready = remove_resume_file(&target.state).and_then(|()| {
+        storage::size_part(&target.part, &part, total).context(IoAction::CreateFile, &target.part)
+    });
+    ready_or_given_back(target, part, ready).map(Some)
+}
+
+/// `target` once `ready` is; else its part file, which holds nothing downloaded, is deleted, so the name is free again.
+fn ready_or_given_back(mut target: Target, part: File, ready: Result<()>) -> Result<Target> {
+    if let Err(e) = ready {
+        drop(part);
+        // Deleted while still locked: once the lock goes, another run could take the file over.
+        discard(&target.part);
+        target.lock = PartLock::default();
+        return Err(e);
+    }
+    Ok(target)
 }
 
 fn remove_resume_file(path: &Path) -> Result<()> {
@@ -741,18 +796,182 @@ mod tests {
     #[test]
     fn a_damaged_resume_file_is_logged_and_starts_over() {
         let dir = wirecatch_test_support::private_dir("damaged-state").unwrap();
-        let state = crate::naming::partial_path(&dir.join("f.bin"), crate::STATE_EXT);
-        std::fs::write(&state, b"not a resume file").unwrap();
+        let (part, state) = naming::part_paths(&dir.join("f.bin"));
+        leave_resume_file(&state, None);
+        std::fs::write(&part, b"old").unwrap();
         let (logs, _capturing) = wirecatch_test_support::logs::Logs::capture();
-        assert!(saved_state(&state).unwrap().is_none());
-        let events = logs.events();
+        let abandonment = Abandonment::new();
+        let prepared = in_folder(&dir)
+            .prepare("https://a/f.bin", &ten_bytes(), 1, &abandonment.flag())
+            .unwrap();
         assert!(
-            events
+            logs.events()
                 .iter()
                 .any(|e| e.message == "the resume file cannot be used; starting over"),
             "{}",
             logs.text()
         );
+        assert!(!prepared.resumed);
+        assert_eq!(prepared.target.file, dir.join("f.bin"));
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), 10);
+        assert!(!state.exists());
+        drop(prepared);
+        dir.remove().unwrap();
+    }
+
+    /// A part file without its resume file that no run holds can never be continued, so the name is taken over; one a run holds is that run's.
+    #[test]
+    fn a_part_file_without_its_resume_file_is_taken_over_unless_a_run_holds_it() {
+        let dir = wirecatch_test_support::private_dir("orphaned-part").unwrap();
+        let (part, _) = naming::part_paths(&dir.join("f.bin"));
+        std::fs::write(&part, b"old").unwrap();
+        let abandonment = Abandonment::new();
+        let held = PartLock::open(&part).unwrap();
+        assert!(held.is_held(), "this file system locks files");
+        let beside = in_folder(&dir)
+            .prepare("https://a/f.bin", &ten_bytes(), 1, &abandonment.flag())
+            .unwrap();
+        assert_eq!(beside.target.file, dir.join("f (1).bin"));
+        assert_eq!(std::fs::read(&part).unwrap(), b"old");
+        drop((held, beside));
+        let over = in_folder(&dir)
+            .prepare("https://a/f.bin", &ten_bytes(), 1, &abandonment.flag())
+            .unwrap();
+        assert!(!over.resumed);
+        assert_eq!(over.target.file, dir.join("f.bin"));
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), 10);
+        drop(over);
+        dir.remove().unwrap();
+    }
+
+    /// A finished file keeps its name whatever lies beside it, even a resume file that cannot be read.
+    #[test]
+    fn a_finished_file_beside_a_resume_file_keeps_its_name() {
+        let dir = wirecatch_test_support::private_dir("finished-beside-state").unwrap();
+        let path = dir.join("f.bin");
+        let (_, state) = naming::part_paths(&path);
+        std::fs::write(&path, b"finished").unwrap();
+        let abandonment = Abandonment::new();
+        let unreadable = |state: &Path| std::fs::create_dir(state).unwrap();
+        for leave in [|state: &Path| leave_resume_file(state, None), unreadable] {
+            leave(&state);
+            let prepared = in_folder(&dir)
+                .prepare("https://a/f.bin", &ten_bytes(), 1, &abandonment.flag())
+                .unwrap();
+            assert_eq!(prepared.target.file, dir.join("f (1).bin"));
+            assert_eq!(std::fs::read(&path).unwrap(), b"finished");
+            assert!(state.exists());
+            drop(prepared);
+            let (part, _) = naming::part_paths(&dir.join("f (1).bin"));
+            std::fs::remove_file(part).unwrap();
+            if state.is_file() {
+                std::fs::remove_file(&state).unwrap();
+            }
+        }
+        dir.remove().unwrap();
+    }
+
+    /// A part file whose size cannot be read proves nothing about its data: the run ends and keeps the files (D154.1).
+    #[cfg(unix)]
+    #[test]
+    fn a_part_file_that_cannot_be_read_ends_the_run_and_keeps_the_resume_file() {
+        let dir = wirecatch_test_support::private_dir("unreadable-part").unwrap();
+        let (part, state) = naming::part_paths(&dir.join("f.bin"));
+        leave_resume_file(&state, Some("https://a/f.bin"));
+        // A link to itself, whose size no system can read (`ELOOP`).
+        std::os::unix::fs::symlink(&part, &part).unwrap();
+        let abandonment = Abandonment::new();
+        let error = in_folder(&dir)
+            .prepare("https://a/f.bin", &ten_bytes(), 1, &abandonment.flag())
+            .err()
+            .expect("a size that could not be read is not a missing file");
+        assert!(
+            matches!(
+                error,
+                Error::Io {
+                    action: IoAction::OpenFile,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        assert!(state.is_file());
+        dir.remove().unwrap();
+    }
+
+    /// What a run left at a name: a resume file of `url`, or a damaged one.
+    fn leave_resume_file(state: &Path, url: Option<&str>) {
+        let Some(url) = url else {
+            std::fs::write(state, b"not a resume file").unwrap();
+            return;
+        };
+        let file = ten_bytes();
+        let remaining = vec![crate::segment::ByteRange { start: 0, end: 10 }];
+        ResumeState::new(url, file.total, file.ranged, &file.validators, remaining)
+            .save(state, &Abandonment::new().flag())
+            .unwrap();
+    }
+
+    /// Two runs into one folder find a resume file without its part file, and the second takes the name while the first is between its look and its start: the first takes another name and leaves the second's data alone.
+    #[test]
+    fn runs_that_find_a_resume_file_without_its_part_file_never_share_it() {
+        const SECOND_RUN: &[u8; 10] = b"second run";
+        let dir = wirecatch_test_support::private_dir("prepare-lost-part").unwrap();
+        let url = "https://a/f.bin";
+        let (_, state) = naming::part_paths(&dir.join("f.bin"));
+        for (left, second_url) in [(Some(url), url), (None, "https://b/f.bin")] {
+            leave_resume_file(&state, left);
+            let (sent, second) = std::sync::mpsc::channel();
+            let folder = dir.to_path_buf();
+            let first = Abandonment::new();
+            first.flag().at_slow_step(move || {
+                let live = Abandonment::new();
+                let second = in_folder(&folder)
+                    .prepare(second_url, &ten_bytes(), 1, &live.flag())
+                    .unwrap();
+                let part = storage::open_for_write(&second.target.part).unwrap();
+                storage::write_all_at(&part, SECOND_RUN, 0).unwrap();
+                sent.send(second).unwrap();
+            });
+            let first = in_folder(&dir)
+                .prepare(url, &ten_bytes(), 1, &first.flag())
+                .unwrap();
+            let second = second.recv().unwrap();
+            assert_eq!(second.target.file, dir.join("f.bin"), "{left:?}");
+            assert_eq!(first.target.file, dir.join("f (1).bin"), "{left:?}");
+            assert_eq!(std::fs::read(&second.target.part).unwrap(), SECOND_RUN);
+            drop((first, second));
+            for name in wirecatch_test_support::files_in(&dir) {
+                std::fs::remove_file(dir.join(name)).unwrap();
+            }
+        }
+        dir.remove().unwrap();
+    }
+
+    /// A link where the part file should be, to a file that is gone (an unplugged drive): the name is passed over, and the link is left as it is.
+    #[test]
+    fn a_part_file_link_to_nothing_is_passed_over() {
+        let dir = wirecatch_test_support::private_dir("dangling-part").unwrap();
+        let url = "https://a/f.bin";
+        let (part, state) = naming::part_paths(&dir.join("f.bin"));
+        leave_resume_file(&state, Some(url));
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(dir.join("gone"), &part);
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(dir.join("gone"), &part);
+        if linked.is_err() {
+            // Windows makes links only with Developer Mode or as an administrator.
+            dir.remove().unwrap();
+            return;
+        }
+        let abandonment = Abandonment::new();
+        let prepared = in_folder(&dir)
+            .prepare(url, &ten_bytes(), 1, &abandonment.flag())
+            .unwrap();
+        assert_eq!(prepared.target.file, dir.join("f (1).bin"));
+        assert!(std::fs::symlink_metadata(&part).unwrap().is_symlink());
+        assert!(state.is_file());
+        drop(prepared);
         dir.remove().unwrap();
     }
 
