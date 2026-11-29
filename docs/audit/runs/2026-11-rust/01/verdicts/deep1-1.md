@@ -1,5 +1,0 @@
-# deep1-1: confirmed
-
-- Reason: In `crates/engine/src/storage.rs`, `create_part` opens `path` with `OpenOptions::new().create(true).write(true).truncate(true)` (creating a 0-byte hidden `.wcpart` file when none exists) and returns `size_part(path, &file, total)` directly without removing `path` if `size_part` fails (for example `io::ErrorKind::StorageFull` when `free < len` or `reserve` failing with `ENOSPC`, `EDQUOT`, or `InvalidInput`). In `crates/engine/src/target.rs`, `Destination::prepare` under `Plan::Planned(mut target, None)` calls `remove_resume_file(&target.state)?` and then `storage::create_part(&target.part, file.total).context(IoAction::CreateFile, &target.part)?` without deleting `&target.part` on failure, leaving an orphaned 0-byte hidden `.wcpart` file behind (unlike `Plan::FreeName`, which drops the handle and `target.lock` and calls `discard(&target.part)` when `storage::size_part` fails).
-- Proof: Verified directly by reading `crates/engine/src/storage.rs` (`create_part`, `size_part`, `reserve`) and `crates/engine/src/target.rs` (`Destination::prepare`, `plan_exact`, `discard`). No `.patch` proof is required for P3.
-- Also here:

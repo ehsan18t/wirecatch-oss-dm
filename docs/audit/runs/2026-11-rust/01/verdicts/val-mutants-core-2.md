@@ -1,5 +1,0 @@
-# val-mutants-core-2: confirmed
-
-- Reason: In `crates/engine/src/progress.rs`, `progress::tests` only tests retry and connection counters and never calls `Progress::file_name` or `Progress::total`. Across `crates/engine/tests/`, `progress.file_name()` is only polled via `.is_none()` in `tests/download.rs` (`pause_once_answered`) and asserted `None` on an early 404 failure (`progress_path_stays_unset_when_the_first_request_fails`), so its string value when set is never checked; and `progress.total()` is only asserted after completion in `tests/ftp.rs` (`the_size_from_the_transfer_reply_is_used_without_size_support`), never before `Progress::start` or for an unknown-length download where `None` is expected.
-- Proof: Verified directly by reading `crates/engine/src/progress.rs`, `crates/engine/tests/download.rs`, `crates/engine/tests/ftp.rs`, and `crates/engine/tests/server_names.rs`, and searching `crates/engine/` for `.file_name()` and `.total()`. No `.patch` proof is required for P3.
-- Also here:
