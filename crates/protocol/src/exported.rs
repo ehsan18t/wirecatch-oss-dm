@@ -134,7 +134,7 @@ macro_rules! enum_lists {
     };
 }
 
-enum_lists!(Accent, Theme, FixAction);
+enum_lists!(Accent, FixAction);
 
 #[cfg(test)]
 impl Exported for crate::QueueId {

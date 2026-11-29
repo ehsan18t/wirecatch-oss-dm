@@ -1567,8 +1567,6 @@ crate::exported::exported_consts! {
     /// The most height a download window takes, in logical pixels, however much it shows: past
     /// it the window's body scrolls, so opening a folded group never makes a towering window.
     pub const DOWNLOAD_WINDOW_MAX_HEIGHT: u32 = 680;
-    /// Every [`Theme`], in the order settings offer them.
-    pub const THEMES: &[Theme] = &[Theme::System, Theme::Light, Theme::Dark];
     /// The fixes that trying the download again can carry out, so a notification and the
     /// download complete window offer Try again for them (D52). The others need the person's
     /// answer first: a fresh link, another folder, or keeping the original.
@@ -2218,21 +2216,6 @@ pub enum Question {
     FileType(FileTypeQuestion),
 }
 
-impl Question {
-    /// The question's id, which stays the same from one step to the next.
-    #[must_use]
-    pub fn id(&self) -> QuestionId {
-        match self {
-            Question::Capture(capture) => capture.id,
-            Question::Reading(reading) => reading.id,
-            Question::Choice(choice) => choice.id,
-            Question::Addon(page) => page.id,
-            Question::FileExists(question) => question.id,
-            Question::FileType(question) => question.id,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2288,7 +2271,6 @@ mod tests {
             serde_json::to_value(&reading).unwrap(),
             serde_json::json!({"kind": "reading", "data": {"id": 7, "url": "https://videos.example/a"}})
         );
-        assert_eq!(reading.id(), QuestionId(7));
     }
 
     // A patch tells "unchanged" (missing) from "set to nothing" (null), and refuses a name it
@@ -2484,7 +2466,6 @@ mod tests {
             (Theme::Light, "light"),
             (Theme::Dark, "dark"),
         ];
-        assert_eq!(THEMES, themes.map(|(theme, _)| theme));
         for (theme, word) in themes {
             assert_eq!(serde_json::to_value(theme).unwrap(), word);
         }

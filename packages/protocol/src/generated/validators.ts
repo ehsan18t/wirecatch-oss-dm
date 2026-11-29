@@ -1668,7 +1668,6 @@ export function isReveal(value: unknown): value is Reveal {
     isRecord(value1) &&
     (isQueueId(value1['queue']) || value1['queue'] === null) &&
     isArrayOf(value1['ids'], isDownloadId) &&
-    (value1['browser_settings'] === undefined || typeof value1['browser_settings'] === 'boolean') &&
     (value1['proxy_settings'] === undefined || typeof value1['proxy_settings'] === 'boolean') &&
     (value1['details'] === undefined || typeof value1['details'] === 'boolean'))(value);
 }

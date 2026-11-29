@@ -424,9 +424,6 @@ impl MainWindow {
     /// Shows `reveal`'s downloads selected in their queue, the first in view and its details open
     /// when asked, or in every download when the queue is gone (D98); or the settings page it names.
     fn reveal(&mut self, reveal: &Reveal, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if reveal.browser_settings {
-            return self.open_settings(settings::Page::Browser, window, cx);
-        }
         if reveal.proxy_settings {
             return self.open_settings(settings::Page::Network, window, cx);
         }

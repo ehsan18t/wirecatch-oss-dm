@@ -36,9 +36,8 @@ crate::exported::exported_consts! {
 }
 
 /// What the main window shows when it comes to the front for someone: downloads it selects and
-/// scrolls to, because the person clicked a notification about them (D52), the browser
-/// settings, for the extension's settings button (D61), or the proxy settings, for a progress
-/// window's fix of a proxy error (D71).
+/// scrolls to, because the person clicked a notification about them (D52), or the proxy
+/// settings, for a progress window's fix of a proxy error (D71).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Reveal {
@@ -47,10 +46,6 @@ pub struct Reveal {
     pub queue: Option<QueueId>,
     /// The downloads, the one to scroll to first.
     pub ids: Vec<DownloadId>,
-    /// Show the browser settings instead of downloads.
-    #[serde(default)]
-    #[ts(optional, as = "Option<bool>")]
-    pub browser_settings: bool,
     /// Show the proxy settings instead of downloads.
     #[serde(default)]
     #[ts(optional, as = "Option<bool>")]
@@ -62,25 +57,12 @@ pub struct Reveal {
 }
 
 impl Reveal {
-    /// The browser settings, for the extension's settings button (D61).
-    #[must_use]
-    pub fn browser_settings() -> Self {
-        Self {
-            queue: None,
-            ids: Vec::new(),
-            browser_settings: true,
-            proxy_settings: false,
-            details: false,
-        }
-    }
-
     /// Download `id` with its details open, for a progress window's Change queue (D73.4).
     #[must_use]
     pub fn details(id: DownloadId) -> Self {
         Self {
             queue: None,
             ids: vec![id],
-            browser_settings: false,
             proxy_settings: false,
             details: true,
         }
@@ -92,7 +74,6 @@ impl Reveal {
         Self {
             queue: None,
             ids: Vec::new(),
-            browser_settings: false,
             proxy_settings: true,
             details: false,
         }
