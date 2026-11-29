@@ -89,3 +89,26 @@ impl UnixMillis {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::UnixMillis;
+
+    #[test]
+    fn moments_add_and_subtract_without_overflowing() {
+        let start = UnixMillis(1_000);
+        assert_eq!(
+            start.saturating_add(Duration::from_millis(500)),
+            UnixMillis(1_500)
+        );
+        assert_eq!(start.saturating_add(Duration::MAX), UnixMillis(i64::MAX));
+        assert_eq!(UnixMillis(1_500).since(start), Duration::from_millis(500));
+        assert_eq!(start.since(UnixMillis(1_500)), Duration::ZERO, "not later");
+        assert_eq!(
+            UnixMillis(i64::MAX).since(UnixMillis(i64::MIN)),
+            Duration::from_millis(u64::try_from(i64::MAX).unwrap())
+        );
+    }
+}

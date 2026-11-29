@@ -1,0 +1,10 @@
+# correctness-1 [P0] ProxyServerSettings::kind uses known_or_default, silently downgrading unknown or malformed proxy kinds to cleartext HTTP
+
+- Where: `crates/protocol/src/proxy.rs`, `ProxyServerSettings::kind`, `ProxyKind`, and `ProxyServerDraft` (using `crates/protocol/src/app.rs`, `known_or_default::deserialize`)
+- Scope: chunk
+- Category: bug
+- Failure: Deserializing `ProxyServerSettings` (during `SettingsFile` import, `ProxyServerDraft` parsing, or reading `proxy_servers` from SQLite) with an unknown, future, or mistyped `kind` such as `"socks5_tls"`, `"socks4"`, `"socks"`, or a non-string value like `123` silently coerces `kind` to `ProxyKind::Http` instead of failing deserialization. This downgrades encrypted or SOCKS5 proxy settings to cleartext HTTP (exposing proxy credentials and traffic unencrypted) and defeats strict validation on `ProxyServerDraft`.
+- Evidence: `ProxyServerSettings::kind` is annotated with `#[serde(default, with = "known_or_default")]` and `ProxyKind` derives `Default` with `#[default] Http`. `known_or_default::deserialize` uses `#[serde(untagged)] enum Stored<T> { Known(T), Unknown(serde::de::IgnoredAny) }`, so any JSON value that fails `ProxyKind::deserialize` matches `Unknown` and returns `ProxyKind::Http`. In `crates/settings/src/proxy.rs`, `validate_settings_file` and `check_server` do not validate `kind`, and `crates/settings/src/settings_file.rs::parse` deserializes `SettingsFile` directly with `serde_json::from_value`. Even `ProxyServerDraft` (which carries `#[serde(deny_unknown_fields)]` to catch typos) silently accepts invalid `kind` values as `ProxyKind::Http`.
+- Confidence: certain
+- Fix direction: Remove `known_or_default` from `ProxyServerSettings::kind` so unknown or malformed proxy kinds fail deserialization cleanly (or, if forward compatibility for saved settings is needed, store an explicit disabled/unknown variant rather than cleartext `ProxyKind::Http`).
+- Gate check idea: Flag `with = "known_or_default"` on enums whose `Default` variant lowers transport security, authentication, or access-control guarantees.

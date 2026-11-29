@@ -107,3 +107,58 @@ pub struct RuleMatch {
     pub queue: Option<QueueId>,
     pub rule: Rule,
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// The store keeps these as written here, so a change of shape loses saved queues and reasons.
+    #[test]
+    fn rules_and_reasons_keep_their_saved_shape() {
+        let auto = AddDownloads::Auto(QueueRules {
+            enabled: true,
+            sites: vec!["example.com".into()],
+            ..QueueRules::default()
+        });
+        let written = serde_json::to_value(&auto).unwrap();
+        assert_eq!(written["kind"], "auto");
+        assert_eq!(written["sites"], json!(["example.com"]));
+        assert_eq!(
+            serde_json::from_value::<AddDownloads>(written).unwrap(),
+            auto
+        );
+        assert_eq!(
+            serde_json::to_value(AddDownloads::Manual).unwrap(),
+            json!({ "kind": "manual" })
+        );
+
+        let reasons = [
+            (QueueReason::Picked, json!({ "kind": "picked" })),
+            (
+                QueueReason::Matched(Rule::Site("example.com".into())),
+                json!({ "kind": "matched", "rule": { "kind": "site", "value": "example.com" } }),
+            ),
+            (
+                QueueReason::Matched(Rule::Protocol(LinkProtocol::Ftp)),
+                json!({ "kind": "matched", "rule": { "kind": "protocol", "value": "ftp" } }),
+            ),
+            (
+                QueueReason::BrowserQueue,
+                json!({ "kind": "browser_queue" }),
+            ),
+            (
+                QueueReason::DefaultQueue,
+                json!({ "kind": "default_queue" }),
+            ),
+        ];
+        for (reason, shape) in reasons {
+            assert_eq!(serde_json::to_value(&reason).unwrap(), shape);
+            assert_eq!(
+                serde_json::from_value::<QueueReason>(shape).unwrap(),
+                reason
+            );
+        }
+    }
+}
