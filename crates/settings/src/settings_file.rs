@@ -525,6 +525,39 @@ mod tests {
         assert!(matches!(err, SettingsFileError::Invalid(_)), "{err}");
     }
 
+    /// A proxy of a kind this build does not know, or of none, is refused rather than read as HTTP.
+    #[test]
+    fn a_proxy_of_an_unknown_kind_is_refused() {
+        let exported = export(
+            &default_settings(),
+            &[default_queue()],
+            &[],
+            &folders(),
+            UnixMillis(42),
+        );
+        let mut profile = serde_json::to_value(&exported).unwrap();
+        let proxy = serde_json::json!({
+            "id": 7,
+            "settings": { "name": "Office", "kind": "socks5", "host": "10.0.0.5", "port": 1080, "user": "alice" }
+        });
+        profile["proxy_servers"] = serde_json::json!([proxy]);
+        assert!(parse(&serde_json::to_vec(&profile).unwrap()).is_ok());
+        for kind in [Some("socks4"), None] {
+            let settings = &mut profile["proxy_servers"][0]["settings"];
+            if let Some(kind) = kind {
+                settings["kind"] = kind.into();
+            } else {
+                let removed = settings.as_object_mut().unwrap().remove("kind");
+                assert!(removed.is_some());
+            }
+            let err = parse(&serde_json::to_vec(&profile).unwrap()).unwrap_err();
+            assert!(
+                matches!(err, SettingsFileError::Invalid(_)),
+                "{kind:?}: {err}"
+            );
+        }
+    }
+
     #[test]
     fn junk_is_not_a_profile() {
         assert!(matches!(

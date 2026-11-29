@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::app::{Update, known_or_default};
+use crate::app::Update;
 use crate::{ProxyServerId, Secret, UnixMillis};
 
 crate::exported::exported_consts! {
@@ -42,8 +42,7 @@ pub enum ProxyKind {
 pub struct ProxyServerSettings {
     /// Unique among the profiles; empty shows the server's address instead.
     pub name: String,
-    #[serde(default, with = "known_or_default")]
-    #[ts(as = "ProxyKind")]
+    // Not read leniently as other settings are: an unknown kind read as HTTP would send the password in the clear.
     pub kind: ProxyKind,
     /// Its host name or address.
     pub host: String,
@@ -188,4 +187,33 @@ pub enum ProxyTestResult {
     },
     /// Neither the proxy nor the internet answered in time.
     TimedOut,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A kind this build does not know, or none, is refused: reading it as HTTP would send the password in the clear.
+    #[test]
+    fn a_proxy_kind_this_build_does_not_know_is_refused() {
+        for kind in [r#""socks4","#, r#""HTTPS","#, "null,", "42,", ""] {
+            let settings = format!(
+                r#"{{"name":"Office",{}"host":"10.0.0.5","port":1080,"user":"alice"}}"#,
+                if kind.is_empty() {
+                    String::new()
+                } else {
+                    format!(r#""kind":{kind}"#)
+                }
+            );
+            let read = serde_json::from_str::<ProxyServerSettings>(&settings);
+            assert!(read.is_err(), "{settings}: {read:?}");
+            let draft = format!(r#"{{"settings":{settings}}}"#);
+            let read = serde_json::from_str::<ProxyServerDraft>(&draft);
+            assert!(read.is_err(), "{draft}: {read:?}");
+        }
+        let socks =
+            r#"{"name":"Office","kind":"socks5","host":"10.0.0.5","port":1080,"user":"alice"}"#;
+        let read: ProxyServerSettings = serde_json::from_str(socks).unwrap();
+        assert_eq!(read.kind, ProxyKind::Socks5);
+    }
 }

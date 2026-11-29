@@ -3131,6 +3131,34 @@ mod tests {
         assert_eq!(ids, [profiles[0].id, profiles[2].id]);
     }
 
+    /// A proxy server of a kind this build does not know, or of none, is set aside rather than used as an HTTP proxy.
+    #[tokio::test]
+    async fn a_proxy_server_of_an_unknown_kind_is_set_aside() {
+        for change in [
+            r"json_set(value, '$[1].settings.kind', 'from_a_later_build')",
+            r"json_remove(value, '$[1].settings.kind')",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (store, _) = Store::open(dir.path(), ignore_failures()).unwrap();
+            let profiles: Vec<SavedProxyServer> =
+                serde_json::from_str(include_str!("../samples/proxy_servers/example.json"))
+                    .unwrap();
+            store.save_proxy_servers(profiles.clone());
+            store.close(PATIENCE).await;
+            let conn = Connection::open(dir.path().join(DATABASE_FILE)).unwrap();
+            conn.execute(
+                &format!("UPDATE settings SET value = {change} WHERE key = 'proxy_servers'"),
+                [],
+            )
+            .unwrap();
+            drop(conn);
+
+            let (_, snapshot) = Store::open(dir.path(), ignore_failures()).unwrap();
+            let ids: Vec<_> = snapshot.proxy_servers.iter().map(|p| p.id).collect();
+            assert_eq!(ids, [profiles[0].id, profiles[2].id], "{change}");
+        }
+    }
+
     #[test]
     fn the_manual_proxies_go_and_queues_follow_the_apps_proxy() {
         let dir = tempfile::tempdir().unwrap();
