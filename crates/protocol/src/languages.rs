@@ -1,10 +1,8 @@
 //! The subtitle languages a person can pick from: ISO 639-1 codes, each named in English and with
-//! the other names people still search it by. One list for the apps and the extension.
-
-use serde::Serialize;
+//! the other names people still search it by.
 
 /// A language a person can pick subtitles in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Language {
     /// Its ISO 639-1 code, as sites and yt-dlp name it.
     pub code: &'static str,

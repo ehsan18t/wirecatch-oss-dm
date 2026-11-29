@@ -1,4 +1,4 @@
-//! Downloads, queues and settings as the desktop UI sees them.
+//! Downloads, queues and settings as the desktop app and core share them.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use ts_rs::TS;
@@ -10,8 +10,7 @@ use crate::secret::Link;
 use crate::{DownloadId, ProxyServerId, QuestionId, QueueId, UnixMillis};
 
 /// One row of the download list.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DownloadSummary {
     /// The download this row shows.
     pub id: DownloadId,
@@ -30,18 +29,14 @@ pub struct DownloadSummary {
     /// Where it is in its life.
     pub status: DownloadStatus,
     /// Size in bytes, when the server said.
-    #[ts(type = "number | null")]
     pub total: Option<u64>,
     /// Bytes downloaded so far.
-    #[ts(type = "number")]
     pub done: u64,
     /// Bytes per second, smoothed over the last few seconds.
-    #[ts(type = "number")]
     pub speed: u64,
     /// Connections open to the server right now.
     pub connections: u32,
     /// Seconds left at the current speed, when the size is known and data is flowing.
-    #[ts(type = "number | null")]
     pub eta_secs: Option<u64>,
     /// Why it failed, when it did.
     pub error: Option<UserError>,
@@ -69,8 +64,7 @@ pub struct DownloadSummary {
 }
 
 /// What ffmpeg is doing to a downloaded video or audio, and how far it is (D24).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessingProgress {
     /// What ffmpeg is doing.
     pub step: ProcessingStep,
@@ -80,9 +74,8 @@ pub struct ProcessingProgress {
 }
 
 /// One step after a media download's bytes have arrived.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum ProcessingStep {
     /// Separate video and audio are copied into one file.
     Joining,
@@ -94,9 +87,8 @@ pub enum ProcessingStep {
 }
 
 /// Where a download is in its life.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum DownloadStatus {
     /// Waiting for its queue to have room or for the queue's schedule.
     Queued,
@@ -121,8 +113,7 @@ pub enum DownloadStatus {
 }
 
 /// An error worded for a person, with the fix offered as a button (D3, rule 4).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserError {
     /// What happened and what to do about it, in plain language.
     pub message: String,
@@ -131,8 +122,7 @@ pub struct UserError {
 }
 
 /// Something the person should know about how Wirecatch started, such as a damaged download list that was set aside: shown as a system notification and in the main window, which may open long after the notification has gone (CORE-1).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartupNotice {
     /// A short title.
     pub title: String,
@@ -143,9 +133,8 @@ pub struct StartupNotice {
 }
 
 /// A fix the UI can offer for a [`UserError`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum FixAction {
     /// Try the download again.
     Retry,
@@ -165,9 +154,8 @@ pub enum FixAction {
 }
 
 /// The kind of file a download is; each has its own folder ([`CategoryRule`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum Category {
     /// Video files.
     Video,
@@ -186,8 +174,7 @@ pub enum Category {
 }
 
 /// A line of downloads with its own limits and schedule.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Queue {
     /// Identifies the queue.
     pub id: QueueId,
@@ -200,9 +187,8 @@ pub struct Queue {
 }
 
 /// A queue setting that uses the global value or is the queue's own (D72.1).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "source", content = "value", rename_all = "snake_case")]
-#[ts(export)]
 pub enum Setting<T> {
     #[default]
     Global,
@@ -229,8 +215,7 @@ impl<T> Setting<T> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueSettings {
     /// The name the person gave it, unique among the queues.
     pub name: String,
@@ -239,7 +224,6 @@ pub struct QueueSettings {
     /// Downloads from this queue that may run at the same time. Following the app sets no limit of the queue's own; [`AppSettings::max_concurrent_downloads`] caps every queue.
     pub max_concurrent: Setting<u32>,
     /// Bytes per second shared by the whole queue. Following the app sets no limit of the queue's own; [`AppSettings::global_speed_limit`] caps every queue.
-    #[ts(type = "Setting<number>")]
     pub speed_limit: Setting<u64>,
     /// Connections per download; following the app uses [`AppSettings::connections_per_download`].
     pub connections: Setting<u8>,
@@ -253,7 +237,6 @@ pub struct QueueSettings {
     pub add_downloads: AddDownloads,
     /// When the person is told its downloads finished (D52).
     #[serde(default, with = "known_or_default")]
-    #[ts(as = "QueueNotify")]
     pub notify: QueueNotify,
     /// Where its downloads are saved (D94); following the app picks a folder by file type.
     #[serde(default)]
@@ -283,8 +266,7 @@ impl QueueSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueStatus {
     /// A paused queue starts nothing new, including downloads added later, and
     /// its running downloads are paused. Resuming it does not resume downloads
@@ -298,8 +280,7 @@ pub struct QueueStatus {
     pub running_until_empty: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettingsFileQueue {
     /// Its id where the profile was written; the profile's settings refer to it.
     pub id: QueueId,
@@ -307,8 +288,7 @@ pub struct SettingsFileQueue {
     pub settings: QueueSettings,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettingsFileProxy {
     /// Its id where the profile was written; the profile's settings and queues refer to it.
     pub id: ProxyServerId,
@@ -318,8 +298,7 @@ pub struct SettingsFileProxy {
 /// A queue that is done: nothing in it downloads or waits to start (D52). It covers the
 /// downloads that finished or failed since the queue last started working, including those
 /// before a restart; downloads the person paused, cancelled or removed are not in it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QueueReport {
     /// The queue.
     pub queue: QueueId,
@@ -332,8 +311,7 @@ pub struct QueueReport {
 }
 
 /// Media details shown on a download row.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaSummary {
     /// For example "1080p" or "Audio only".
     pub quality: String,
@@ -350,8 +328,7 @@ pub struct MediaSummary {
 }
 
 /// The app found several qualities and asks the user to pick one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaChoice {
     /// Identifies this choice; not a download id yet.
     pub id: QuestionId,
@@ -379,7 +356,6 @@ pub struct MediaChoice {
     pub chapters: bool,
     /// How long the video is, in milliseconds, when known.
     #[serde(default)]
-    #[ts(type = "number | null")]
     pub duration_ms: Option<u64>,
     /// Where the window starts (D50): the quality the saved resolution picks, or its fallback
     /// when the video does not offer it, saved as the saved choices say, as far as this video
@@ -392,8 +368,7 @@ pub struct MediaChoice {
 }
 
 /// One quality the media is offered in.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaOption {
     /// Identifies it in [`MediaSelection::option_id`].
     pub id: String,
@@ -404,7 +379,6 @@ pub struct MediaOption {
     /// The option has sound and no picture.
     pub audio_only: bool,
     /// Estimated size when the source says.
-    #[ts(type = "number | null")]
     pub size: Option<u64>,
     /// True when ffmpeg must join separate video and audio for this option.
     pub needs_ffmpeg: bool,
@@ -419,9 +393,8 @@ pub struct MediaOption {
 
 /// What a media download is saved as (D24). `Original` keeps the format the site sends;
 /// the others are for videos (`Mp4`, `Mkv`, `Webm`) or for audio only (the rest).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum OutputFormat {
     /// The file as the site sends it; nothing is converted.
     #[default]
@@ -445,6 +418,19 @@ pub enum OutputFormat {
 }
 
 impl OutputFormat {
+    /// Every format, the original first, in the order a menu lists them.
+    pub const ALL: [OutputFormat; 9] = [
+        OutputFormat::Original,
+        OutputFormat::Mp4,
+        OutputFormat::Mkv,
+        OutputFormat::Webm,
+        OutputFormat::Mp3,
+        OutputFormat::M4a,
+        OutputFormat::Opus,
+        OutputFormat::Flac,
+        OutputFormat::Wav,
+    ];
+
     /// Whether a video can be saved as this format: the original and the video formats. The
     /// app refuses any other as the starting format for videos.
     #[must_use]
@@ -532,9 +518,8 @@ impl OutputFormat {
 }
 
 /// What happens to the video or to the audio of a quality saved as one [`OutputFormat`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum StreamAction {
     /// There is none: an audio-only quality has no video.
     None,
@@ -545,8 +530,7 @@ pub enum StreamAction {
 }
 
 /// How one quality is saved as one [`OutputFormat`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutputFit {
     /// The format this describes.
     pub format: OutputFormat,
@@ -567,7 +551,6 @@ pub struct OutputFit {
     /// The downloaded audio is lossless (FLAC, ALAC, PCM), so a lossless format keeps all of it.
     pub lossless_source: bool,
     /// Estimated size of the saved file, when known.
-    #[ts(type = "number | null")]
     pub size: Option<u64>,
     /// Subtitles go inside the file as tracks; otherwise they are saved as `.srt` files next
     /// to it.
@@ -577,8 +560,7 @@ pub struct OutputFit {
 }
 
 /// One subtitle language a video has (D24).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaSubtitle {
     /// Identifies it in [`MediaSelection::subtitles`].
     pub id: String,
@@ -591,9 +573,8 @@ pub struct MediaSubtitle {
 }
 
 /// Where a quality window's subtitle languages came from (D195.5).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum LanguageSource {
     /// The window's proposal, or what it kept while switching between a video and audio only.
     #[default]
@@ -603,8 +584,7 @@ pub enum LanguageSource {
 }
 
 /// The user's pick for a [`MediaChoice`]; absent fields keep the proposal.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaSelection {
     /// The [`MediaOption::id`] picked.
     pub option_id: String,
@@ -638,7 +618,6 @@ pub struct MediaSelection {
     /// With subtitles inside the video, what happens to them when the format cannot hold any
     /// (Original, or audio only) (D93).
     #[serde(default, with = "known_or_default")]
-    #[ts(as = "UnembeddedSubtitles")]
     pub unembedded_subtitles: UnembeddedSubtitles,
     /// Add the video's chapters to the file, when the format can hold them.
     #[serde(default)]
@@ -664,8 +643,7 @@ impl MediaSelection {
 /// there is kept (D200): the saved choices, kept separately for videos and for audio only, the
 /// resolution, and what to do when a video does not offer it. Set in Settings, Media, whether it
 /// opens in Settings, Notifications (D262), and kept in the settings profile.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaDefaults {
     /// Where the quality window starts for a video.
     #[serde(default)]
@@ -685,11 +663,9 @@ pub struct MediaDefaults {
     /// The resolution picked first; with
     /// [`remember_choices`](Self::remember_choices), a pick from the quality window becomes it.
     #[serde(default, with = "known_or_default")]
-    #[ts(as = "VideoQuality")]
     pub quality: VideoQuality,
     /// What is picked when a video does not offer [`quality`](Self::quality).
     #[serde(default, with = "known_or_default")]
-    #[ts(as = "QualityFallback")]
     pub fallback: QualityFallback,
 }
 
@@ -707,9 +683,8 @@ impl Default for MediaDefaults {
 }
 
 /// The resolution a video is downloaded at (D50).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum VideoQuality {
     /// The best the video has.
     #[default]
@@ -721,9 +696,8 @@ pub enum VideoQuality {
 }
 
 /// What is picked when a video does not offer the saved resolution (D50).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum QualityFallback {
     /// The closest lower resolution, or the lowest the video has when none is lower.
     #[default]
@@ -735,8 +709,7 @@ pub enum QualityFallback {
 }
 
 /// The starting choices for one kind of media download.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OutputDefaults {
     /// The format picked first.
     pub format: OutputFormat,
@@ -816,9 +789,8 @@ impl Default for OutputDefaults {
 }
 
 /// How a video keeps its subtitles (D195).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum SubtitleChoice {
     /// None are saved.
     #[default]
@@ -844,9 +816,8 @@ impl SubtitleChoice {
 
 /// What happens to subtitles that were to go inside a file whose format cannot hold them: the
 /// Original format, which keeps the site's file as it is, or audio only (D93).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum UnembeddedSubtitles {
     /// Saved as `.srt` files next to it.
     #[default]
@@ -857,48 +828,20 @@ pub enum UnembeddedSubtitles {
 
 /// Identifies an optional component (D2). Since D20 there is one: the media add-on, which
 /// installs yt-dlp, ffmpeg and Deno together.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum AddonId {
     /// The media add-on (D20).
     Media,
     /// An add-on this build does not know, named by a newer Wirecatch (in a settings profile,
     /// say), read so the rest of the message still works. The app never offers or lists one.
+    #[serde(other)]
     Unknown,
-}
-
-impl AddonId {
-    /// Every add-on this build knows, which reading an id looks for by name.
-    pub const KNOWN: &[AddonId] = &[AddonId::Media];
-
-    /// The name the add-on is written as.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            AddonId::Media => "media",
-            AddonId::Unknown => "unknown",
-        }
-    }
-}
-
-/// Reads any name, so a profile or message naming an add-on from a newer Wirecatch still reads;
-/// `#[serde(other)]` would do the same, but the TypeScript generator cannot read it.
-impl<'de> Deserialize<'de> for AddonId {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let name = std::borrow::Cow::<str>::deserialize(deserializer)?;
-        Ok(AddonId::KNOWN
-            .iter()
-            .copied()
-            .find(|id| id.name() == name)
-            .unwrap_or(AddonId::Unknown))
-    }
 }
 
 /// The Public Suffix List the app decides which sites are one owner's with (D44), as the
 /// settings show it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SuffixListInfo {
     /// When publicsuffix.org published the list in use, in milliseconds since the Unix epoch.
     pub published: UnixMillis,
@@ -911,8 +854,7 @@ pub struct SuffixListInfo {
 }
 
 /// An optional component (D2), as the add-ons settings show it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddonInfo {
     /// Which add-on it is.
     pub id: AddonId,
@@ -929,7 +871,6 @@ pub struct AddonInfo {
     /// The newest version Wirecatch may install, when known.
     pub latest_version: Option<String>,
     /// Download size of the latest version, when known.
-    #[ts(type = "number | null")]
     pub size: Option<u64>,
     /// A plain sentence about updates to show with the add-on, for example
     /// that a newer version waits until it is two days old (D21.1).
@@ -938,19 +879,16 @@ pub struct AddonInfo {
 }
 
 /// Where an add-on is.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
-#[ts(export)]
 pub enum AddonState {
     /// Not on this machine; what needs it is unavailable until it is installed.
     NotInstalled,
     /// Being downloaded and installed.
     Installing {
         /// Bytes downloaded so far.
-        #[ts(type = "number")]
         done: u64,
         /// Size of the download in bytes, when known.
-        #[ts(type = "number | null")]
         total: Option<u64>,
     },
     /// Installed and up to date.
@@ -966,9 +904,8 @@ pub enum AddonState {
 
 /// Why a queued download is waiting, shown in plain words so queues are never a
 /// mystery (D3).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
-#[ts(export)]
 pub enum WaitReason {
     /// Its queue is paused.
     QueuePaused,
@@ -1023,8 +960,7 @@ pub enum WaitReason {
 }
 
 /// When a queue runs, in the computer's local time.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Schedule {
     /// When the queue starts each day it runs.
     pub start: TimeOfDay,
@@ -1035,8 +971,7 @@ pub struct Schedule {
 }
 
 /// A time on the clock, in the computer's local time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct TimeOfDay {
     /// 0 to 23.
     pub hour: u8,
@@ -1045,9 +980,8 @@ pub struct TimeOfDay {
 }
 
 /// A day of the week.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum Weekday {
     /// Monday.
     Mon,
@@ -1068,13 +1002,11 @@ pub enum Weekday {
 /// A path that survives moving between machines and operating systems (D6).
 /// It may start with one of `{Downloads}`, `{Home}`, `{Documents}`, `{Videos}`,
 /// `{Music}` or `{Pictures}`, resolved on the machine that uses it. Separators are `/`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PortablePath(pub String);
 
 /// Which files are a [`Category`], and where they are saved.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CategoryRule {
     /// The category the rule is for.
     pub category: Category,
@@ -1085,9 +1017,8 @@ pub struct CategoryRule {
 }
 
 /// Whether the app is light or dark.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum Theme {
     /// Follow the operating system's light or dark setting, and the default.
     #[default]
@@ -1099,8 +1030,7 @@ pub enum Theme {
 }
 
 /// The lines a row of the download list shows under the file's name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListLines {
     /// The link it is downloaded from.
     #[serde(default = "default_true")]
@@ -1124,9 +1054,8 @@ impl Default for ListLines {
 }
 
 /// How clock times show.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum ClockFormat {
     /// `3:42:07 PM`, and the default.
     #[default]
@@ -1169,9 +1098,8 @@ pub enum Accent {
 /// How the person is told that downloads finished or failed (D52). Each queue decides when: for
 /// each download, or once the queue is done ([`QueueNotify`]). A failure is told at once either
 /// way.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum NotifyOnFinish {
     /// A system notification with buttons to open the file or show it in its folder. The default
     /// (D90): a download usually finishes while its window or another program is in front.
@@ -1189,9 +1117,8 @@ pub enum NotifyOnFinish {
 /// What a download does when the file it would save is already in the folder: same name, and the
 /// same size and source where those are known (D88). A file that only shares the name gets a new
 /// one whatever this says.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum WhenFileExists {
     /// Ask with a [`FileExistsQuestion`].
     #[default]
@@ -1205,9 +1132,8 @@ pub enum WhenFileExists {
 }
 
 /// How the person is told that a browser download started without a window of its own (D65).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum NotifyOnStart {
     /// A notice in the browser tab the person is looking at; a system notification when no
     /// browser can show it.
@@ -1219,9 +1145,8 @@ pub enum NotifyOnStart {
 
 /// How long a browser notice about a download that started stays before it goes by itself (D65):
 /// short, since the person just started it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum StartNoticeTime {
     /// Three seconds.
     #[default]
@@ -1255,9 +1180,8 @@ impl StartNoticeTime {
 
 /// How long a browser notice about finished downloads stays before it goes by itself (D65). A notice
 /// about a failure stays until it is closed, whatever this says.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum FinishNoticeTime {
     /// Five seconds.
     FiveSeconds,
@@ -1290,9 +1214,8 @@ impl FinishNoticeTime {
 }
 
 /// When a queue tells the person its downloads finished (D52). How is [`NotifyOnFinish`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum QueueNotify {
     /// Each time one of its downloads finishes.
     #[default]
@@ -1365,9 +1288,8 @@ mod known_rules {
 }
 
 /// A change to some of [`AppSettings`]: only the fields that are present change, and a group (`extension`, `media`) changes only in the fields its own patch holds. A window sends only what the person changed, applied to the app's current settings, so two windows changing different settings never undo each other.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[ts(export, optional_fields)]
 pub struct AppSettingsPatch {
     /// The new [`AppSettings::default_folder`].
     pub default_folder: Option<PortablePath>,
@@ -1379,8 +1301,6 @@ pub struct AppSettingsPatch {
     pub max_concurrent_downloads: Option<u32>,
     /// The new limit in bytes per second; `null` removes it.
     #[serde(default, skip_serializing_if = "Update::is_keep")]
-    // f64: TypeScript sees a `number`, like every other u64 in the protocol.
-    #[ts(optional, as = "Option<Option<f64>>")]
     pub global_speed_limit: Update<Option<u64>>,
     /// Changes to [`AppSettings::extension`].
     pub extension: Option<ExtensionSettingsPatch>,
@@ -1425,11 +1345,9 @@ pub struct AppSettingsPatch {
 }
 
 /// A change to some of [`MediaDefaults`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[ts(export, optional_fields)]
 pub struct MediaDefaultsPatch {
-    // A field left as it is is left out when written, as the TypeScript type has it.
     /// Changes to [`MediaDefaults::video`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video: Option<OutputDefaultsPatch>,
@@ -1451,17 +1369,14 @@ pub struct MediaDefaultsPatch {
 }
 
 /// A change to some of [`OutputDefaults`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[ts(export, optional_fields)]
 pub struct OutputDefaultsPatch {
-    // A field left as it is is left out when written, as the TypeScript type has it.
     /// The new [`OutputDefaults::format`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<OutputFormat>,
     /// The new quality in kbps; `null` goes back to the format's usual quality.
     #[serde(default, skip_serializing_if = "Update::is_keep")]
-    #[ts(optional, as = "Option<Option<u32>>")]
     pub audio_kbps: Update<Option<u32>>,
     /// The new [`OutputDefaults::subtitle_languages`], replacing the list.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1535,42 +1450,6 @@ fn update<T>(slot: &mut T, value: Update<T>) {
 }
 
 crate::exported::exported_consts! {
-    /// Highest accepted [`AppSettings::connections_per_download`].
-    pub const MAX_CONNECTIONS_PER_DOWNLOAD: u8 = 32;
-    /// [`AppSettings::connections_per_download`] on a fresh install.
-    pub const DEFAULT_CONNECTIONS_PER_DOWNLOAD: u8 = 8;
-    /// Highest accepted value for any limit on downloads running at once: the app-wide
-    /// [`AppSettings::max_concurrent_downloads`] and each [`QueueSettings::max_concurrent`].
-    pub const MAX_CONCURRENT_DOWNLOADS: u32 = 100;
-    /// [`AppSettings::max_concurrent_downloads`] on a fresh install.
-    pub const DEFAULT_MAX_CONCURRENT_DOWNLOADS: u32 = 5;
-    /// Most characters in [`QueueSettings::description`].
-    pub const MAX_QUEUE_DESCRIPTION_CHARS: usize = 500;
-    /// Most characters in [`QueueSettings::icon`].
-    pub const MAX_QUEUE_ICON_CHARS: usize = 64;
-    /// [`ProcessingProgress::per_mille`] of a finished step: progress is counted in tenths of
-    /// a percent.
-    pub const PER_MILLE_DONE: u16 = 1000;
-    /// The only [`SettingsFile::format_version`] this build reads and writes (D75).
-    pub const SETTINGS_FILE_FORMAT_VERSION: u32 = 3;
-    /// Most download windows asking a question at once (D23); later questions wait until one
-    /// of them closes.
-    pub const MAX_QUESTION_WINDOWS: usize = 5;
-    /// How far each download window sits down and right of the one before it, in logical
-    /// pixels.
-    pub const DOWNLOAD_WINDOW_CASCADE_STEP: u32 = 28;
-    /// A download window's width, in logical pixels.
-    pub const DOWNLOAD_WINDOW_WIDTH: u32 = 460;
-    /// The least height a download window keeps, in logical pixels, however little it shows:
-    /// below the shortest question, so every window fits what it asks.
-    pub const DOWNLOAD_WINDOW_MIN_HEIGHT: u32 = 120;
-    /// The most height a download window takes, in logical pixels, however much it shows: past
-    /// it the window's body scrolls, so opening a folded group never makes a towering window.
-    pub const DOWNLOAD_WINDOW_MAX_HEIGHT: u32 = 680;
-    /// The fixes that trying the download again can carry out, so a notification and the
-    /// download complete window offer Try again for them (D52). The others need the person's
-    /// answer first: a fresh link, another folder, or keeping the original.
-    pub const RETRY_FIXES: &[FixAction] = &[FixAction::Retry, FixAction::FreeDiskSpace];
     /// Every [`Accent`], in the order settings offer them. The design system in `packages/ui`
     /// reads this list and defines a palette for each of these but `system`; its tests fail on
     /// an accent without one.
@@ -1588,6 +1467,43 @@ crate::exported::exported_consts! {
         Accent::System,
     ];
 }
+
+/// Highest accepted [`AppSettings::connections_per_download`].
+pub const MAX_CONNECTIONS_PER_DOWNLOAD: u8 = 32;
+/// [`AppSettings::connections_per_download`] on a fresh install.
+pub const DEFAULT_CONNECTIONS_PER_DOWNLOAD: u8 = 8;
+/// Highest accepted value for any limit on downloads running at once: the app-wide
+/// [`AppSettings::max_concurrent_downloads`] and each [`QueueSettings::max_concurrent`].
+pub const MAX_CONCURRENT_DOWNLOADS: u32 = 100;
+/// [`AppSettings::max_concurrent_downloads`] on a fresh install.
+pub const DEFAULT_MAX_CONCURRENT_DOWNLOADS: u32 = 5;
+/// Most characters in [`QueueSettings::description`].
+pub const MAX_QUEUE_DESCRIPTION_CHARS: usize = 500;
+/// Most characters in [`QueueSettings::icon`].
+pub const MAX_QUEUE_ICON_CHARS: usize = 64;
+/// [`ProcessingProgress::per_mille`] of a finished step: progress is counted in tenths of
+/// a percent.
+pub const PER_MILLE_DONE: u16 = 1000;
+/// The only [`SettingsFile::format_version`] this build reads and writes (D75).
+pub const SETTINGS_FILE_FORMAT_VERSION: u32 = 3;
+/// Most download windows asking a question at once (D23); later questions wait until one
+/// of them closes.
+pub const MAX_QUESTION_WINDOWS: usize = 5;
+/// How far each download window sits down and right of the one before it, in logical
+/// pixels.
+pub const DOWNLOAD_WINDOW_CASCADE_STEP: u32 = 28;
+/// A download window's width, in logical pixels.
+pub const DOWNLOAD_WINDOW_WIDTH: u32 = 460;
+/// The least height a download window keeps, in logical pixels, however little it shows:
+/// below the shortest question, so every window fits what it asks.
+pub const DOWNLOAD_WINDOW_MIN_HEIGHT: u32 = 120;
+/// The most height a download window takes, in logical pixels, however much it shows: past
+/// it the window's body scrolls, so opening a folded group never makes a towering window.
+pub const DOWNLOAD_WINDOW_MAX_HEIGHT: u32 = 680;
+/// The fixes that trying the download again can carry out, so a notification and the
+/// download complete window offer Try again for them (D52). The others need the person's
+/// answer first: a fresh link, another folder, or keeping the original.
+pub const RETRY_FIXES: &[FixAction] = &[FixAction::Retry, FixAction::FreeDiskSpace];
 
 /// Whether `slug` is a valid non-empty lowercase ASCII kebab-case queue icon name within
 /// [`MAX_QUEUE_ICON_CHARS`].
@@ -1608,35 +1524,29 @@ pub fn is_valid_queue_icon(slug: &str) -> bool {
     clippy::struct_excessive_bools,
     reason = "each bool is an independent setting the person switches on its own, persisted as is; they are not states of one machine, and grouping them would change the settings file for no gain"
 )]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
     /// Where downloads no [`CategoryRule`] matches are saved.
     pub default_folder: PortablePath,
     /// Which files go to which folder, one rule per category.
     #[serde(with = "known_rules")]
-    #[ts(as = "Vec<CategoryRule>")]
     pub categories: Vec<CategoryRule>,
     /// Most connections per download, 1 to [`MAX_CONNECTIONS_PER_DOWNLOAD`].
     pub connections_per_download: u8,
     /// Downloads running at once across all queues, 1 to [`MAX_CONCURRENT_DOWNLOADS`].
     pub max_concurrent_downloads: u32,
     /// Bytes per second for everything together; `None` is unlimited.
-    #[ts(type = "number | null")]
     pub global_speed_limit: Option<u64>,
     /// What the browser extension does.
     pub extension: ExtensionSettings,
     /// Light, dark, or following the system.
     #[serde(default, with = "known_or_default")]
-    #[ts(as = "Theme")]
     pub theme: Theme,
     /// The accent colour.
     #[serde(default, with = "known_or_default")]
-    #[ts(as = "Accent")]
     pub accent: Accent,
     /// Clock times in 12 or 24 hours.
     #[serde(default, with = "known_or_default")]
-    #[ts(as = "ClockFormat")]
     pub clock: ClockFormat,
     /// What the download list shows under each name.
     #[serde(default)]
@@ -1647,19 +1557,15 @@ pub struct AppSettings {
     pub close_to_tray: bool,
     /// How the person is told that downloads finished or failed (D52).
     #[serde(default, with = "known_or_default")]
-    #[ts(as = "NotifyOnFinish")]
     pub notify_on_finish: NotifyOnFinish,
     /// How long a browser notice about finished downloads stays (D65).
     #[serde(default, with = "known_or_default")]
-    #[ts(as = "FinishNoticeTime")]
     pub finish_notice_time: FinishNoticeTime,
     /// How the person is told that a browser download started without a window (D65).
     #[serde(default, with = "known_or_default")]
-    #[ts(as = "NotifyOnStart")]
     pub notify_on_start: NotifyOnStart,
     /// How long a browser notice about a download that started stays (D65).
     #[serde(default, with = "known_or_default")]
-    #[ts(as = "StartNoticeTime")]
     pub start_notice_time: StartNoticeTime,
     /// Notifications about downloads that finished or failed, and problems the person must know
     /// about, show even while the system's Do Not Disturb is on (D64). Off: Do Not Disturb holds
@@ -1676,7 +1582,6 @@ pub struct AppSettings {
     pub show_progress_windows: bool,
     /// What a download does when its file is already in the folder (D88).
     #[serde(default, with = "known_or_default")]
-    #[ts(as = "WhenFileExists")]
     pub when_file_exists: WhenFileExists,
     /// What the quality window for a video starts from (D24).
     #[serde(default)]
@@ -1852,8 +1757,7 @@ impl OutputDefaults {
 }
 
 /// The file written by settings export and read by import (D6).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettingsFile {
     /// Version of this file's layout; an app refuses a profile newer than it understands.
     pub format_version: u32,
@@ -1872,8 +1776,7 @@ pub struct SettingsFile {
 }
 
 /// A download added from the app itself (paste, Add dialog, command palette).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddRequest {
     /// The address to download.
     pub url: Link,
@@ -1888,8 +1791,7 @@ pub struct AddRequest {
 }
 
 /// A captured download waiting for the user because `ask_before_download` is on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingCapture {
     /// Identifies this confirmation; not a download id yet.
     pub id: QuestionId,
@@ -1904,7 +1806,6 @@ pub struct PendingCapture {
     /// The kind of file, which picked the folder.
     pub category: Category,
     /// Size in bytes, when known.
-    #[ts(type = "number | null")]
     pub size: Option<u64>,
     /// The queue it goes to if the user just confirms.
     pub queue: QueueId,
@@ -1915,8 +1816,7 @@ pub struct PendingCapture {
 }
 
 /// The user's answer to a [`PendingCapture`]; absent fields keep the proposal.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CaptureConfirmation {
     /// Absolute folder to save in, instead of [`PendingCapture::folder`].
     pub folder: Option<String>,
@@ -1930,9 +1830,8 @@ pub struct CaptureConfirmation {
 }
 
 /// Everything the core pushes to the desktop UI, as one event stream.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
-#[ts(export)]
 pub enum UiEvent {
     /// Changed rows only, batched (at most about ten batches per second).
     DownloadsChanged(Vec<DownloadSummary>),
@@ -2027,8 +1926,7 @@ pub enum UiEvent {
 }
 
 /// One folder setting from an imported profile.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportedFolder {
     /// The setting in plain words, for example "Default folder" or "Video folder".
     pub setting: String,
@@ -2053,8 +1951,7 @@ pub struct ImportedFolder {
 
 /// What importing a settings profile would change, shown before anything is
 /// applied, so the person can decide.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportPreview {
     /// Every folder setting in the profile and the folder it would become on
     /// this machine.
@@ -2083,8 +1980,7 @@ pub struct ImportPreview {
 
 /// A download found the file it would save already in the folder and asks what to do (D88). The
 /// download is paused until the answer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileExistsQuestion {
     /// Identifies this question.
     pub id: QuestionId,
@@ -2097,7 +1993,6 @@ pub struct FileExistsQuestion {
     /// The folder.
     pub folder: String,
     /// Size of the file in the folder, in bytes.
-    #[ts(type = "number")]
     pub size: u64,
     /// The file in the folder looks like the one the download would save; otherwise it is a
     /// different file with the same name (D96).
@@ -2108,9 +2003,8 @@ pub struct FileExistsQuestion {
 }
 
 /// The person's answer to a [`FileExistsQuestion`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum FileExistsChoice {
     /// Download it again over the file in the folder.
     Replace,
@@ -2121,8 +2015,7 @@ pub enum FileExistsChoice {
 }
 
 /// The answer to a [`FileExistsQuestion`], and whether it becomes [`AppSettings::when_file_exists`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileExistsAnswer {
     /// What to do.
     pub choice: FileExistsChoice,
@@ -2133,8 +2026,7 @@ pub struct FileExistsAnswer {
 
 /// A server named a file with another type than the name the person confirmed, and asks which
 /// to save it under (D166). The download is paused until the answer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileTypeQuestion {
     /// Identifies this question.
     pub id: QuestionId,
@@ -2149,9 +2041,8 @@ pub struct FileTypeQuestion {
 }
 
 /// The person's answer to a [`FileTypeQuestion`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum FileTypeChoice {
     /// Save it under the name the person confirmed.
     KeepConfirmed,
@@ -2162,9 +2053,8 @@ pub enum FileTypeChoice {
 }
 
 /// What a link the browser sent again joined (D89).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
-#[ts(export)]
 pub enum Repeated {
     /// A question still open: a file waiting for confirmation, or a video being read or
     /// waiting for its quality.
@@ -2174,8 +2064,7 @@ pub enum Repeated {
 }
 
 /// A captured stream or page still being read for its qualities.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaReading {
     /// The id its quality choice will have; dismissing the question with it stops the reading.
     pub id: QuestionId,
@@ -2184,8 +2073,7 @@ pub struct MediaReading {
 }
 
 /// A video page waiting for an add-on that is not installed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddonRequestItem {
     /// The question; dismissing it drops the page, and the quality choice that follows the
     /// install keeps it.
@@ -2198,9 +2086,8 @@ pub struct AddonRequestItem {
 
 /// One open question, as a download window shows it (D23): a browser file to confirm, media
 /// being read, a quality to pick, or a video page waiting for the media add-on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
-#[ts(export)]
 pub enum Question {
     /// A browser file waiting for Download now, Download later or Cancel.
     Capture(PendingCapture),

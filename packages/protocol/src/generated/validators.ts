@@ -2,90 +2,39 @@
 
 import type { Accent } from './Accent';
 import type { AddAction } from './AddAction';
-import type { AddDownloads } from './AddDownloads';
-import type { AddRequest } from './AddRequest';
 import type { AddedDownload } from './AddedDownload';
-import type { AddonId } from './AddonId';
-import type { AddonInfo } from './AddonInfo';
-import type { AddonRequestItem } from './AddonRequestItem';
-import type { AddonState } from './AddonState';
-import type { AppExceptions } from './AppExceptions';
-import type { AppSettings } from './AppSettings';
-import type { AppSettingsPatch } from './AppSettingsPatch';
 import type { BrowserNotice } from './BrowserNotice';
 import type { BrowserRoute } from './BrowserRoute';
 import type { Call } from './Call';
-import type { CaptureConfirmation } from './CaptureConfirmation';
 import type { CaptureSource } from './CaptureSource';
-import type { Category } from './Category';
-import type { CategoryRule } from './CategoryRule';
 import type { CheckAnswer } from './CheckAnswer';
 import type { ClientKind } from './ClientKind';
-import type { ClockFormat } from './ClockFormat';
 import type { CookieJar } from './CookieJar';
 import type { CookiePlan } from './CookiePlan';
 import type { CookieRequest } from './CookieRequest';
 import type { DownloadCheck } from './DownloadCheck';
 import type { DownloadId } from './DownloadId';
-import type { DownloadStatus } from './DownloadStatus';
-import type { DownloadSummary } from './DownloadSummary';
-import type { DraftRules } from './DraftRules';
 import type { ErrorCode } from './ErrorCode';
 import type { Event } from './Event';
-import type { ExtensionSettings } from './ExtensionSettings';
-import type { ExtensionSettingsPatch } from './ExtensionSettingsPatch';
-import type { FileExistsAnswer } from './FileExistsAnswer';
-import type { FileExistsChoice } from './FileExistsChoice';
-import type { FileExistsQuestion } from './FileExistsQuestion';
-import type { FileTypeChoice } from './FileTypeChoice';
-import type { FileTypeQuestion } from './FileTypeQuestion';
-import type { FinishNoticeTime } from './FinishNoticeTime';
-import type { FinishedGroup } from './FinishedGroup';
-import type { FinishedList } from './FinishedList';
-import type { FinishedQueue } from './FinishedQueue';
-import type { FixAction } from './FixAction';
 import type { Header } from './Header';
 import type { Hello } from './Hello';
 import type { HelloReply } from './HelloReply';
-import type { ImportPreview } from './ImportPreview';
-import type { ImportedFolder } from './ImportedFolder';
 import type { InvokeAction } from './InvokeAction';
 import type { JarCookie } from './JarCookie';
-import type { LanguageSource } from './LanguageSource';
-import type { Link } from './Link';
-import type { LinkMatch } from './LinkMatch';
-import type { LinkProtocol } from './LinkProtocol';
-import type { LinkTrial } from './LinkTrial';
-import type { ListLines } from './ListLines';
-import type { MediaChoice } from './MediaChoice';
-import type { MediaDefaults } from './MediaDefaults';
-import type { MediaDefaultsPatch } from './MediaDefaultsPatch';
 import type { MediaHint } from './MediaHint';
 import type { MediaKind } from './MediaKind';
-import type { MediaOption } from './MediaOption';
-import type { MediaReading } from './MediaReading';
-import type { MediaSelection } from './MediaSelection';
-import type { MediaSubtitle } from './MediaSubtitle';
-import type { MediaSummary } from './MediaSummary';
 import type { MediaTables } from './MediaTables';
 import type { Message } from './Message';
-import type { NameSyntax } from './NameSyntax';
 import type { NewDownload } from './NewDownload';
 import type { NoticeId } from './NoticeId';
 import type { NoticeKind } from './NoticeKind';
 import type { NoticePressed } from './NoticePressed';
 import type { NoticeShown } from './NoticeShown';
-import type { NotifyOnFinish } from './NotifyOnFinish';
-import type { NotifyOnStart } from './NotifyOnStart';
 import type { OpenLinks } from './OpenLinks';
 import type { OptionChange } from './OptionChange';
 import type { OptionGroup } from './OptionGroup';
 import type { OptionList } from './OptionList';
 import type { Outcome } from './Outcome';
-import type { OutputDefaults } from './OutputDefaults';
-import type { OutputDefaultsPatch } from './OutputDefaultsPatch';
-import type { OutputFit } from './OutputFit';
-import type { OutputFormat } from './OutputFormat';
 import type { PageOptions } from './PageOptions';
 import type { PageQuery } from './PageQuery';
 import type { PageRead } from './PageRead';
@@ -96,62 +45,15 @@ import type { PageReadFailure } from './PageReadFailure';
 import type { PageReadId } from './PageReadId';
 import type { PageReadPart } from './PageReadPart';
 import type { PageReads } from './PageReads';
-import type { PendingCapture } from './PendingCapture';
-import type { PortablePath } from './PortablePath';
 import type { PrivateSessionEnded } from './PrivateSessionEnded';
-import type { ProcessingProgress } from './ProcessingProgress';
-import type { ProcessingStep } from './ProcessingStep';
 import type { ProtocolError } from './ProtocolError';
-import type { ProxyKind } from './ProxyKind';
-import type { ProxyServer } from './ProxyServer';
-import type { ProxyServerDraft } from './ProxyServerDraft';
-import type { ProxyServerId } from './ProxyServerId';
-import type { ProxyServerSettings } from './ProxyServerSettings';
-import type { ProxySettings } from './ProxySettings';
-import type { ProxyTestResult } from './ProxyTestResult';
-import type { ProxyTestRun } from './ProxyTestRun';
-import type { ProxyUse } from './ProxyUse';
-import type { QualityFallback } from './QualityFallback';
-import type { Question } from './Question';
-import type { QuestionId } from './QuestionId';
-import type { Queue } from './Queue';
-import type { QueueExceptions } from './QueueExceptions';
 import type { QueueId } from './QueueId';
-import type { QueueNotify } from './QueueNotify';
-import type { QueueReason } from './QueueReason';
-import type { QueueReport } from './QueueReport';
-import type { QueueRules } from './QueueRules';
-import type { QueueSettings } from './QueueSettings';
-import type { QueueStatus } from './QueueStatus';
 import type { QueueSummary } from './QueueSummary';
-import type { Repeated } from './Repeated';
 import type { Reply } from './Reply';
-import type { Reveal } from './Reveal';
 import type { Revision } from './Revision';
-import type { Rule } from './Rule';
-import type { RuleMatch } from './RuleMatch';
 import type { SameSite } from './SameSite';
-import type { Schedule } from './Schedule';
 import type { SetOption } from './SetOption';
-import type { SettingsFile } from './SettingsFile';
-import type { SettingsFileProxy } from './SettingsFileProxy';
-import type { SettingsFileQueue } from './SettingsFileQueue';
 import type { ShellConfig } from './ShellConfig';
-import type { StartNoticeTime } from './StartNoticeTime';
-import type { StartupNotice } from './StartupNotice';
-import type { StreamAction } from './StreamAction';
-import type { SubtitleChoice } from './SubtitleChoice';
-import type { SuffixListInfo } from './SuffixListInfo';
-import type { Theme } from './Theme';
-import type { TimeOfDay } from './TimeOfDay';
-import type { UiEvent } from './UiEvent';
-import type { UnembeddedSubtitles } from './UnembeddedSubtitles';
-import type { UnixMillis } from './UnixMillis';
-import type { UserError } from './UserError';
-import type { VideoQuality } from './VideoQuality';
-import type { WaitReason } from './WaitReason';
-import type { Weekday } from './Weekday';
-import type { WhenFileExists } from './WhenFileExists';
 import type { WithdrawOutcome } from './WithdrawOutcome';
 import type { WithdrawRequest } from './WithdrawRequest';
 
@@ -185,170 +87,12 @@ export function isAddAction(value: unknown): value is AddAction {
   return value === 'started' || value === 'queued' || value === 'awaiting_confirmation';
 }
 
-/** Whether `value` has the shape of a {@link AddDownloads}; fields it does not name are not checked. */
-export function isAddDownloads(value: unknown): value is AddDownloads {
-  return (
-    ((value1: unknown): boolean => isRecord(value1) && value1['kind'] === 'manual')(value) ||
-    (((value1: unknown): boolean => isRecord(value1) && value1['kind'] === 'auto')(value) &&
-      isQueueRules(value))
-  );
-}
-
-/** Whether `value` has the shape of a {@link AddRequest}; fields it does not name are not checked. */
-export function isAddRequest(value: unknown): value is AddRequest {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isLink(value1['url']) &&
-    (isQueueId(value1['queue']) || value1['queue'] === null) &&
-    (typeof value1['folder'] === 'string' || value1['folder'] === null) &&
-    (typeof value1['file_name'] === 'string' || value1['file_name'] === null) &&
-    typeof value1['start'] === 'boolean')(value);
-}
-
 /** Whether `value` has the shape of a {@link AddedDownload}; fields it does not name are not checked. */
 export function isAddedDownload(value: unknown): value is AddedDownload {
   return ((value1: unknown): boolean =>
     isRecord(value1) &&
     (isDownloadId(value1['id']) || value1['id'] === null) &&
     isAddAction(value1['action']))(value);
-}
-
-/** Whether `value` has the shape of a {@link AddonId}; fields it does not name are not checked. */
-export function isAddonId(value: unknown): value is AddonId {
-  return value === 'media' || value === 'unknown';
-}
-
-/** Whether `value` has the shape of a {@link AddonInfo}; fields it does not name are not checked. */
-export function isAddonInfo(value: unknown): value is AddonInfo {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isAddonId(value1['id']) &&
-    typeof value1['name'] === 'string' &&
-    typeof value1['description'] === 'string' &&
-    isAddonState(value1['state']) &&
-    typeof value1['usable'] === 'boolean' &&
-    (typeof value1['installed_version'] === 'string' || value1['installed_version'] === null) &&
-    (typeof value1['latest_version'] === 'string' || value1['latest_version'] === null) &&
-    (typeof value1['size'] === 'number' || value1['size'] === null) &&
-    (typeof value1['note'] === 'string' || value1['note'] === null))(value);
-}
-
-/** Whether `value` has the shape of a {@link AddonRequestItem}; fields it does not name are not checked. */
-export function isAddonRequestItem(value: unknown): value is AddonRequestItem {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isQuestionId(value1['id']) &&
-    isAddonInfo(value1['addon']) &&
-    typeof value1['url'] === 'string')(value);
-}
-
-/** Whether `value` has the shape of a {@link AddonState}; fields it does not name are not checked. */
-export function isAddonState(value: unknown): value is AddonState {
-  return (
-    ((value1: unknown): boolean => isRecord(value1) && value1['type'] === 'not_installed')(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'installing' &&
-      ((value2: unknown): boolean =>
-        isRecord(value2) &&
-        typeof value2['done'] === 'number' &&
-        (typeof value2['total'] === 'number' || value2['total'] === null))(value1['data']))(
-      value,
-    ) ||
-    ((value1: unknown): boolean => isRecord(value1) && value1['type'] === 'installed')(value) ||
-    ((value1: unknown): boolean => isRecord(value1) && value1['type'] === 'update_available')(
-      value,
-    ) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'failed' &&
-      ((value2: unknown): boolean => isRecord(value2) && typeof value2['message'] === 'string')(
-        value1['data'],
-      ))(value)
-  );
-}
-
-/** Whether `value` has the shape of a {@link AppExceptions}; fields it does not name are not checked. */
-export function isAppExceptions(value: unknown): value is AppExceptions {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    typeof value1['system'] === 'boolean' &&
-    typeof value1['use_hosts'] === 'boolean' &&
-    isArrayOf(value1['hosts'], (value2: unknown) => typeof value2 === 'string'))(value);
-}
-
-/** Whether `value` has the shape of a {@link AppSettings}; fields it does not name are not checked. */
-export function isAppSettings(value: unknown): value is AppSettings {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isPortablePath(value1['default_folder']) &&
-    isArrayOf(value1['categories'], isCategoryRule) &&
-    typeof value1['connections_per_download'] === 'number' &&
-    typeof value1['max_concurrent_downloads'] === 'number' &&
-    (typeof value1['global_speed_limit'] === 'number' || value1['global_speed_limit'] === null) &&
-    isExtensionSettings(value1['extension']) &&
-    isTheme(value1['theme']) &&
-    isAccent(value1['accent']) &&
-    isClockFormat(value1['clock']) &&
-    isListLines(value1['list_lines']) &&
-    typeof value1['start_with_system'] === 'boolean' &&
-    typeof value1['close_to_tray'] === 'boolean' &&
-    isNotifyOnFinish(value1['notify_on_finish']) &&
-    isFinishNoticeTime(value1['finish_notice_time']) &&
-    isNotifyOnStart(value1['notify_on_start']) &&
-    isStartNoticeTime(value1['start_notice_time']) &&
-    typeof value1['notify_during_do_not_disturb'] === 'boolean' &&
-    typeof value1['auto_update_addons'] === 'boolean' &&
-    typeof value1['show_progress_windows'] === 'boolean' &&
-    isWhenFileExists(value1['when_file_exists']) &&
-    isMediaDefaults(value1['media']) &&
-    isArrayOf(value1['local_sites'], (value2: unknown) => typeof value2 === 'string') &&
-    typeof value1['update_suffix_list'] === 'boolean' &&
-    typeof value1['prerelease_updates'] === 'boolean' &&
-    isProxySettings(value1['proxy']))(value);
-}
-
-/** Whether `value` has the shape of a {@link AppSettingsPatch}; fields it does not name are not checked. */
-export function isAppSettingsPatch(value: unknown): value is AppSettingsPatch {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    (value1['default_folder'] === undefined || isPortablePath(value1['default_folder'])) &&
-    (value1['categories'] === undefined || isArrayOf(value1['categories'], isCategoryRule)) &&
-    (value1['connections_per_download'] === undefined ||
-      typeof value1['connections_per_download'] === 'number') &&
-    (value1['max_concurrent_downloads'] === undefined ||
-      typeof value1['max_concurrent_downloads'] === 'number') &&
-    (value1['global_speed_limit'] === undefined ||
-      typeof value1['global_speed_limit'] === 'number' ||
-      value1['global_speed_limit'] === null) &&
-    (value1['extension'] === undefined || isExtensionSettingsPatch(value1['extension'])) &&
-    (value1['theme'] === undefined || isTheme(value1['theme'])) &&
-    (value1['accent'] === undefined || isAccent(value1['accent'])) &&
-    (value1['clock'] === undefined || isClockFormat(value1['clock'])) &&
-    (value1['list_lines'] === undefined || isListLines(value1['list_lines'])) &&
-    (value1['start_with_system'] === undefined ||
-      typeof value1['start_with_system'] === 'boolean') &&
-    (value1['close_to_tray'] === undefined || typeof value1['close_to_tray'] === 'boolean') &&
-    (value1['notify_on_finish'] === undefined || isNotifyOnFinish(value1['notify_on_finish'])) &&
-    (value1['finish_notice_time'] === undefined ||
-      isFinishNoticeTime(value1['finish_notice_time'])) &&
-    (value1['notify_on_start'] === undefined || isNotifyOnStart(value1['notify_on_start'])) &&
-    (value1['start_notice_time'] === undefined || isStartNoticeTime(value1['start_notice_time'])) &&
-    (value1['notify_during_do_not_disturb'] === undefined ||
-      typeof value1['notify_during_do_not_disturb'] === 'boolean') &&
-    (value1['auto_update_addons'] === undefined ||
-      typeof value1['auto_update_addons'] === 'boolean') &&
-    (value1['show_progress_windows'] === undefined ||
-      typeof value1['show_progress_windows'] === 'boolean') &&
-    (value1['when_file_exists'] === undefined || isWhenFileExists(value1['when_file_exists'])) &&
-    (value1['media'] === undefined || isMediaDefaultsPatch(value1['media'])) &&
-    (value1['local_sites'] === undefined ||
-      isArrayOf(value1['local_sites'], (value2: unknown) => typeof value2 === 'string')) &&
-    (value1['update_suffix_list'] === undefined ||
-      typeof value1['update_suffix_list'] === 'boolean') &&
-    (value1['prerelease_updates'] === undefined ||
-      typeof value1['prerelease_updates'] === 'boolean') &&
-    (value1['proxy'] === undefined || isProxySettings(value1['proxy'])))(value);
 }
 
 /** Whether `value` has the shape of a {@link BrowserNotice}; fields it does not name are not checked. */
@@ -450,41 +194,9 @@ export function isCall(value: unknown): value is Call {
   );
 }
 
-/** Whether `value` has the shape of a {@link CaptureConfirmation}; fields it does not name are not checked. */
-export function isCaptureConfirmation(value: unknown): value is CaptureConfirmation {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    (typeof value1['folder'] === 'string' || value1['folder'] === null) &&
-    (typeof value1['file_name'] === 'string' || value1['file_name'] === null) &&
-    (isQueueId(value1['queue']) || value1['queue'] === null) &&
-    typeof value1['later'] === 'boolean')(value);
-}
-
 /** Whether `value` has the shape of a {@link CaptureSource}; fields it does not name are not checked. */
 export function isCaptureSource(value: unknown): value is CaptureSource {
   return value === 'browser_download' || value === 'context_menu' || value === 'media_button';
-}
-
-/** Whether `value` has the shape of a {@link Category}; fields it does not name are not checked. */
-export function isCategory(value: unknown): value is Category {
-  return (
-    value === 'video' ||
-    value === 'audio' ||
-    value === 'archive' ||
-    value === 'document' ||
-    value === 'program' ||
-    value === 'image' ||
-    value === 'other'
-  );
-}
-
-/** Whether `value` has the shape of a {@link CategoryRule}; fields it does not name are not checked. */
-export function isCategoryRule(value: unknown): value is CategoryRule {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isCategory(value1['category']) &&
-    isArrayOf(value1['extensions'], (value2: unknown) => typeof value2 === 'string') &&
-    isPortablePath(value1['folder']))(value);
 }
 
 /** Whether `value` has the shape of a {@link CheckAnswer}; fields it does not name are not checked. */
@@ -504,11 +216,6 @@ export function isCheckAnswer(value: unknown): value is CheckAnswer {
 /** Whether `value` has the shape of a {@link ClientKind}; fields it does not name are not checked. */
 export function isClientKind(value: unknown): value is ClientKind {
   return value === 'extension' || value === 'bridge' || value === 'cli' || value === 'app';
-}
-
-/** Whether `value` has the shape of a {@link ClockFormat}; fields it does not name are not checked. */
-export function isClockFormat(value: unknown): value is ClockFormat {
-  return value === 'twelve_hour' || value === 'twenty_four_hour';
 }
 
 /** Whether `value` has the shape of a {@link CookieJar}; fields it does not name are not checked. */
@@ -560,55 +267,6 @@ export function isDownloadCheck(value: unknown): value is DownloadCheck {
 /** Whether `value` has the shape of a {@link DownloadId}; fields it does not name are not checked. */
 export function isDownloadId(value: unknown): value is DownloadId {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
-/** Whether `value` has the shape of a {@link DownloadStatus}; fields it does not name are not checked. */
-export function isDownloadStatus(value: unknown): value is DownloadStatus {
-  return (
-    value === 'queued' ||
-    value === 'connecting' ||
-    value === 'downloading' ||
-    value === 'paused' ||
-    value === 'completed' ||
-    value === 'failed' ||
-    value === 'cancelled' ||
-    value === 'processing'
-  );
-}
-
-/** Whether `value` has the shape of a {@link DownloadSummary}; fields it does not name are not checked. */
-export function isDownloadSummary(value: unknown): value is DownloadSummary {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isDownloadId(value1['id']) &&
-    typeof value1['url'] === 'string' &&
-    typeof value1['file_name'] === 'string' &&
-    typeof value1['path'] === 'string' &&
-    isQueueId(value1['queue']) &&
-    isQueueReason(value1['queue_reason']) &&
-    isCategory(value1['category']) &&
-    isDownloadStatus(value1['status']) &&
-    (typeof value1['total'] === 'number' || value1['total'] === null) &&
-    typeof value1['done'] === 'number' &&
-    typeof value1['speed'] === 'number' &&
-    typeof value1['connections'] === 'number' &&
-    (typeof value1['eta_secs'] === 'number' || value1['eta_secs'] === null) &&
-    (isUserError(value1['error']) || value1['error'] === null) &&
-    (isWaitReason(value1['waiting']) || value1['waiting'] === null) &&
-    (isMediaSummary(value1['media']) || value1['media'] === null) &&
-    isUnixMillis(value1['added_at']) &&
-    (isUnixMillis(value1['completed_at']) || value1['completed_at'] === null) &&
-    (isProcessingProgress(value1['processing']) || value1['processing'] === null) &&
-    (typeof value1['proxy'] === 'string' || value1['proxy'] === null) &&
-    typeof value1['private'] === 'boolean')(value);
-}
-
-/** Whether `value` has the shape of a {@link DraftRules}; fields it does not name are not checked. */
-export function isDraftRules(value: unknown): value is DraftRules {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    (isQueueId(value1['queue']) || value1['queue'] === null) &&
-    isAddDownloads(value1['add_downloads']))(value);
 }
 
 /** Whether `value` has the shape of a {@link ErrorCode}; fields it does not name are not checked. */
@@ -664,153 +322,6 @@ export function isEvent(value: unknown): value is Event {
   );
 }
 
-/** Whether `value` has the shape of a {@link ExtensionSettings}; fields it does not name are not checked. */
-export function isExtensionSettings(value: unknown): value is ExtensionSettings {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    typeof value1['capture_enabled'] === 'boolean' &&
-    typeof value1['ask_before_download'] === 'boolean' &&
-    typeof value1['show_media_button'] === 'boolean' &&
-    isArrayOf(value1['ignored_sites'], (value2: unknown) => typeof value2 === 'string') &&
-    isArrayOf(value1['capture_extensions'], (value2: unknown) => typeof value2 === 'string') &&
-    typeof value1['min_capture_size'] === 'number' &&
-    isQueueId(value1['default_queue']) &&
-    (value1['video_sites'] === undefined ||
-      isArrayOf(value1['video_sites'], (value2: unknown) => typeof value2 === 'string')) &&
-    (value1['private_windows'] === undefined || typeof value1['private_windows'] === 'boolean'))(
-    value,
-  );
-}
-
-/** Whether `value` has the shape of a {@link ExtensionSettingsPatch}; fields it does not name are not checked. */
-export function isExtensionSettingsPatch(value: unknown): value is ExtensionSettingsPatch {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    (value1['capture_enabled'] === undefined ||
-      typeof value1['capture_enabled'] === 'boolean' ||
-      value1['capture_enabled'] === null) &&
-    (value1['ask_before_download'] === undefined ||
-      typeof value1['ask_before_download'] === 'boolean' ||
-      value1['ask_before_download'] === null) &&
-    (value1['show_media_button'] === undefined ||
-      typeof value1['show_media_button'] === 'boolean' ||
-      value1['show_media_button'] === null) &&
-    (value1['ignored_sites'] === undefined ||
-      isArrayOf(value1['ignored_sites'], (value2: unknown) => typeof value2 === 'string') ||
-      value1['ignored_sites'] === null) &&
-    (value1['add_ignored_sites'] === undefined ||
-      isArrayOf(value1['add_ignored_sites'], (value2: unknown) => typeof value2 === 'string') ||
-      value1['add_ignored_sites'] === null) &&
-    (value1['remove_ignored_sites'] === undefined ||
-      isArrayOf(value1['remove_ignored_sites'], (value2: unknown) => typeof value2 === 'string') ||
-      value1['remove_ignored_sites'] === null) &&
-    (value1['capture_extensions'] === undefined ||
-      isArrayOf(value1['capture_extensions'], (value2: unknown) => typeof value2 === 'string') ||
-      value1['capture_extensions'] === null) &&
-    (value1['min_capture_size'] === undefined ||
-      typeof value1['min_capture_size'] === 'number' ||
-      value1['min_capture_size'] === null) &&
-    (value1['default_queue'] === undefined ||
-      isQueueId(value1['default_queue']) ||
-      value1['default_queue'] === null) &&
-    (value1['video_sites'] === undefined ||
-      isArrayOf(value1['video_sites'], (value2: unknown) => typeof value2 === 'string') ||
-      value1['video_sites'] === null) &&
-    (value1['private_windows'] === undefined ||
-      typeof value1['private_windows'] === 'boolean' ||
-      value1['private_windows'] === null))(value);
-}
-
-/** Whether `value` has the shape of a {@link FileExistsAnswer}; fields it does not name are not checked. */
-export function isFileExistsAnswer(value: unknown): value is FileExistsAnswer {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isFileExistsChoice(value1['choice']) &&
-    typeof value1['remember'] === 'boolean')(value);
-}
-
-/** Whether `value` has the shape of a {@link FileExistsChoice}; fields it does not name are not checked. */
-export function isFileExistsChoice(value: unknown): value is FileExistsChoice {
-  return value === 'replace' || value === 'keep_both' || value === 'cancel';
-}
-
-/** Whether `value` has the shape of a {@link FileExistsQuestion}; fields it does not name are not checked. */
-export function isFileExistsQuestion(value: unknown): value is FileExistsQuestion {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isQuestionId(value1['id']) &&
-    isDownloadId(value1['download']) &&
-    typeof value1['url'] === 'string' &&
-    typeof value1['file_name'] === 'string' &&
-    typeof value1['folder'] === 'string' &&
-    typeof value1['size'] === 'number' &&
-    typeof value1['same_file'] === 'boolean' &&
-    (isUnixMillis(value1['saved_at']) || value1['saved_at'] === null))(value);
-}
-
-/** Whether `value` has the shape of a {@link FileTypeChoice}; fields it does not name are not checked. */
-export function isFileTypeChoice(value: unknown): value is FileTypeChoice {
-  return value === 'keep_confirmed' || value === 'use_servers' || value === 'cancel';
-}
-
-/** Whether `value` has the shape of a {@link FileTypeQuestion}; fields it does not name are not checked. */
-export function isFileTypeQuestion(value: unknown): value is FileTypeQuestion {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isQuestionId(value1['id']) &&
-    isDownloadId(value1['download']) &&
-    typeof value1['url'] === 'string' &&
-    typeof value1['confirmed_name'] === 'string' &&
-    typeof value1['server_name'] === 'string')(value);
-}
-
-/** Whether `value` has the shape of a {@link FinishNoticeTime}; fields it does not name are not checked. */
-export function isFinishNoticeTime(value: unknown): value is FinishNoticeTime {
-  return (
-    value === 'five_seconds' ||
-    value === 'eight_seconds' ||
-    value === 'fifteen_seconds' ||
-    value === 'until_closed'
-  );
-}
-
-/** Whether `value` has the shape of a {@link FinishedGroup}; fields it does not name are not checked. */
-export function isFinishedGroup(value: unknown): value is FinishedGroup {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    (isFinishedQueue(value1['queue']) || value1['queue'] === null) &&
-    isArrayOf(value1['downloads'], isDownloadSummary))(value);
-}
-
-/** Whether `value` has the shape of a {@link FinishedList}; fields it does not name are not checked. */
-export function isFinishedList(value: unknown): value is FinishedList {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) && isArrayOf(value1['groups'], isFinishedGroup))(value);
-}
-
-/** Whether `value` has the shape of a {@link FinishedQueue}; fields it does not name are not checked. */
-export function isFinishedQueue(value: unknown): value is FinishedQueue {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isQueueId(value1['id']) &&
-    typeof value1['name'] === 'string' &&
-    typeof value1['completed'] === 'number' &&
-    typeof value1['failed'] === 'number')(value);
-}
-
-/** Whether `value` has the shape of a {@link FixAction}; fields it does not name are not checked. */
-export function isFixAction(value: unknown): value is FixAction {
-  return (
-    value === 'retry' ||
-    value === 'refresh_link' ||
-    value === 'choose_folder' ||
-    value === 'free_disk_space' ||
-    value === 'keep_original' ||
-    value === 'proxy_settings' ||
-    value === 'change_queue'
-  );
-}
-
 /** Whether `value` has the shape of a {@link Header}; fields it does not name are not checked. */
 export function isHeader(value: unknown): value is Header {
   return ((value1: unknown): boolean =>
@@ -841,33 +352,6 @@ export function isHelloReply(value: unknown): value is HelloReply {
     typeof value1['protocol_version'] === 'number')(value);
 }
 
-/** Whether `value` has the shape of a {@link ImportPreview}; fields it does not name are not checked. */
-export function isImportPreview(value: unknown): value is ImportPreview {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isArrayOf(value1['folders'], isImportedFolder) &&
-    isArrayOf(value1['queues_added'], (value2: unknown) => typeof value2 === 'string') &&
-    isArrayOf(value1['queues_updated'], (value2: unknown) => typeof value2 === 'string') &&
-    isArrayOf(value1['proxies_added'], (value2: unknown) => typeof value2 === 'string') &&
-    isArrayOf(value1['proxies_updated'], (value2: unknown) => typeof value2 === 'string') &&
-    isArrayOf(value1['proxy_passwords_removed'], (value2: unknown) => typeof value2 === 'string') &&
-    isArrayOf(value1['local_sites_added'], (value2: unknown) => typeof value2 === 'string') &&
-    isArrayOf(value1['local_sites_removed'], (value2: unknown) => typeof value2 === 'string') &&
-    isArrayOf(value1['addons_to_offer'], isAddonId))(value);
-}
-
-/** Whether `value` has the shape of a {@link ImportedFolder}; fields it does not name are not checked. */
-export function isImportedFolder(value: unknown): value is ImportedFolder {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    typeof value1['setting'] === 'string' &&
-    isPortablePath(value1['requested']) &&
-    isPortablePath(value1['used']) &&
-    typeof value1['resolved'] === 'string' &&
-    (typeof value1['reason'] === 'string' || value1['reason'] === null) &&
-    typeof value1['outside_user_folders'] === 'boolean')(value);
-}
-
 /** Whether `value` has the shape of a {@link InvokeAction}; fields it does not name are not checked. */
 export function isInvokeAction(value: unknown): value is InvokeAction {
   return ((value1: unknown): boolean =>
@@ -885,89 +369,6 @@ export function isJarCookie(value: unknown): value is JarCookie {
     isSameSite(value1['same_site']))(value);
 }
 
-/** Whether `value` has the shape of a {@link LanguageSource}; fields it does not name are not checked. */
-export function isLanguageSource(value: unknown): value is LanguageSource {
-  return value === 'kept' || value === 'picked';
-}
-
-/** Whether `value` has the shape of a {@link Link}; fields it does not name are not checked. */
-export function isLink(value: unknown): value is Link {
-  return typeof value === 'string';
-}
-
-/** Whether `value` has the shape of a {@link LinkMatch}; fields it does not name are not checked. */
-export function isLinkMatch(value: unknown): value is LinkMatch {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    (isRuleMatch(value1['matched']) || value1['matched'] === null) &&
-    (isRuleMatch(value1['switched_off']) || value1['switched_off'] === null))(value);
-}
-
-/** Whether `value` has the shape of a {@link LinkProtocol}; fields it does not name are not checked. */
-export function isLinkProtocol(value: unknown): value is LinkProtocol {
-  return value === 'http' || value === 'https' || value === 'ftp';
-}
-
-/** Whether `value` has the shape of a {@link LinkTrial}; fields it does not name are not checked. */
-export function isLinkTrial(value: unknown): value is LinkTrial {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    typeof value1['url'] === 'string' &&
-    (isDraftRules(value1['draft']) || value1['draft'] === null))(value);
-}
-
-/** Whether `value` has the shape of a {@link ListLines}; fields it does not name are not checked. */
-export function isListLines(value: unknown): value is ListLines {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    typeof value1['link'] === 'boolean' &&
-    typeof value1['folder'] === 'boolean' &&
-    typeof value1['full_path'] === 'boolean')(value);
-}
-
-/** Whether `value` has the shape of a {@link MediaChoice}; fields it does not name are not checked. */
-export function isMediaChoice(value: unknown): value is MediaChoice {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isQuestionId(value1['id']) &&
-    typeof value1['title'] === 'string' &&
-    (typeof value1['page_url'] === 'string' || value1['page_url'] === null) &&
-    isArrayOf(value1['options'], isMediaOption) &&
-    typeof value1['folder'] === 'string' &&
-    (typeof value1['type_folder'] === 'string' || value1['type_folder'] === null) &&
-    isQueueId(value1['queue']) &&
-    isQueueReason(value1['queue_reason']) &&
-    isArrayOf(value1['subtitles'], isMediaSubtitle) &&
-    typeof value1['chapters'] === 'boolean' &&
-    (typeof value1['duration_ms'] === 'number' || value1['duration_ms'] === null) &&
-    isMediaSelection(value1['start']) &&
-    (typeof value1['missing_quality'] === 'string' || value1['missing_quality'] === null))(value);
-}
-
-/** Whether `value` has the shape of a {@link MediaDefaults}; fields it does not name are not checked. */
-export function isMediaDefaults(value: unknown): value is MediaDefaults {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isOutputDefaults(value1['video']) &&
-    isOutputDefaults(value1['audio']) &&
-    typeof value1['ask_each_time'] === 'boolean' &&
-    typeof value1['remember_choices'] === 'boolean' &&
-    isVideoQuality(value1['quality']) &&
-    isQualityFallback(value1['fallback']))(value);
-}
-
-/** Whether `value` has the shape of a {@link MediaDefaultsPatch}; fields it does not name are not checked. */
-export function isMediaDefaultsPatch(value: unknown): value is MediaDefaultsPatch {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    (value1['video'] === undefined || isOutputDefaultsPatch(value1['video'])) &&
-    (value1['audio'] === undefined || isOutputDefaultsPatch(value1['audio'])) &&
-    (value1['ask_each_time'] === undefined || typeof value1['ask_each_time'] === 'boolean') &&
-    (value1['remember_choices'] === undefined || typeof value1['remember_choices'] === 'boolean') &&
-    (value1['quality'] === undefined || isVideoQuality(value1['quality'])) &&
-    (value1['fallback'] === undefined || isQualityFallback(value1['fallback'])))(value);
-}
-
 /** Whether `value` has the shape of a {@link MediaHint}; fields it does not name are not checked. */
 export function isMediaHint(value: unknown): value is MediaHint {
   return ((value1: unknown): boolean =>
@@ -979,64 +380,6 @@ export function isMediaHint(value: unknown): value is MediaHint {
 /** Whether `value` has the shape of a {@link MediaKind}; fields it does not name are not checked. */
 export function isMediaKind(value: unknown): value is MediaKind {
   return value === 'hls' || value === 'dash' || value === 'direct' || value === 'page';
-}
-
-/** Whether `value` has the shape of a {@link MediaOption}; fields it does not name are not checked. */
-export function isMediaOption(value: unknown): value is MediaOption {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    typeof value1['id'] === 'string' &&
-    typeof value1['label'] === 'string' &&
-    (typeof value1['height'] === 'number' || value1['height'] === null) &&
-    typeof value1['audio_only'] === 'boolean' &&
-    (typeof value1['size'] === 'number' || value1['size'] === null) &&
-    typeof value1['needs_ffmpeg'] === 'boolean' &&
-    typeof value1['quality'] === 'string' &&
-    isArrayOf(value1['outputs'], isOutputFit))(value);
-}
-
-/** Whether `value` has the shape of a {@link MediaReading}; fields it does not name are not checked. */
-export function isMediaReading(value: unknown): value is MediaReading {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) && isQuestionId(value1['id']) && typeof value1['url'] === 'string')(value);
-}
-
-/** Whether `value` has the shape of a {@link MediaSelection}; fields it does not name are not checked. */
-export function isMediaSelection(value: unknown): value is MediaSelection {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    typeof value1['option_id'] === 'string' &&
-    (typeof value1['folder'] === 'string' || value1['folder'] === null) &&
-    (typeof value1['file_name'] === 'string' || value1['file_name'] === null) &&
-    (isQueueId(value1['queue']) || value1['queue'] === null) &&
-    typeof value1['later'] === 'boolean' &&
-    isOutputFormat(value1['output']) &&
-    (typeof value1['audio_kbps'] === 'number' || value1['audio_kbps'] === null) &&
-    isArrayOf(value1['subtitles'], (value2: unknown) => typeof value2 === 'string') &&
-    typeof value1['subtitle_files'] === 'boolean' &&
-    isLanguageSource(value1['languages']) &&
-    isUnembeddedSubtitles(value1['unembedded_subtitles']) &&
-    typeof value1['chapters'] === 'boolean')(value);
-}
-
-/** Whether `value` has the shape of a {@link MediaSubtitle}; fields it does not name are not checked. */
-export function isMediaSubtitle(value: unknown): value is MediaSubtitle {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    typeof value1['id'] === 'string' &&
-    typeof value1['language'] === 'string' &&
-    typeof value1['name'] === 'string' &&
-    typeof value1['auto'] === 'boolean')(value);
-}
-
-/** Whether `value` has the shape of a {@link MediaSummary}; fields it does not name are not checked. */
-export function isMediaSummary(value: unknown): value is MediaSummary {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    typeof value1['quality'] === 'string' &&
-    isMediaKind(value1['source']) &&
-    (typeof value1['video_key'] === 'string' || value1['video_key'] === null) &&
-    (typeof value1['instead_of'] === 'string' || value1['instead_of'] === null))(value);
 }
 
 /** Whether `value` has the shape of a {@link MediaTables}; fields it does not name are not checked. */
@@ -1070,11 +413,6 @@ export function isMessage(value: unknown): value is Message {
     ((value1: unknown): boolean =>
       isRecord(value1) && value1['kind'] === 'event' && isEvent(value1['event']))(value)
   );
-}
-
-/** Whether `value` has the shape of a {@link NameSyntax}; fields it does not name are not checked. */
-export function isNameSyntax(value: unknown): value is NameSyntax {
-  return value === 'wildcards' || value === 'regex';
 }
 
 /** Whether `value` has the shape of a {@link NewDownload}; fields it does not name are not checked. */
@@ -1120,18 +458,6 @@ export function isNoticePressed(value: unknown): value is NoticePressed {
 /** Whether `value` has the shape of a {@link NoticeShown}; fields it does not name are not checked. */
 export function isNoticeShown(value: unknown): value is NoticeShown {
   return ((value1: unknown): boolean => isRecord(value1) && isNoticeId(value1['id']))(value);
-}
-
-/** Whether `value` has the shape of a {@link NotifyOnFinish}; fields it does not name are not checked. */
-export function isNotifyOnFinish(value: unknown): value is NotifyOnFinish {
-  return (
-    value === 'notification' || value === 'browser' || value === 'window' || value === 'nothing'
-  );
-}
-
-/** Whether `value` has the shape of a {@link NotifyOnStart}; fields it does not name are not checked. */
-export function isNotifyOnStart(value: unknown): value is NotifyOnStart {
-  return value === 'browser' || value === 'nothing';
 }
 
 /** Whether `value` has the shape of a {@link OpenLinks}; fields it does not name are not checked. */
@@ -1180,68 +506,6 @@ export function isOutcome(value: unknown): value is Outcome {
       isRecord(value1) && value1['status'] === 'ok' && isReply(value1['value']))(value) ||
     ((value1: unknown): boolean =>
       isRecord(value1) && value1['status'] === 'err' && isProtocolError(value1['value']))(value)
-  );
-}
-
-/** Whether `value` has the shape of a {@link OutputDefaults}; fields it does not name are not checked. */
-export function isOutputDefaults(value: unknown): value is OutputDefaults {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isOutputFormat(value1['format']) &&
-    (typeof value1['audio_kbps'] === 'number' || value1['audio_kbps'] === null) &&
-    isArrayOf(value1['subtitle_languages'], (value2: unknown) => typeof value2 === 'string') &&
-    typeof value1['auto_subtitles'] === 'boolean' &&
-    isSubtitleChoice(value1['subtitles']) &&
-    isUnembeddedSubtitles(value1['unembedded_subtitles']) &&
-    typeof value1['chapters'] === 'boolean')(value);
-}
-
-/** Whether `value` has the shape of a {@link OutputDefaultsPatch}; fields it does not name are not checked. */
-export function isOutputDefaultsPatch(value: unknown): value is OutputDefaultsPatch {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    (value1['format'] === undefined || isOutputFormat(value1['format'])) &&
-    (value1['audio_kbps'] === undefined ||
-      typeof value1['audio_kbps'] === 'number' ||
-      value1['audio_kbps'] === null) &&
-    (value1['subtitle_languages'] === undefined ||
-      isArrayOf(value1['subtitle_languages'], (value2: unknown) => typeof value2 === 'string')) &&
-    (value1['auto_subtitles'] === undefined || typeof value1['auto_subtitles'] === 'boolean') &&
-    (value1['subtitles'] === undefined || isSubtitleChoice(value1['subtitles'])) &&
-    (value1['unembedded_subtitles'] === undefined ||
-      isUnembeddedSubtitles(value1['unembedded_subtitles'])) &&
-    (value1['chapters'] === undefined || typeof value1['chapters'] === 'boolean'))(value);
-}
-
-/** Whether `value` has the shape of a {@link OutputFit}; fields it does not name are not checked. */
-export function isOutputFit(value: unknown): value is OutputFit {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isOutputFormat(value1['format']) &&
-    typeof value1['ext'] === 'string' &&
-    isStreamAction(value1['video']) &&
-    isStreamAction(value1['audio']) &&
-    (typeof value1['video_codec'] === 'string' || value1['video_codec'] === null) &&
-    (typeof value1['audio_codec'] === 'string' || value1['audio_codec'] === null) &&
-    (typeof value1['audio_kbps'] === 'number' || value1['audio_kbps'] === null) &&
-    typeof value1['lossless_source'] === 'boolean' &&
-    (typeof value1['size'] === 'number' || value1['size'] === null) &&
-    typeof value1['embeds_subtitles'] === 'boolean' &&
-    typeof value1['chapters'] === 'boolean')(value);
-}
-
-/** Whether `value` has the shape of a {@link OutputFormat}; fields it does not name are not checked. */
-export function isOutputFormat(value: unknown): value is OutputFormat {
-  return (
-    value === 'original' ||
-    value === 'mp4' ||
-    value === 'mkv' ||
-    value === 'webm' ||
-    value === 'mp3' ||
-    value === 'm4a' ||
-    value === 'opus' ||
-    value === 'flac' ||
-    value === 'wav'
   );
 }
 
@@ -1315,45 +579,11 @@ export function isPageReads(value: unknown): value is PageReads {
   );
 }
 
-/** Whether `value` has the shape of a {@link PendingCapture}; fields it does not name are not checked. */
-export function isPendingCapture(value: unknown): value is PendingCapture {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isQuestionId(value1['id']) &&
-    typeof value1['url'] === 'string' &&
-    typeof value1['file_name'] === 'string' &&
-    typeof value1['folder'] === 'string' &&
-    typeof value1['type_folder'] === 'string' &&
-    isCategory(value1['category']) &&
-    (typeof value1['size'] === 'number' || value1['size'] === null) &&
-    isQueueId(value1['queue']) &&
-    isQueueReason(value1['queue_reason']) &&
-    (typeof value1['page_url'] === 'string' || value1['page_url'] === null))(value);
-}
-
-/** Whether `value` has the shape of a {@link PortablePath}; fields it does not name are not checked. */
-export function isPortablePath(value: unknown): value is PortablePath {
-  return typeof value === 'string';
-}
-
 /** Whether `value` has the shape of a {@link PrivateSessionEnded}; fields it does not name are not checked. */
 export function isPrivateSessionEnded(value: unknown): value is PrivateSessionEnded {
   return ((value1: unknown): boolean => isRecord(value1) && typeof value1['id'] === 'string')(
     value,
   );
-}
-
-/** Whether `value` has the shape of a {@link ProcessingProgress}; fields it does not name are not checked. */
-export function isProcessingProgress(value: unknown): value is ProcessingProgress {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isProcessingStep(value1['step']) &&
-    (typeof value1['per_mille'] === 'number' || value1['per_mille'] === null))(value);
-}
-
-/** Whether `value` has the shape of a {@link ProcessingStep}; fields it does not name are not checked. */
-export function isProcessingStep(value: unknown): value is ProcessingStep {
-  return value === 'joining' || value === 'finishing' || value === 'converting';
 }
 
 /** Whether `value` has the shape of a {@link ProtocolError}; fields it does not name are not checked. */
@@ -1364,248 +594,9 @@ export function isProtocolError(value: unknown): value is ProtocolError {
   );
 }
 
-/** Whether `value` has the shape of a {@link ProxyKind}; fields it does not name are not checked. */
-export function isProxyKind(value: unknown): value is ProxyKind {
-  return value === 'http' || value === 'https' || value === 'socks5';
-}
-
-/** Whether `value` has the shape of a {@link ProxyServer}; fields it does not name are not checked. */
-export function isProxyServer(value: unknown): value is ProxyServer {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isProxyServerId(value1['id']) &&
-    isProxyServerSettings(value1['settings']) &&
-    typeof value1['has_password'] === 'boolean' &&
-    (isProxyTestRun(value1['last_test']) || value1['last_test'] === null))(value);
-}
-
-/** Whether `value` has the shape of a {@link ProxyServerDraft}; fields it does not name are not checked. */
-export function isProxyServerDraft(value: unknown): value is ProxyServerDraft {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isProxyServerSettings(value1['settings']) &&
-    (value1['password'] === undefined ||
-      typeof value1['password'] === 'string' ||
-      value1['password'] === null))(value);
-}
-
-/** Whether `value` has the shape of a {@link ProxyServerId}; fields it does not name are not checked. */
-export function isProxyServerId(value: unknown): value is ProxyServerId {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
-/** Whether `value` has the shape of a {@link ProxyServerSettings}; fields it does not name are not checked. */
-export function isProxyServerSettings(value: unknown): value is ProxyServerSettings {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    typeof value1['name'] === 'string' &&
-    isProxyKind(value1['kind']) &&
-    typeof value1['host'] === 'string' &&
-    typeof value1['port'] === 'number' &&
-    typeof value1['user'] === 'string')(value);
-}
-
-/** Whether `value` has the shape of a {@link ProxySettings}; fields it does not name are not checked. */
-export function isProxySettings(value: unknown): value is ProxySettings {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isProxyUse(value1['proxy']) &&
-    isAppExceptions(value1['exceptions']) &&
-    typeof value1['ftp_bypass_proxy'] === 'boolean')(value);
-}
-
-/** Whether `value` has the shape of a {@link ProxyTestResult}; fields it does not name are not checked. */
-export function isProxyTestResult(value: unknown): value is ProxyTestResult {
-  return (
-    ((value1: unknown): boolean => isRecord(value1) && value1['outcome'] === 'works')(value) ||
-    ((value1: unknown): boolean => isRecord(value1) && value1['outcome'] === 'login_refused')(
-      value,
-    ) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['outcome'] === 'unreachable' &&
-      typeof value1['reason'] === 'string')(value) ||
-    ((value1: unknown): boolean => isRecord(value1) && value1['outcome'] === 'timed_out')(value)
-  );
-}
-
-/** Whether `value` has the shape of a {@link ProxyTestRun}; fields it does not name are not checked. */
-export function isProxyTestRun(value: unknown): value is ProxyTestRun {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) && isUnixMillis(value1['at']) && isProxyTestResult(value1['result']))(value);
-}
-
-/** Whether `value` has the shape of a {@link ProxyUse}; fields it does not name are not checked. */
-export function isProxyUse(value: unknown): value is ProxyUse {
-  return (
-    ((value1: unknown): boolean => isRecord(value1) && value1['kind'] === 'system')(value) ||
-    ((value1: unknown): boolean => isRecord(value1) && value1['kind'] === 'direct')(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['kind'] === 'server' && isProxyServerId(value1['id']))(value)
-  );
-}
-
-/** Whether `value` has the shape of a {@link QualityFallback}; fields it does not name are not checked. */
-export function isQualityFallback(value: unknown): value is QualityFallback {
-  return value === 'lower' || value === 'higher' || value === 'ask';
-}
-
-/** Whether `value` has the shape of a {@link Question}; fields it does not name are not checked. */
-export function isQuestion(value: unknown): value is Question {
-  return (
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['kind'] === 'capture' && isPendingCapture(value1['data']))(
-      value,
-    ) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['kind'] === 'reading' && isMediaReading(value1['data']))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['kind'] === 'choice' && isMediaChoice(value1['data']))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['kind'] === 'addon' && isAddonRequestItem(value1['data']))(
-      value,
-    ) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['kind'] === 'file_exists' && isFileExistsQuestion(value1['data']))(
-      value,
-    ) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['kind'] === 'file_type' && isFileTypeQuestion(value1['data']))(
-      value,
-    )
-  );
-}
-
-/** Whether `value` has the shape of a {@link QuestionId}; fields it does not name are not checked. */
-export function isQuestionId(value: unknown): value is QuestionId {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
-/** Whether `value` has the shape of a {@link Queue}; fields it does not name are not checked. */
-export function isQueue(value: unknown): value is Queue {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isQueueId(value1['id']) &&
-    typeof value1['is_default'] === 'boolean' &&
-    isQueueSettings(value1['settings']) &&
-    isQueueStatus(value1['status']))(value);
-}
-
-/** Whether `value` has the shape of a {@link QueueExceptions}; fields it does not name are not checked. */
-export function isQueueExceptions(value: unknown): value is QueueExceptions {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    typeof value1['system'] === 'boolean' &&
-    typeof value1['app_hosts'] === 'boolean' &&
-    typeof value1['use_hosts'] === 'boolean' &&
-    isArrayOf(value1['hosts'], (value2: unknown) => typeof value2 === 'string'))(value);
-}
-
 /** Whether `value` has the shape of a {@link QueueId}; fields it does not name are not checked. */
 export function isQueueId(value: unknown): value is QueueId {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
-/** Whether `value` has the shape of a {@link QueueNotify}; fields it does not name are not checked. */
-export function isQueueNotify(value: unknown): value is QueueNotify {
-  return value === 'each_download' || value === 'when_done';
-}
-
-/** Whether `value` has the shape of a {@link QueueReason}; fields it does not name are not checked. */
-export function isQueueReason(value: unknown): value is QueueReason {
-  return (
-    ((value1: unknown): boolean => isRecord(value1) && value1['kind'] === 'picked')(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['kind'] === 'matched' && isRule(value1['rule']))(value) ||
-    ((value1: unknown): boolean => isRecord(value1) && value1['kind'] === 'browser_queue')(value) ||
-    ((value1: unknown): boolean => isRecord(value1) && value1['kind'] === 'default_queue')(value)
-  );
-}
-
-/** Whether `value` has the shape of a {@link QueueReport}; fields it does not name are not checked. */
-export function isQueueReport(value: unknown): value is QueueReport {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isQueueId(value1['queue']) &&
-    typeof value1['name'] === 'string' &&
-    isArrayOf(value1['completed'], isDownloadSummary) &&
-    isArrayOf(value1['failed'], isDownloadSummary))(value);
-}
-
-/** Whether `value` has the shape of a {@link QueueRules}; fields it does not name are not checked. */
-export function isQueueRules(value: unknown): value is QueueRules {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    typeof value1['enabled'] === 'boolean' &&
-    isArrayOf(value1['sites'], (value2: unknown) => typeof value2 === 'string') &&
-    isArrayOf(value1['file_names'], (value2: unknown) => typeof value2 === 'string') &&
-    isNameSyntax(value1['file_name_syntax']) &&
-    isArrayOf(value1['file_types'], (value2: unknown) => typeof value2 === 'string') &&
-    isArrayOf(value1['categories'], isCategory) &&
-    isArrayOf(value1['protocols'], isLinkProtocol))(value);
-}
-
-/** Whether `value` has the shape of a {@link QueueSettings}; fields it does not name are not checked. */
-export function isQueueSettings(value: unknown): value is QueueSettings {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    typeof value1['name'] === 'string' &&
-    typeof value1['description'] === 'string' &&
-    (((value2: unknown): boolean => isRecord(value2) && value2['source'] === 'global')(
-      value1['max_concurrent'],
-    ) ||
-      ((value2: unknown): boolean =>
-        isRecord(value2) && value2['source'] === 'own' && typeof value2['value'] === 'number')(
-        value1['max_concurrent'],
-      )) &&
-    (((value2: unknown): boolean => isRecord(value2) && value2['source'] === 'global')(
-      value1['speed_limit'],
-    ) ||
-      ((value2: unknown): boolean =>
-        isRecord(value2) && value2['source'] === 'own' && typeof value2['value'] === 'number')(
-        value1['speed_limit'],
-      )) &&
-    (((value2: unknown): boolean => isRecord(value2) && value2['source'] === 'global')(
-      value1['connections'],
-    ) ||
-      ((value2: unknown): boolean =>
-        isRecord(value2) && value2['source'] === 'own' && typeof value2['value'] === 'number')(
-        value1['connections'],
-      )) &&
-    (((value2: unknown): boolean => isRecord(value2) && value2['source'] === 'global')(
-      value1['proxy'],
-    ) ||
-      ((value2: unknown): boolean =>
-        isRecord(value2) && value2['source'] === 'own' && isProxyUse(value2['value']))(
-        value1['proxy'],
-      )) &&
-    (((value2: unknown): boolean => isRecord(value2) && value2['source'] === 'global')(
-      value1['exceptions'],
-    ) ||
-      ((value2: unknown): boolean =>
-        isRecord(value2) && value2['source'] === 'own' && isQueueExceptions(value2['value']))(
-        value1['exceptions'],
-      )) &&
-    (isSchedule(value1['schedule']) || value1['schedule'] === null) &&
-    isAddDownloads(value1['add_downloads']) &&
-    isQueueNotify(value1['notify']) &&
-    (((value2: unknown): boolean => isRecord(value2) && value2['source'] === 'global')(
-      value1['folder'],
-    ) ||
-      ((value2: unknown): boolean =>
-        isRecord(value2) && value2['source'] === 'own' && isPortablePath(value2['value']))(
-        value1['folder'],
-      )) &&
-    (typeof value1['icon'] === 'string' || value1['icon'] === null))(value);
-}
-
-/** Whether `value` has the shape of a {@link QueueStatus}; fields it does not name are not checked. */
-export function isQueueStatus(value: unknown): value is QueueStatus {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    typeof value1['paused'] === 'boolean' &&
-    typeof value1['running_outside_schedule'] === 'boolean' &&
-    typeof value1['running_until_empty'] === 'boolean')(value);
 }
 
 /** Whether `value` has the shape of a {@link QueueSummary}; fields it does not name are not checked. */
@@ -1615,16 +606,6 @@ export function isQueueSummary(value: unknown): value is QueueSummary {
     isQueueId(value1['id']) &&
     typeof value1['name'] === 'string' &&
     typeof value1['is_default'] === 'boolean')(value);
-}
-
-/** Whether `value` has the shape of a {@link Repeated}; fields it does not name are not checked. */
-export function isRepeated(value: unknown): value is Repeated {
-  return (
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['kind'] === 'question' && isQuestionId(value1['data']))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['kind'] === 'download' && isDownloadId(value1['data']))(value)
-  );
 }
 
 /** Whether `value` has the shape of a {@link Reply}; fields it does not name are not checked. */
@@ -1662,52 +643,12 @@ export function isReply(value: unknown): value is Reply {
   );
 }
 
-/** Whether `value` has the shape of a {@link Reveal}; fields it does not name are not checked. */
-export function isReveal(value: unknown): value is Reveal {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    (isQueueId(value1['queue']) || value1['queue'] === null) &&
-    isArrayOf(value1['ids'], isDownloadId) &&
-    (value1['proxy_settings'] === undefined || typeof value1['proxy_settings'] === 'boolean') &&
-    (value1['details'] === undefined || typeof value1['details'] === 'boolean'))(value);
-}
-
 /** Whether `value` has the shape of a {@link Revision}; fields it does not name are not checked. */
 export function isRevision(value: unknown): value is Revision {
   return ((value1: unknown): boolean =>
     isRecord(value1) &&
     typeof value1['instance'] === 'string' &&
     typeof value1['counter'] === 'number')(value);
-}
-
-/** Whether `value` has the shape of a {@link Rule}; fields it does not name are not checked. */
-export function isRule(value: unknown): value is Rule {
-  return (
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['kind'] === 'site' && typeof value1['value'] === 'string')(
-      value,
-    ) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['kind'] === 'file_name' && typeof value1['value'] === 'string')(
-      value,
-    ) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['kind'] === 'file_type' && typeof value1['value'] === 'string')(
-      value,
-    ) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['kind'] === 'category' && isCategory(value1['value']))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['kind'] === 'protocol' && isLinkProtocol(value1['value']))(value)
-  );
-}
-
-/** Whether `value` has the shape of a {@link RuleMatch}; fields it does not name are not checked. */
-export function isRuleMatch(value: unknown): value is RuleMatch {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    (isQueueId(value1['queue']) || value1['queue'] === null) &&
-    isRule(value1['rule']))(value);
 }
 
 /** Whether `value` has the shape of a {@link SameSite}; fields it does not name are not checked. */
@@ -1717,51 +658,12 @@ export function isSameSite(value: unknown): value is SameSite {
   );
 }
 
-/** Whether `value` has the shape of a {@link Schedule}; fields it does not name are not checked. */
-export function isSchedule(value: unknown): value is Schedule {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isTimeOfDay(value1['start']) &&
-    (isTimeOfDay(value1['stop']) || value1['stop'] === null) &&
-    isArrayOf(value1['days'], isWeekday))(value);
-}
-
 /** Whether `value` has the shape of a {@link SetOption}; fields it does not name are not checked. */
 export function isSetOption(value: unknown): value is SetOption {
   return ((value1: unknown): boolean =>
     isRecord(value1) && typeof value1['id'] === 'string' && isOptionChange(value1['change']))(
     value,
   );
-}
-
-/** Whether `value` has the shape of a {@link SettingsFile}; fields it does not name are not checked. */
-export function isSettingsFile(value: unknown): value is SettingsFile {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    typeof value1['format_version'] === 'number' &&
-    typeof value1['app_version'] === 'string' &&
-    isUnixMillis(value1['exported_at']) &&
-    isAppSettings(value1['settings']) &&
-    isArrayOf(value1['queues'], isSettingsFileQueue) &&
-    isArrayOf(value1['proxy_servers'], isSettingsFileProxy) &&
-    isArrayOf(value1['addons'], isAddonId))(value);
-}
-
-/** Whether `value` has the shape of a {@link SettingsFileProxy}; fields it does not name are not checked. */
-export function isSettingsFileProxy(value: unknown): value is SettingsFileProxy {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) && isProxyServerId(value1['id']) && isProxyServerSettings(value1['settings']))(
-    value,
-  );
-}
-
-/** Whether `value` has the shape of a {@link SettingsFileQueue}; fields it does not name are not checked. */
-export function isSettingsFileQueue(value: unknown): value is SettingsFileQueue {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isQueueId(value1['id']) &&
-    typeof value1['is_default'] === 'boolean' &&
-    isQueueSettings(value1['settings']))(value);
 }
 
 /** Whether `value` has the shape of a {@link ShellConfig}; fields it does not name are not checked. */
@@ -1777,272 +679,6 @@ export function isShellConfig(value: unknown): value is ShellConfig {
     typeof value1['min_capture_size'] === 'number' &&
     isArrayOf(value1['video_sites'], (value2: unknown) => typeof value2 === 'string') &&
     isMediaTables(value1['media']))(value);
-}
-
-/** Whether `value` has the shape of a {@link StartNoticeTime}; fields it does not name are not checked. */
-export function isStartNoticeTime(value: unknown): value is StartNoticeTime {
-  return (
-    value === 'three_seconds' ||
-    value === 'five_seconds' ||
-    value === 'eight_seconds' ||
-    value === 'ten_seconds'
-  );
-}
-
-/** Whether `value` has the shape of a {@link StartupNotice}; fields it does not name are not checked. */
-export function isStartupNotice(value: unknown): value is StartupNotice {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    typeof value1['title'] === 'string' &&
-    typeof value1['message'] === 'string' &&
-    typeof value1['set_aside'] === 'boolean')(value);
-}
-
-/** Whether `value` has the shape of a {@link StreamAction}; fields it does not name are not checked. */
-export function isStreamAction(value: unknown): value is StreamAction {
-  return value === 'none' || value === 'copy' || value === 'encode';
-}
-
-/** Whether `value` has the shape of a {@link SubtitleChoice}; fields it does not name are not checked. */
-export function isSubtitleChoice(value: unknown): value is SubtitleChoice {
-  return value === 'off' || value === 'inside' || value === 'files';
-}
-
-/** Whether `value` has the shape of a {@link SuffixListInfo}; fields it does not name are not checked. */
-export function isSuffixListInfo(value: unknown): value is SuffixListInfo {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    isUnixMillis(value1['published']) &&
-    (isUnixMillis(value1['checked']) || value1['checked'] === null) &&
-    typeof value1['check_failed'] === 'boolean')(value);
-}
-
-/** Whether `value` has the shape of a {@link Theme}; fields it does not name are not checked. */
-export function isTheme(value: unknown): value is Theme {
-  return value === 'system' || value === 'light' || value === 'dark';
-}
-
-/** Whether `value` has the shape of a {@link TimeOfDay}; fields it does not name are not checked. */
-export function isTimeOfDay(value: unknown): value is TimeOfDay {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) && typeof value1['hour'] === 'number' && typeof value1['minute'] === 'number')(
-    value,
-  );
-}
-
-/** Whether `value` has the shape of a {@link UiEvent}; fields it does not name are not checked. */
-export function isUiEvent(value: unknown): value is UiEvent {
-  return (
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'downloads_changed' &&
-      isArrayOf(value1['data'], isDownloadSummary))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'downloads_removed' &&
-      isArrayOf(value1['data'], isDownloadId))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'queues_changed' &&
-      isArrayOf(value1['data'], isQueue))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'proxy_servers_changed' &&
-      isArrayOf(value1['data'], isProxyServer))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['type'] === 'settings_changed' && isAppSettings(value1['data']))(
-      value,
-    ) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['type'] === 'captured' && isDownloadSummary(value1['data']))(
-      value,
-    ) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'confirmation_requested' &&
-      isPendingCapture(value1['data']))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['type'] === 'storage_failed' && isUserError(value1['data']))(
-      value,
-    ) ||
-    ((value1: unknown): boolean => isRecord(value1) && value1['type'] === 'storage_recovered')(
-      value,
-    ) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'media_choice_requested' &&
-      isMediaChoice(value1['data']))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'file_exists_requested' &&
-      isFileExistsQuestion(value1['data']))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'file_type_requested' &&
-      isFileTypeQuestion(value1['data']))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['type'] === 'capture_repeated' && isRepeated(value1['data']))(
-      value,
-    ) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'media_captured' &&
-      ((value2: unknown): boolean =>
-        isRecord(value2) &&
-        isQuestionId(value2['id']) &&
-        typeof value2['title'] === 'string' &&
-        typeof value2['private'] === 'boolean')(value1['data']))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'media_analysing' &&
-      ((value2: unknown): boolean =>
-        isRecord(value2) && isQuestionId(value2['id']) && typeof value2['url'] === 'string')(
-        value1['data'],
-      ))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'addons_changed' &&
-      isArrayOf(value1['data'], isAddonInfo))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'suffix_list_checked' &&
-      isSuffixListInfo(value1['data']))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'addon_required' &&
-      ((value2: unknown): boolean =>
-        isRecord(value2) &&
-        isAddonInfo(value2['addon']) &&
-        typeof value2['url'] === 'string' &&
-        isQuestionId(value2['id']))(value1['data']))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'confirmation_closed' &&
-      ((value2: unknown): boolean => isRecord(value2) && isQuestionId(value2['id']))(
-        value1['data'],
-      ))(value) ||
-    ((value1: unknown): boolean => isRecord(value1) && value1['type'] === 'window_requested')(
-      value,
-    ) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'links_requested' &&
-      isArrayOf(value1['data'], (value2: unknown) => typeof value2 === 'string'))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['type'] === 'browser_settings_requested')(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['type'] === 'notice_shown' && isNoticeId(value1['data']))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['type'] === 'notice_pressed' && isNoticePressed(value1['data']))(
-      value,
-    ) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) && value1['type'] === 'queue_finished' && isQueueReport(value1['data']))(
-      value,
-    )
-  );
-}
-
-/** Whether `value` has the shape of a {@link UnembeddedSubtitles}; fields it does not name are not checked. */
-export function isUnembeddedSubtitles(value: unknown): value is UnembeddedSubtitles {
-  return value === 'files' || value === 'skip';
-}
-
-/** Whether `value` has the shape of a {@link UnixMillis}; fields it does not name are not checked. */
-export function isUnixMillis(value: unknown): value is UnixMillis {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
-/** Whether `value` has the shape of a {@link UserError}; fields it does not name are not checked. */
-export function isUserError(value: unknown): value is UserError {
-  return ((value1: unknown): boolean =>
-    isRecord(value1) &&
-    typeof value1['message'] === 'string' &&
-    (isFixAction(value1['fix']) || value1['fix'] === null))(value);
-}
-
-/** Whether `value` has the shape of a {@link VideoQuality}; fields it does not name are not checked. */
-export function isVideoQuality(value: unknown): value is VideoQuality {
-  return (
-    value === 'best' ||
-    value === 'audio_only' ||
-    ((value1: unknown): boolean => isRecord(value1) && typeof value1['height'] === 'number')(value)
-  );
-}
-
-/** Whether `value` has the shape of a {@link WaitReason}; fields it does not name are not checked. */
-export function isWaitReason(value: unknown): value is WaitReason {
-  return (
-    ((value1: unknown): boolean => isRecord(value1) && value1['type'] === 'queue_paused')(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'queue_schedule' &&
-      ((value2: unknown): boolean =>
-        isRecord(value2) && (isTimeOfDay(value2['starts_at']) || value2['starts_at'] === null))(
-        value1['data'],
-      ))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'queue_full' &&
-      ((value2: unknown): boolean =>
-        isRecord(value2) &&
-        typeof value2['running'] === 'number' &&
-        typeof value2['limit'] === 'number')(value1['data']))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'global_limit' &&
-      ((value2: unknown): boolean =>
-        isRecord(value2) &&
-        typeof value2['running'] === 'number' &&
-        typeof value2['limit'] === 'number')(value1['data']))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'in_line' &&
-      ((value2: unknown): boolean => isRecord(value2) && typeof value2['position'] === 'number')(
-        value1['data'],
-      ))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'server_refused' &&
-      ((value2: unknown): boolean => isRecord(value2) && isUnixMillis(value2['retry_at']))(
-        value1['data'],
-      ))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'host_wait' &&
-      ((value2: unknown): boolean =>
-        isRecord(value2) &&
-        typeof value2['seconds'] === 'number' &&
-        (typeof value2['attempt'] === 'number' || value2['attempt'] === null) &&
-        (typeof value2['of'] === 'number' || value2['of'] === null))(value1['data']))(value) ||
-    ((value1: unknown): boolean =>
-      isRecord(value1) &&
-      value1['type'] === 'reconnecting' &&
-      ((value2: unknown): boolean =>
-        isRecord(value2) &&
-        typeof value2['attempt'] === 'number' &&
-        typeof value2['of'] === 'number')(value1['data']))(value)
-  );
-}
-
-/** Whether `value` has the shape of a {@link Weekday}; fields it does not name are not checked. */
-export function isWeekday(value: unknown): value is Weekday {
-  return (
-    value === 'mon' ||
-    value === 'tue' ||
-    value === 'wed' ||
-    value === 'thu' ||
-    value === 'fri' ||
-    value === 'sat' ||
-    value === 'sun'
-  );
-}
-
-/** Whether `value` has the shape of a {@link WhenFileExists}; fields it does not name are not checked. */
-export function isWhenFileExists(value: unknown): value is WhenFileExists {
-  return (
-    value === 'ask' || value === 'replace' || value === 'keep_existing' || value === 'keep_both'
-  );
 }
 
 /** Whether `value` has the shape of a {@link WithdrawOutcome}; fields it does not name are not checked. */

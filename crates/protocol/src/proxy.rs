@@ -3,28 +3,24 @@
 //! and a queue's ([`QueueSettings`](crate::app::QueueSettings)). Passwords never leave the app.
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use crate::app::Update;
 use crate::{ProxyServerId, Secret, UnixMillis};
 
-crate::exported::exported_consts! {
-    /// Most characters in a proxy's host name.
-    pub const MAX_PROXY_HOST_CHARS: usize = 253;
-    /// Most bytes in a proxy's user name or password: SOCKS5 sends each in at most 255 (RFC 1929).
-    pub const MAX_PROXY_LOGIN_BYTES: usize = 255;
-    /// Most hosts in one list of exceptions.
-    pub const MAX_PROXY_EXCEPTIONS: usize = 256;
-    /// Most characters in a proxy server's name.
-    pub const MAX_PROXY_NAME_CHARS: usize = 60;
-    /// Most proxy servers there can be.
-    pub const MAX_PROXY_SERVERS: usize = 100;
-}
+/// Most characters in a proxy's host name.
+pub const MAX_PROXY_HOST_CHARS: usize = 253;
+/// Most bytes in a proxy's user name or password: SOCKS5 sends each in at most 255 (RFC 1929).
+pub const MAX_PROXY_LOGIN_BYTES: usize = 255;
+/// Most hosts in one list of exceptions.
+pub const MAX_PROXY_EXCEPTIONS: usize = 256;
+/// Most characters in a proxy server's name.
+pub const MAX_PROXY_NAME_CHARS: usize = 60;
+/// Most proxy servers there can be.
+pub const MAX_PROXY_SERVERS: usize = 100;
 
 /// What a proxy speaks.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export)]
 pub enum ProxyKind {
     /// An HTTP proxy, reached over plain HTTP.
     #[default]
@@ -37,8 +33,7 @@ pub enum ProxyKind {
 }
 
 /// A proxy server as the person edits it (D73.1).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProxyServerSettings {
     /// Unique among the profiles; empty shows the server's address instead.
     pub name: String,
@@ -75,8 +70,7 @@ impl ProxyServerSettings {
 }
 
 /// A saved proxy server.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProxyServer {
     pub id: ProxyServerId,
     pub settings: ProxyServerSettings,
@@ -87,8 +81,7 @@ pub struct ProxyServer {
 }
 
 /// One Test connection of a saved profile.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProxyTestRun {
     /// When it ran, in Unix time in milliseconds.
     pub at: UnixMillis,
@@ -96,9 +89,8 @@ pub struct ProxyTestRun {
 }
 
 /// Which proxy requests go through.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
-#[ts(export)]
 pub enum ProxyUse {
     /// The computer's proxy: the proxy variables of the environment, or else on Windows
     /// the proxy in the network settings.
@@ -110,8 +102,7 @@ pub enum ProxyUse {
 }
 
 /// The hosts the app reaches directly (D73.7).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppExceptions {
     /// The computer's bypass list: `NO_PROXY`, or else on Windows the system proxy's exceptions.
     pub system: bool,
@@ -133,8 +124,7 @@ impl Default for AppExceptions {
 }
 
 /// The hosts a queue reaches directly when it does not follow the app's (D73.7).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueExceptions {
     /// The computer's bypass list.
     pub system: bool,
@@ -147,8 +137,7 @@ pub struct QueueExceptions {
 }
 
 /// The app's proxy, as [`AppSettings::proxy`](crate::app::AppSettings::proxy) holds it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProxySettings {
     /// The proxy of every queue that follows the app.
     pub proxy: ProxyUse,
@@ -161,20 +150,17 @@ pub struct ProxySettings {
 /// A profile's settings with a change to its password: a missing `password` keeps the saved
 /// one, `null` removes it, and a string replaces it. A password kept as it is stays only while
 /// the profile's type, server, port and user name stay (D71.2).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[ts(export, optional_fields)]
 pub struct ProxyServerDraft {
     pub settings: ProxyServerSettings,
     #[serde(default, skip_serializing_if = "Update::is_keep")]
-    #[ts(optional, as = "Option<Option<String>>")]
     pub password: Update<Option<Secret>>,
 }
 
 /// What a test of a proxy found (D71.5).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
-#[ts(export)]
 pub enum ProxyTestResult {
     /// A request went through and got an answer.
     Works,

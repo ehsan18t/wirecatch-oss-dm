@@ -1960,3 +1960,12 @@ Decided on 2026-11-29. It amends D154.2.
 
 1. A download into a folder that starts over at a name with a resume file but no part file creates the part file there (`create_new`) and takes its lock before it deletes the resume file, and sizes it only after. Of two runs that found the name this way, the second's create fails and it looks again past the name, so neither empties nor shares the other's part file.
 2. The new part file stays empty until the resume file is gone, so its zeros are still never counted as downloaded. When the resume file cannot be deleted, or the part file cannot be sized, the new part file is deleted again and the run ends.
+
+### D295. Only what the extension reads has TypeScript
+
+Decided on 2026-11-29. It amends D15.
+
+1. `wirecatch-protocol` generates TypeScript only for the types and constants the browser extension reads, and the types those name. The settings, queue, proxy, rule and desktop types (`app`, `proxy`, `rules`, `desktop`), the subtitle languages and the media format tables had TypeScript for the Tauri desktop app (D95, D99). Only Rust reads them now, so they have no `TS` derive, and their limits are plain Rust constants.
+2. They stay in `wirecatch-protocol`: the settings file, the store, core and the desktop app all read them, and the extension's settings are part of `AppSettings`.
+3. Types the desktop app uses only in its own process (the `desktop` module, the rule trial and match types, `Language`) have no serde derives either.
+4. A generated guard checks that a branded number is at least 0 only for an id (a brand ending in `Id`), so a signed branded number is not refused.

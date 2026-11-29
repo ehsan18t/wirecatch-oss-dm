@@ -5,7 +5,6 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use crate::secrets::HIDDEN;
 
@@ -77,8 +76,7 @@ impl fmt::Debug for Address<'_> {
 /// (`ftp://me:password@host`), which logs and error reports leave out.
 // A newtype struct, which serde writes and reads as the string inside it; its `Debug`
 // prints it as `Address` does.
-#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
-#[ts(as = "String")]
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Link(String);
 
 impl Link {

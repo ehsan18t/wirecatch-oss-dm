@@ -134,17 +134,26 @@ function isBrand(node) {
   );
 }
 
-/** The check that `subject` is every member of the intersection `node` but its brand. A branded number is an id, which the app counts from 0 up, so it is a whole number no smaller than 0 that JavaScript holds exactly. */
+/** The name a brand gives its type (`"DownloadId"`). */
+function brandName(node) {
+  const [member] = node.members;
+  return member.type && ts.isLiteralTypeNode(member.type) ? member.type.literal.text : '';
+}
+
+/** The check that `subject` is every member of the intersection `node` but its brand. A branded number is a whole number JavaScript holds exactly; an id (its brand ends in `Id`), which the app counts from 0 up, is also no smaller than 0. */
 function intersectionCheck(node, subject, context) {
   const checked = node.types.filter((member) => !isBrand(member));
   if (checked.length === 0) throw new Unsupported(`type ${node.getText()}`);
-  const branded = checked.length < node.types.length;
+  const brand = node.types.find(isBrand);
+  const id = brand !== undefined && brandName(brand).endsWith('Id');
   return checked
-    .map((member) =>
-      branded && member.kind === ts.SyntaxKind.NumberKeyword
-        ? `(typeof ${subject} === "number" && Number.isSafeInteger(${subject}) && ${subject} >= 0)`
-        : `(${check(member, subject, context)})`,
-    )
+    .map((member) => {
+      if (brand === undefined || member.kind !== ts.SyntaxKind.NumberKeyword) {
+        return `(${check(member, subject, context)})`;
+      }
+      const whole = `typeof ${subject} === "number" && Number.isSafeInteger(${subject})`;
+      return id ? `(${whole} && ${subject} >= 0)` : `(${whole})`;
+    })
     .join(' && ');
 }
 

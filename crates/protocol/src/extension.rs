@@ -12,15 +12,16 @@ use crate::secrets::HIDDEN;
 use crate::{DEFAULT_QUEUE_ID, DownloadId, QueueId};
 
 crate::exported::exported_consts! {
-    /// Most sites the list of sites to ignore holds. A patch naming more than this in one of its lists is refused before any site in it is read (D37.1).
-    pub const MAX_IGNORED_SITES: usize = 1000;
-    /// Most sites the person can add to the video sites the apps know (D51).
-    pub const MAX_VIDEO_SITES: usize = 200;
-    /// Longest site in the list of sites to ignore, in characters: the longest host name DNS allows.
-    pub const MAX_SITE_CHARS: usize = 253;
     /// Most redirect addresses kept for a browser download.
     pub const MAX_DOWNLOAD_REDIRECTS: usize = 20;
 }
+
+/// Most sites the list of sites to ignore holds. A patch naming more than this in one of its lists is refused before any site in it is read (D37.1).
+pub const MAX_IGNORED_SITES: usize = 1000;
+/// Most sites the person can add to the video sites the apps know (D51).
+pub const MAX_VIDEO_SITES: usize = 200;
+/// Longest site in the list of sites to ignore, in characters: the longest host name DNS allows.
+pub const MAX_SITE_CHARS: usize = 253;
 
 /// A download captured in the browser. Its `Debug` hides the cookies, the values of the headers that may carry a sign-in (see [`Header`]) and any sign-in in its addresses.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -430,8 +431,7 @@ pub struct NoticePressed {
     clippy::struct_excessive_bools,
     reason = "each bool is an independent setting the person switches on its own, as in `AppSettings`; grouping them would change the wire format for no gain"
 )]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExtensionSettings {
     /// Master switch: take over browser downloads at all.
     pub capture_enabled: bool,
@@ -446,7 +446,6 @@ pub struct ExtensionSettings {
     /// File extensions to capture, lower case and without the dot. Empty means all.
     pub capture_extensions: Vec<String>,
     /// Files known to be smaller than this stay in the browser.
-    #[ts(type = "number")]
     pub min_capture_size: u64,
     /// Queue captured downloads go to when the capture names none.
     pub default_queue: QueueId,
@@ -456,11 +455,9 @@ pub struct ExtensionSettings {
     /// under it, and any page but the home page. Added in D51: settings from an app from
     /// before it have none, so the extension reads it as optional.
     #[serde(default)]
-    #[ts(as = "Option<Vec<String>>", optional)]
     pub video_sites: Vec<String>,
     /// Take downloads and media from private windows too (D82). An app from before it sends none, which means on.
     #[serde(default = "on")]
-    #[ts(as = "Option<bool>", optional)]
     pub private_windows: bool,
 }
 
@@ -487,8 +484,7 @@ impl Default for ExtensionSettings {
 }
 
 /// A partial update: only fields that are `Some` change.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export, optional_fields = nullable)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExtensionSettingsPatch {
     /// The new [`ExtensionSettings::capture_enabled`].
     pub capture_enabled: Option<bool>,
@@ -506,7 +502,6 @@ pub struct ExtensionSettingsPatch {
     /// The new [`ExtensionSettings::capture_extensions`], replacing the whole list.
     pub capture_extensions: Option<Vec<String>>,
     /// The new [`ExtensionSettings::min_capture_size`], in bytes.
-    #[ts(optional, type = "number | null")]
     pub min_capture_size: Option<u64>,
     /// The new [`ExtensionSettings::default_queue`].
     pub default_queue: Option<QueueId>,

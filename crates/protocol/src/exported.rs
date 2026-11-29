@@ -4,10 +4,8 @@
 //! ordinary Rust constant, and the generator test in this module also writes it, with its
 //! name, value and doc comment, into `constants.ts` in the folder `ts-rs` writes to, so the
 //! apps import it from `@wirecatch/protocol` instead of repeating the number. Tables that
-//! belong to a type, such as the audio bit rates of each [`OutputFormat`], are written from
-//! that type's methods.
-//!
-//! [`OutputFormat`]: crate::app::OutputFormat
+//! belong to a type, such as the names of the shell's actions, are written from that type's
+//! methods.
 
 /// Declares public constants that are also written into the generated TypeScript.
 ///
@@ -134,7 +132,7 @@ macro_rules! enum_lists {
     };
 }
 
-enum_lists!(Accent, FixAction);
+enum_lists!(Accent);
 
 #[cfg(test)]
 impl Exported for crate::QueueId {
@@ -300,7 +298,6 @@ mod tests {
     use serde_json::Value;
 
     use super::Constant;
-    use crate::app::OutputFormat;
 
     /// The file written into the generated folder. `packages/protocol/scripts/index-source.mjs`
     /// re-exports it from the package by this name.
@@ -308,123 +305,6 @@ mod tests {
 
     /// The fixtures file written into the generated folder; not exported from the package.
     const FIXTURES: &str = "fixtures.json";
-
-    /// Every output format, in the order the tables list them. Each format names the one
-    /// after it, so a new format does not compile until it is given a place in the chain.
-    fn output_formats() -> Vec<OutputFormat> {
-        let mut all = Vec::new();
-        let mut next = Some(OutputFormat::Original);
-        while let Some(format) = next {
-            all.push(format);
-            next = match format {
-                OutputFormat::Original => Some(OutputFormat::Mp4),
-                OutputFormat::Mp4 => Some(OutputFormat::Mkv),
-                OutputFormat::Mkv => Some(OutputFormat::Webm),
-                OutputFormat::Webm => Some(OutputFormat::Mp3),
-                OutputFormat::Mp3 => Some(OutputFormat::M4a),
-                OutputFormat::M4a => Some(OutputFormat::Opus),
-                OutputFormat::Opus => Some(OutputFormat::Flac),
-                OutputFormat::Flac => Some(OutputFormat::Wav),
-                OutputFormat::Wav => None,
-            };
-        }
-        all
-    }
-
-    /// A TypeScript object with one entry per format that has a value, keyed by the format's
-    /// name on the wire.
-    fn per_format(
-        name: &'static str,
-        docs: &[&'static str],
-        annotation: &'static str,
-        value_of: impl Fn(OutputFormat) -> Option<String>,
-    ) -> Constant {
-        let entries: Vec<String> = output_formats()
-            .into_iter()
-            .filter_map(|format| {
-                let Value::String(key) = serde_json::to_value(format).unwrap() else {
-                    panic!("{format:?} is not written as a string");
-                };
-                value_of(format).map(|value| format!("  {key}: {value},"))
-            })
-            .collect();
-        Constant {
-            name,
-            docs: docs.to_vec(),
-            written: super::Written {
-                value: format!("{{\n{}\n}}", entries.join("\n")),
-                annotation: Some(annotation),
-                imports: &["OutputFormat"],
-            },
-        }
-    }
-
-    /// A TypeScript list of the formats `keep` keeps, in the order the menus list them.
-    fn format_list(
-        name: &'static str,
-        docs: &[&'static str],
-        keep: impl Fn(OutputFormat) -> bool,
-    ) -> Constant {
-        let kept: Vec<OutputFormat> = output_formats().into_iter().filter(|f| keep(*f)).collect();
-        Constant {
-            name,
-            docs: docs.to_vec(),
-            written: super::Written {
-                value: serde_json::to_string(&kept).unwrap(),
-                annotation: Some("readonly OutputFormat[]"),
-                imports: &["OutputFormat"],
-            },
-        }
-    }
-
-    fn format_tables() -> Vec<Constant> {
-        vec![
-            format_list(
-                "VIDEO_OUTPUT_FORMATS",
-                &[
-                    " The formats a video can be saved as, the original first, in the order a menu lists",
-                    " them (`OutputFormat::saves_video`).",
-                ],
-                OutputFormat::saves_video,
-            ),
-            format_list(
-                "AUDIO_OUTPUT_FORMATS",
-                &[
-                    " The formats audio alone can be saved as, the original first, in the order a menu",
-                    " lists them (`OutputFormat::saves_audio`).",
-                ],
-                OutputFormat::saves_audio,
-            ),
-            format_list(
-                "LOSSLESS_OUTPUT_FORMATS",
-                &[
-                    " The formats that keep audio without loss, so a lossy source gains nothing from",
-                    " them (`OutputFormat::is_lossless`).",
-                ],
-                OutputFormat::is_lossless,
-            ),
-        ]
-    }
-
-    fn audio_tables() -> Vec<Constant> {
-        let list = |values: &[u32]| {
-            let values: Vec<String> = values.iter().map(u32::to_string).collect();
-            format!("[{}]", values.join(", "))
-        };
-        vec![per_format(
-            "AUDIO_KBPS_CHOICES",
-            &[
-                " The audio bit rates, in kbps, a person can pick when saving as each format;",
-                " formats without a choice are left out (`OutputFormat::kbps_choices`).",
-            ],
-            "Readonly<Partial<Record<OutputFormat, readonly number[]>>>",
-            |format| {
-                Some(format.kbps_choices())
-                    .filter(|c| !c.is_empty())
-                    .map(list)
-            },
-        )]
-    }
 
     /// Where `ts-rs` writes the types: `TS_RS_EXPORT_DIR`, which `.cargo/config.toml` points into `target/` for plain test runs and `pnpm protocol:generate` points at a staging folder, or its own default.
     fn export_dir() -> PathBuf {
@@ -532,29 +412,13 @@ mod tests {
         use std::fmt::Write as _;
         let constants = [
             crate::version::exported_consts(),
-            crate::exported_consts(),
             crate::wire::exported_consts(),
             crate::frame::exported_consts(),
             crate::app::exported_consts(),
-            crate::rules::exported_consts(),
-            crate::desktop::exported_consts(),
             crate::extension::exported_consts(),
-            crate::proxy::exported_consts(),
             crate::page_read::exported_consts(),
             crate::secrets::exported_consts(),
             crate::version::since_tables(),
-            format_tables(),
-            audio_tables(),
-            vec![Constant::json(
-                "SUBTITLE_LANGUAGES",
-                &[
-                    " The subtitle languages a person can pick from, by ISO 639-1 code, named in English",
-                    " (`languages::LANGUAGES`).",
-                ],
-                "readonly { code: string; name: string; also_called: string | null }[]",
-                &[],
-                &crate::languages::LANGUAGES,
-            )],
             vec![Constant::json(
                 "DEFAULT_MEDIA_TABLES",
                 &[

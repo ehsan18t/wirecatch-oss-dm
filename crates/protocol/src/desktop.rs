@@ -1,45 +1,39 @@
-//! What the desktop app keeps for itself and shares with the extension: which files open without
-//! asking, what the main window brings up for someone, and what the download complete window lists.
-
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+//! What the desktop app keeps for itself: which files open without asking, what the main window
+//! brings up for someone, and what the download complete window lists.
 
 use crate::app::DownloadSummary;
 use crate::{DownloadId, QueueId};
 
-crate::exported::exported_consts! {
-    /// The most downloads one [`FinishedGroup`] lists; a queue's summary counts the rest.
-    pub const MAX_FINISHED_LISTED: usize = 100;
-    /// The most groups the download complete window keeps; the oldest go first.
-    pub const MAX_FINISHED_GROUPS: usize = 20;
-    /// File types that open directly, without asking first: common video, audio, image, document
-    /// and archive types that do not run code when opened. Every other type, and a file with no
-    /// extension, could run code (programs, installers, scripts, shortcuts, disk images, Office
-    /// files with macros and many more), so opening it needs the person's confirmation. An
-    /// allowlist fails safe: a type nobody thought of asks first.
-    ///
-    /// In order: video, audio, subtitles, images, documents, archives. Left out on purpose among
-    /// documents: Office files with macros (`docm` and friends), `rtf` (embedded objects), the
-    /// OpenDocument formats (macros) and `csv` (formulas that run when a spreadsheet opens it).
-    /// `docx`, `xlsx` and `pptx` stay: they cannot hold macros, and Office opens downloaded ones,
-    /// which carry the mark of the web, in Protected View.
-    ///
-    /// The shell decides with it (`is_program` in `crates/shell/src/api.rs`) and asks in a
-    /// warning of its own.
-    pub const SAFE_EXTENSIONS: &[&str] = &[
-        "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "3gp",
-        "ogv", "mp3", "m4a", "aac", "flac", "wav", "ogg", "oga", "opus", "wma", "aiff", "mka", "srt",
-        "vtt", "jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif",
-        "pdf", "txt", "md", "docx", "xlsx", "pptx", "epub", "zip", "7z", "rar", "tar", "gz", "tgz",
-        "bz2", "xz", "zst",
-    ];
-}
+/// The most downloads one [`FinishedGroup`] lists; a queue's summary counts the rest.
+pub const MAX_FINISHED_LISTED: usize = 100;
+/// The most groups the download complete window keeps; the oldest go first.
+pub const MAX_FINISHED_GROUPS: usize = 20;
+/// File types that open directly, without asking first: common video, audio, image, document
+/// and archive types that do not run code when opened. Every other type, and a file with no
+/// extension, could run code (programs, installers, scripts, shortcuts, disk images, Office
+/// files with macros and many more), so opening it needs the person's confirmation. An
+/// allowlist fails safe: a type nobody thought of asks first.
+///
+/// In order: video, audio, subtitles, images, documents, archives. Left out on purpose among
+/// documents: Office files with macros (`docm` and friends), `rtf` (embedded objects), the
+/// OpenDocument formats (macros) and `csv` (formulas that run when a spreadsheet opens it).
+/// `docx`, `xlsx` and `pptx` stay: they cannot hold macros, and Office opens downloaded ones,
+/// which carry the mark of the web, in Protected View.
+///
+/// The shell decides with it (`is_program` in `crates/shell/src/api.rs`) and asks in a
+/// warning of its own.
+pub const SAFE_EXTENSIONS: &[&str] = &[
+    "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "3gp",
+    "ogv", "mp3", "m4a", "aac", "flac", "wav", "ogg", "oga", "opus", "wma", "aiff", "mka", "srt",
+    "vtt", "jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif",
+    "pdf", "txt", "md", "docx", "xlsx", "pptx", "epub", "zip", "7z", "rar", "tar", "gz", "tgz",
+    "bz2", "xz", "zst",
+];
 
 /// What the main window shows when it comes to the front for someone: downloads it selects and
 /// scrolls to, because the person clicked a notification about them (D52), or the proxy
 /// settings, for a progress window's fix of a proxy error (D71).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reveal {
     /// The queue they are in, or finished in for a queue's summary: the list shows that queue.
     /// `None` shows every download.
@@ -47,12 +41,8 @@ pub struct Reveal {
     /// The downloads, the one to scroll to first.
     pub ids: Vec<DownloadId>,
     /// Show the proxy settings instead of downloads.
-    #[serde(default)]
-    #[ts(optional, as = "Option<bool>")]
     pub proxy_settings: bool,
     /// Open the details of the first download, where its queue is chosen (D73.4).
-    #[serde(default)]
-    #[ts(optional, as = "Option<bool>")]
     pub details: bool,
 }
 
@@ -82,16 +72,14 @@ impl Reveal {
 
 /// What the download complete window shows: what finished or failed since it opened, the
 /// newest group first (D52).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct FinishedList {
     /// The groups, newest first.
     pub groups: Vec<FinishedGroup>,
 }
 
 /// Downloads that finished or failed one by one, or a queue's summary once it was done.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FinishedGroup {
     /// The queue whose summary this is; `None` for downloads told one by one.
     pub queue: Option<FinishedQueue>,
@@ -101,8 +89,7 @@ pub struct FinishedGroup {
 }
 
 /// The queue a [`FinishedGroup`] sums up.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinishedQueue {
     /// The queue.
     pub id: QueueId,
