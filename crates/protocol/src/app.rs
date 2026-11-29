@@ -759,7 +759,7 @@ pub struct OutputDefaults {
 /// `subtitle_files` instead: an empty language list was off.
 #[derive(Deserialize)]
 struct SavedOutputDefaults {
-    #[serde(default)]
+    #[serde(default, with = "known_or_default")]
     format: OutputFormat,
     #[serde(default)]
     audio_kbps: Option<u32>,
@@ -1304,17 +1304,17 @@ pub enum QueueNotify {
 /// A setting a newer Wirecatch may have saved with a value this build does not know (a theme
 /// or accent added later, say): it reads as the setting's default, so the rest of the settings
 /// still read. A missing field takes the default through `#[serde(default)]`.
-pub(crate) mod known_or_default {
+mod known_or_default {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    pub fn serialize<S: Serializer, T: Serialize>(
+    pub(super) fn serialize<S: Serializer, T: Serialize>(
         value: &T,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         value.serialize(serializer)
     }
 
-    pub fn deserialize<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+    pub(super) fn deserialize<'de, D, T>(deserializer: D) -> Result<T, D::Error>
     where
         D: Deserializer<'de>,
         T: Deserialize<'de> + Default,
@@ -1340,14 +1340,14 @@ mod known_rules {
 
     use super::{Category, CategoryRule};
 
-    pub fn serialize<S: Serializer>(
+    pub(super) fn serialize<S: Serializer>(
         rules: &[CategoryRule],
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         rules.serialize(serializer)
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Vec<CategoryRule>, D::Error> {
         let mut rules = Vec::new();
@@ -2445,6 +2445,18 @@ mod tests {
             (Theme::System, Accent::Cyan)
         );
         assert_eq!(settings.max_concurrent_downloads, 5);
+    }
+
+    /// A media format a newer build saved reads as the original, and the rest of the settings stay.
+    #[test]
+    fn a_media_format_this_build_does_not_know_reads_as_the_original() {
+        let mut newer = stored_settings();
+        newer["media"]["video"]["format"] = "ogg".into();
+        newer["media"]["audio"]["format"] = serde_json::json!({"custom": "x"});
+        let settings = read_settings(newer);
+        assert_eq!(settings.media.video.format, OutputFormat::Original);
+        assert_eq!(settings.media.audio.format, OutputFormat::Original);
+        assert_eq!(settings.connections_per_download, 8);
     }
 
     /// The design system's stylesheet names its accents with these words (`data-accent`).
