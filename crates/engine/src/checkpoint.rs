@@ -252,10 +252,8 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
     use tokio_util::sync::CancellationToken;
-    use url::Url;
+    use wirecatch_test_support::http::{Config, TestServer};
     use wirecatch_test_support::resume::kept_ranges;
     use wirecatch_test_support::{PATIENCE, private_dir, test_data};
 
@@ -324,26 +322,11 @@ mod tests {
         );
     }
 
-    /// Answers `/f.bin` with half of its `len` bytes and holds back the rest.
-    async fn half_then_hold(len: usize) -> Url {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut head = Vec::new();
-            let mut buf = [0u8; KIB_USIZE];
-            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
-                let n = socket.read(&mut buf).await.unwrap();
-                head.extend_from_slice(&buf[..n]);
-            }
-            let body = test_data(len);
-            let answer = format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\n\r\n");
-            socket.write_all(answer.as_bytes()).await.unwrap();
-            socket.write_all(&body[..len / 2]).await.unwrap();
-            std::future::pending::<()>().await;
-            drop(socket);
-        });
-        Url::parse(&format!("http://127.0.0.1:{port}/f.bin")).unwrap()
+    /// A server of `len` bytes, without ranges, that sends half of them and holds back the rest.
+    async fn half_then_hold(len: usize) -> TestServer {
+        let server = TestServer::start(test_data(len), Config::default()).await;
+        server.hold_bodies_after(len as u64 / 2);
+        server
     }
 
     fn assert_flush_error<T: std::fmt::Debug>(result: &Result<T>) {
@@ -362,7 +345,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_failed_checkpoint_flush_stops_the_run_with_the_rest_still_to_come() {
         let len = MIB_USIZE;
-        let url = half_then_hold(len).await;
+        let server = half_then_hold(len).await;
+        let url = server.url("/f.bin");
         let dir = private_dir("failed-flush").unwrap();
         let mut request = DownloadRequest::new(url, dir.to_path_buf());
         request.options.checkpoint_interval = Duration::from_millis(1);
@@ -393,7 +377,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_pause_whose_last_flush_fails_reports_the_failure() {
         let len = MIB_USIZE;
-        let url = half_then_hold(len).await;
+        let server = half_then_hold(len).await;
+        let url = server.url("/f.bin");
         let dir = private_dir("failed-flush-paused").unwrap();
         let mut request = DownloadRequest::new(url, dir.to_path_buf());
         // No checkpoint comes first: the flush that fails is the pause's own.
@@ -418,10 +403,31 @@ mod tests {
         dir.remove().unwrap();
     }
 
+    /// A finished download's checkpoints stop with it: none is left saving, and holding the download, once it is over.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_finished_download_stops_its_checkpoints() {
+        let server = TestServer::start(test_data(64 * KIB_USIZE), Config::default()).await;
+        let dir = private_dir("checkpoints-stop").unwrap();
+        let progress = Arc::new(Progress::default());
+        let request = DownloadRequest::new(server.url("/f.bin"), dir.to_path_buf());
+        download(request, progress.clone(), CancellationToken::new())
+            .await
+            .unwrap();
+        tokio::time::timeout(PATIENCE, async {
+            while Arc::strong_count(&progress) > 1 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("a checkpoint task outlived its download");
+        dir.remove().unwrap();
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_download_whose_first_flush_failed_ends_at_once() {
         let len = MIB_USIZE;
-        let url = half_then_hold(len).await;
+        let server = half_then_hold(len).await;
+        let url = server.url("/f.bin");
         let dir = private_dir("failed-flush-first").unwrap();
         let request = DownloadRequest::new(url, dir.to_path_buf());
         request.file_work.fail_flush_after(0);

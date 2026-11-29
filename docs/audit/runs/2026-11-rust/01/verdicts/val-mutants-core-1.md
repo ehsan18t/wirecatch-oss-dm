@@ -1,0 +1,6 @@
+# val-mutants-core-1: disproved on re-validation
+
+- Reason: In `crates/engine/src/state.rs`, `state::tests::an_oversized_resume_file_is_not_read` creates a sparse file of `MAX_STATE_BYTES + 1` bytes and asserts `Err(LoadError::TooLarge)`. Because the test uses `MAX_STATE_BYTES` itself rather than an independent `16 * MIB` bound, mutating `MAX_STATE_BYTES` from `16 * crate::units::MIB` to `16 + crate::units::MIB` (~1 MiB) passes every test in `wirecatch-engine`. In addition, no unit or integration test loads a valid resume file near or at `MAX_STATE_BYTES` (or larger than `16 + MIB`), so changing `raw.len() as u64 > MAX_STATE_BYTES` to `>=` in `ResumeState::load` also passes every test.
+- Proof: Verified directly by reading `crates/engine/src/state.rs` (`MAX_STATE_BYTES`, `ResumeState::load`, and `an_oversized_resume_file_is_not_read`), searching `crates/` for `MAX_STATE_BYTES` and `TooLarge`, and observing both mutants survive `cargo mutants` against `-- --lib` in `docs/audit/runs/2026-11-rust/01/facts-mutants-core.md`. No `.patch` proof is required for P3.
+- Also here:
+- Re-validation: disproved. The test proves an oversized `.wcstate` is refused unread; pinning the exact cap or the `>` boundary only breaks on intended changes.

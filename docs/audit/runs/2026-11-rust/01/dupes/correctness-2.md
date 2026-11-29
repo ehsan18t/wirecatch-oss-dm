@@ -1,0 +1,1 @@
+Duplicate of `concurrency-1` (same root cause in `crates/engine/src/target.rs` and `crates/engine/src/storage.rs` `PartLock::open`). Extra evidence forwarded to `verifier-1`: `PartLock::open` maps every `open_for_write` error (including `PermissionDenied`) to `Some(Self::default())` instead of only `NotFound`.

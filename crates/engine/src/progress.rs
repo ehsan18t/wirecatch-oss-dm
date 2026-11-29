@@ -196,6 +196,22 @@ mod tests {
     }
 
     #[test]
+    fn the_file_shows_once_the_download_starts() {
+        let progress = Progress::default();
+        assert_eq!(progress.total(), None);
+        assert_eq!(progress.file_name(), None);
+        assert_eq!(progress.path(), None);
+        let path = Path::new("dir").join("f.bin");
+        progress.start(&path, "f.bin", Some(10), 4, true);
+        assert_eq!(progress.total(), Some(10));
+        assert_eq!(progress.done(), 4);
+        assert_eq!(progress.file_name().as_deref(), Some("f.bin"));
+        assert_eq!(progress.path(), Some(path.clone()));
+        progress.start(&path, "f.bin", None, 0, false);
+        assert_eq!(progress.total(), None, "a size the server did not give");
+    }
+
+    #[test]
     fn new_data_clears_the_retry() {
         let progress = Progress::default();
         progress.retrying(2, 3);
