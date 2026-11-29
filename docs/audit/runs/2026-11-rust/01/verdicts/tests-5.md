@@ -1,5 +1,0 @@
-# tests-5: confirmed
-
-- Reason: In `crates/engine/src/download.rs` (`download_guarded`), `Checkpoints::spawn` starts a background task that ticks every `checkpoint_interval` until either `cancel.cancelled()` fires or `Drop` for `Checkpoints` calls `self.task.abort()`. On normal completion (`Outcome::Completed`) or failure, `cancel` is never cancelled, so `Drop` for `Checkpoints` is what stops the spawned task. In `crates/engine/src/checkpoint.rs` (`checkpoint::tests`), no test calls `Checkpoints::spawn` and drops the guard without cancelling `cancel`, and `docs/audit/runs/2026-11-rust/01/facts.md` confirms `<impl Drop for Checkpoints>::drop` replaced with `()` survives the entire `wirecatch-engine` test suite.
-- Proof: P3 finding verified by inspecting `crates/engine/src/checkpoint.rs` (`Checkpoints`, `Drop` for `Checkpoints`, `checkpoint::tests`), `crates/engine/src/download.rs` (`download_guarded`), and `docs/audit/runs/2026-11-rust/01/facts.md` (`cargo-mutants` missed mutant on `checkpoint.rs`).
-- Also here: none.
