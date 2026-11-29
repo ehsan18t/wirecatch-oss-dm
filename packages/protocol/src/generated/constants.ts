@@ -8,7 +8,6 @@ import type { FixAction } from './FixAction';
 import type { MediaTables } from './MediaTables';
 import type { OutputFormat } from './OutputFormat';
 import type { QueueId } from './QueueId';
-import type { Theme } from './Theme';
 
 /**
  * The newest protocol version this build speaks. Raised by every change to the wire format
@@ -131,11 +130,6 @@ export const DOWNLOAD_WINDOW_MIN_HEIGHT = 120;
  * it the window's body scrolls, so opening a folded group never makes a towering window.
  */
 export const DOWNLOAD_WINDOW_MAX_HEIGHT = 680;
-
-/**
- * Every [`Theme`], in the order settings offer them.
- */
-export const THEMES: readonly Theme[] = ['system', 'light', 'dark'];
 
 /**
  * The fixes that trying the download again can carry out, so a notification and the

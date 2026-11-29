@@ -4,15 +4,13 @@
 //!
 //! The core downloads this without asking when the person chose not to be asked.
 
-use serde::Serialize;
-
 use crate::app::{
     LanguageSource, MediaDefaults, MediaOption, MediaSelection, MediaSubtitle, OutputDefaults,
     OutputFormat, QualityFallback, StreamAction, SubtitleChoice, VideoQuality,
 };
 
 /// Where a video's quality window starts, and whether it must open.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaStart {
     /// The quality picked, saved as the saved choices say.
     pub selection: MediaSelection,
@@ -108,9 +106,7 @@ impl OutputDefaults {
     ) -> MediaSelection {
         let fit = option.outputs.iter().find(|f| f.format == self.format);
         let format = fit.map_or(OutputFormat::Original, |f| f.format);
-        let audio = fit
-            .or_else(|| option.outputs.iter().find(|f| f.format == format))
-            .map(|f| f.audio);
+        let audio = fit.map(|f| f.audio);
         let mut selection = self.selection_of(option.id.clone(), subtitles, chapters);
         selection.output = format;
         selection.audio_kbps = audio_kbps(format, audio, self.audio_kbps);
@@ -190,24 +186,19 @@ fn audio_kbps(
     audio: Option<StreamAction>,
     saved: Option<u32>,
 ) -> Option<u32> {
-    let choices = format.kbps_choices();
-    if choices.is_empty() {
-        return None;
-    }
     if let Some(wanted) = saved {
-        return choices.iter().copied().min_by_key(|c| c.abs_diff(wanted));
+        return format.nearest_kbps(wanted);
     }
     if audio.is_some_and(|a| a != StreamAction::Encode) {
         return None;
     }
-    format.default_kbps().or_else(|| choices.first().copied())
+    format.default_kbps()
 }
 
 /// The subtitles to pick for the saved `languages`, each once: for each language its subtitles
 /// written by people, or, when `auto` and it has none, its auto-generated ones. A language the
 /// video does not have is skipped, never replaced by another.
-#[must_use]
-pub fn preselected_subtitles(
+fn preselected_subtitles(
     offered: &[MediaSubtitle],
     languages: &[String],
     auto: bool,

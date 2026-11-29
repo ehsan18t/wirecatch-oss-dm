@@ -73,7 +73,6 @@ pub fn plain(title: String, body: String) -> Notification {
         click: Act::Show(Reveal {
             queue: None,
             ids: Vec::new(),
-            browser_settings: false,
             proxy_settings: false,
             details: false,
         }),
@@ -108,7 +107,6 @@ fn show(queue: Option<QueueId>, rows: &[&DownloadSummary]) -> Act {
     Act::Show(Reveal {
         queue: queue.or(shared),
         ids: rows.iter().map(|r| r.id).collect(),
-        browser_settings: false,
         proxy_settings: false,
         details: false,
     })
@@ -374,7 +372,6 @@ pub(crate) mod tests {
         Act::Show(Reveal {
             queue,
             ids: ids.iter().copied().map(DownloadId).collect(),
-            browser_settings: false,
             proxy_settings: false,
             details: false,
         })
