@@ -331,9 +331,9 @@ mod tests {
         assert_eq!((allowed, done), (MIB, true));
     }
 
-    /// A segment splits once both halves can hold `min_split`, and not a byte before.
+    /// A segment splits once it holds twice `min_split`, and not a byte before.
     #[test]
-    fn a_segment_splits_into_halves_no_smaller_than_min_split() {
+    fn a_segment_splits_at_twice_min_split() {
         let mut short = SegmentTable::new(Some(2 * MIB - 1), MIB);
         short.acquire(0).unwrap();
         assert_eq!(short.acquire(1), None);
