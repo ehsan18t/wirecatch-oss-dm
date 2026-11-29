@@ -549,15 +549,7 @@ mod tests {
         let first = in_folder(&dir)
             .prepare(url, &file, 1, &abandonment.flag())
             .unwrap();
-        ResumeState::new(
-            url,
-            file.total,
-            file.ranged,
-            &file.validators,
-            first.table.remaining(),
-        )
-        .save(&first.target.state, &abandonment.flag())
-        .unwrap();
+        save_state(&first, url, &file, &abandonment);
         let path = first.target.file.clone();
         drop(first);
         let again = in_folder(&dir)
@@ -692,15 +684,7 @@ mod tests {
         let first = in_folder(&dir)
             .prepare(url, &file, 1, &abandonment.flag())
             .unwrap();
-        ResumeState::new(
-            url,
-            file.total,
-            file.ranged,
-            &file.validators,
-            first.table.remaining(),
-        )
-        .save(&first.target.state, &abandonment.flag())
-        .unwrap();
+        save_state(&first, url, &file, &abandonment);
         let second = in_folder(&dir)
             .prepare(url, &file, 1, &abandonment.flag())
             .unwrap();

@@ -257,12 +257,26 @@ mod tests {
             resume_file_url(&path).unwrap().as_deref(),
             Some("https://x/f")
         );
-        std::fs::write(&path, b"{\"url\": \"https://x/f\"}").unwrap();
-        assert_eq!(
-            resume_file_url(&path).unwrap(),
-            None,
-            "not a resume file of this version"
-        );
+        for other in [VERSION - 1, VERSION + 1] {
+            let mut state = ResumeState::new(
+                "https://x/f",
+                Some(100),
+                true,
+                &validators(None),
+                Vec::new(),
+            );
+            state.version = other;
+            state.save(&path, &Abandonment::new().flag()).unwrap();
+            assert!(
+                matches!(ResumeState::load(&path), Err(LoadError::Version(v)) if v == other),
+                "format {other}"
+            );
+            assert_eq!(
+                resume_file_url(&path).unwrap(),
+                None,
+                "a resume file of format {other}"
+            );
+        }
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
         assert!(

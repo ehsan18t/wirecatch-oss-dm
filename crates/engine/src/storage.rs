@@ -689,6 +689,78 @@ mod tests {
         dir.remove().unwrap();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_file_with_the_hidden_attribute_is_hidden() {
+        let dir = wirecatch_test_support::private_dir("is-hidden").unwrap();
+        let path = dir.join("f.bin");
+        std::fs::write(&path, b"").unwrap();
+        assert!(!is_hidden(&path));
+        set_hidden(&path, true);
+        assert!(is_hidden(&path));
+        set_hidden(&path, false);
+        assert!(!is_hidden(&path));
+        assert!(
+            !is_hidden(&dir.join("missing")),
+            "no file, so nothing hidden"
+        );
+        dir.remove().unwrap();
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_name_with_a_leading_dot_is_hidden() {
+        assert!(is_hidden(Path::new("dir/.f.bin")));
+        assert!(!is_hidden(Path::new(".dir/f.bin")));
+        assert!(!is_hidden(Path::new("f.bin")));
+    }
+
+    #[cfg(windows)]
+    fn is_sparse(path: &Path) -> bool {
+        use std::os::windows::fs::MetadataExt as _;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_SPARSE_FILE;
+        std::fs::metadata(path).unwrap().file_attributes() & FILE_ATTRIBUTE_SPARSE_FILE != 0
+    }
+
+    /// Whether the volume holding `file` takes sparse files: NTFS and `ReFS` do, FAT32 and exFAT do not.
+    #[cfg(windows)]
+    fn takes_sparse_files(file: &File) -> bool {
+        use std::os::windows::io::AsRawHandle as _;
+        use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
+        const FILE_SUPPORTS_SPARSE_FILES: u32 = 0x40;
+        let mut flags = 0u32;
+        // SAFETY: the handle is valid for the lifetime of `file` and `flags` outlives the call; the other outputs are optional and left out.
+        let ok = unsafe {
+            GetVolumeInformationByHandleW(
+                file.as_raw_handle().cast(),
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &raw mut flags,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        ok != 0 && flags & FILE_SUPPORTS_SPARSE_FILES != 0
+    }
+
+    /// A part file is sparse while the download runs, so a write far into it zero-fills nothing, and plain once finished.
+    #[cfg(windows)]
+    #[test]
+    fn a_part_file_is_sparse_until_it_is_finished() {
+        let dir = wirecatch_test_support::private_dir("sparse").unwrap();
+        let (part, done) = (dir.join("f.bin.wcpart"), dir.join("f.bin"));
+        create_part(&part, Some(10)).unwrap();
+        if takes_sparse_files(&File::open(&part).unwrap()) {
+            assert!(is_sparse(&part));
+            let live = Abandonment::new();
+            finalize(&part, &done, &Finish::Replace, 10, &live.flag()).unwrap();
+            assert!(!is_sparse(&done));
+        }
+        dir.remove().unwrap();
+    }
+
     #[test]
     fn a_rename_that_must_not_replace_leaves_a_taken_name_alone() {
         let dir = wirecatch_test_support::private_dir("no-replace").unwrap();
@@ -855,12 +927,20 @@ mod tests {
             matches!(&error, crate::Error::Io { action: IoAction::Resize, path, .. } if *path == part),
             "{error:?}"
         );
+        // Only a taken name is answered with `TargetTaken` or another name: a missing folder is the failure it is.
         let elsewhere = dir.join("missing-folder").join("gone.bin");
-        let error = finalize(&part, &elsewhere, &Finish::Replace, 10, &live.flag()).unwrap_err();
-        assert!(
-            matches!(&error, crate::Error::Io { action: IoAction::Finish, path, .. } if *path == elsewhere),
-            "{error:?}"
-        );
+        let free_name = Finish::FreeName {
+            dir: dir.to_path_buf(),
+            name: "gone.bin".into(),
+        };
+        for finish in [Finish::Replace, Finish::Refuse, free_name] {
+            let error = finalize(&part, &elsewhere, &finish, 10, &live.flag()).unwrap_err();
+            assert!(
+                matches!(&error, crate::Error::Io { action: IoAction::Finish, path, .. } if *path == elsewhere),
+                "{finish:?}: {error:?}"
+            );
+            assert!(part.exists(), "{finish:?}");
+        }
         dir.remove().unwrap();
     }
 }

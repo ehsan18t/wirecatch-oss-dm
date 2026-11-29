@@ -165,6 +165,8 @@ async fn a_pause_says_whether_the_next_run_continues() {
         assert_eq!(left, remaining, "{name}");
         assert_eq!(continues, can_continue, "{name}");
         assert_eq!(progress.can_continue(), can_continue, "{name}");
+        assert_eq!(progress.file_name().as_deref(), Some(name), "{name}");
+        assert_eq!(progress.total(), remaining, "{name}");
     }
 }
 
