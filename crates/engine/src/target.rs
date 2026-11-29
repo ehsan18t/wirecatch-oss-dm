@@ -5,7 +5,7 @@
 //! file system work (folders, the resume file, the part file), which blocks and
 //! so runs on the blocking pool.
 
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -175,8 +175,9 @@ impl Destination {
             Plan::Planned(mut target, None) => {
                 // Whatever is left there cannot continue: start over. The part file is emptied, not deleted: its lock would stop a new one from being made on Windows. A resume file that stayed would count the new part file's zeros as downloaded.
                 remove_resume_file(&target.state)?;
-                storage::create_part(&target.part, file.total)
-                    .context(IoAction::CreateFile, &target.part)?;
+                let created = storage::create_part(&target.part, file.total)
+                    .context(IoAction::CreateFile, &target.part);
+                target = ready_or_given_back(target, created)?;
                 if !target.lock.is_held() {
                     target.lock = PartLock::open(&target.part).unwrap_or_default();
                 }
@@ -194,7 +195,8 @@ impl Destination {
                 target.lock = lock;
                 let sized = storage::size_part(&target.part, &part, file.total)
                     .context(IoAction::CreateFile, &target.part);
-                ready_or_given_back(target, part, sized)?
+                drop(part);
+                ready_or_given_back(target, sized)?
             }
         };
         target.hide();
@@ -440,25 +442,25 @@ fn claim(mut target: Target, total: Option<u64>) -> Result<Option<Target>> {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(None),
         Err(e) => return Err(e).context(IoAction::CreateFile, &target.part),
     };
-    match part.try_clone().map(PartLock::hold) {
-        Ok(Some(lock)) => target.lock = lock,
+    let ready = match part.try_clone().map(PartLock::hold) {
+        Ok(Some(lock)) => {
+            target.lock = lock;
+            remove_resume_file(&target.state).and_then(|()| {
+                storage::size_part(&target.part, &part, total)
+                    .context(IoAction::CreateFile, &target.part)
+            })
+        }
         // Another run took the new, empty file for one left behind, and has it now.
         Ok(None) => return Ok(None),
-        Err(e) => {
-            let failed = Err(e).context(IoAction::CreateFile, &target.part);
-            return ready_or_given_back(target, part, failed).map(Some);
-        }
-    }
-    let ready = remove_resume_file(&target.state).and_then(|()| {
-        storage::size_part(&target.part, &part, total).context(IoAction::CreateFile, &target.part)
-    });
-    ready_or_given_back(target, part, ready).map(Some)
+        Err(e) => Err(e).context(IoAction::CreateFile, &target.part),
+    };
+    drop(part);
+    ready_or_given_back(target, ready).map(Some)
 }
 
 /// `target` once `ready` is; else its part file, which holds nothing downloaded, is deleted, so the name is free again.
-fn ready_or_given_back(mut target: Target, part: File, ready: Result<()>) -> Result<Target> {
+fn ready_or_given_back(mut target: Target, ready: Result<()>) -> Result<Target> {
     if let Err(e) = ready {
-        drop(part);
         // Deleted while still locked: once the lock goes, another run could take the file over.
         discard(&target.part);
         target.lock = PartLock::default();
@@ -714,7 +716,7 @@ mod tests {
         dir.remove().unwrap();
     }
 
-    /// A download whose part file cannot be sized gives its name back.
+    /// A download whose part file cannot be sized leaves no part file behind, wherever it goes and whatever an earlier run left there.
     #[test]
     fn a_part_file_that_cannot_be_made_leaves_nothing_behind() {
         let dir = wirecatch_test_support::private_dir("prepare-no-room").unwrap();
@@ -723,12 +725,30 @@ mod tests {
             total: Some(u64::MAX),
             ..ten_bytes()
         };
-        let error = in_folder(&dir)
-            .prepare("https://a/f.bin", &file, 1, &abandonment.flag())
-            .err()
-            .expect("no file system takes a part file of u64::MAX bytes");
-        assert!(matches!(error, Error::Io { .. }), "{error:?}");
-        assert_eq!(wirecatch_test_support::files_in(&dir), Vec::<String>::new());
+        let path = dir.join("f.bin");
+        let (part, state) = naming::part_paths(&path);
+        let left: [fn(&Path, &Path); 3] = [
+            |_, _| {},
+            |_, state| leave_resume_file(state, None),
+            |part, state| {
+                leave_resume_file(state, None);
+                std::fs::write(part, b"old").unwrap();
+            },
+        ];
+        for leave in left {
+            for destination in [
+                in_folder(&dir),
+                Destination::Exact(path.clone(), ExistingFile::Replace),
+            ] {
+                leave(&part, &state);
+                let error = destination
+                    .prepare("https://a/f.bin", &file, 1, &abandonment.flag())
+                    .err()
+                    .expect("no file system takes a part file of u64::MAX bytes");
+                assert!(matches!(error, Error::Io { .. }), "{error:?}");
+                assert_eq!(wirecatch_test_support::files_in(&dir), Vec::<String>::new());
+            }
+        }
         dir.remove().unwrap();
     }
 
