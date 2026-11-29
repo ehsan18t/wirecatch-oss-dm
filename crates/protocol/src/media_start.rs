@@ -172,11 +172,8 @@ fn own_language(offered: &[MediaSubtitle]) -> Vec<String> {
         .iter()
         .find(|s| s.auto && s.id.ends_with("-orig"))
         .or_else(|| offered.iter().find(|s| s.auto));
-    let written = own.and_then(|own| {
-        offered
-            .iter()
-            .find(|s| !s.auto && same_language(&s.language, &own.language))
-    });
+    let written =
+        own.and_then(|own| in_language(offered.iter().filter(|s| !s.auto), &own.language));
     written
         .or(own)
         .or_else(|| offered.first())
@@ -217,12 +214,9 @@ pub fn preselected_subtitles(
 ) -> Vec<String> {
     let mut picked: Vec<String> = Vec::new();
     for language in languages {
-        let mut of_language = offered
-            .iter()
-            .filter(|s| same_language(&s.language, language));
-        let found = of_language.clone().find(|s| !s.auto).or_else(|| {
+        let found = in_language(offered.iter().filter(|s| !s.auto), language).or_else(|| {
             if auto {
-                of_language.find(|s| s.auto)
+                in_language(offered.iter().filter(|s| s.auto), language)
             } else {
                 None
             }
@@ -236,11 +230,25 @@ pub fn preselected_subtitles(
     picked
 }
 
-/// Whether `language` (a site's code, `en-GB`) is the language `wanted` (`en`, `en-gb`).
-fn same_language(language: &str, wanted: &str) -> bool {
-    let have = language.to_ascii_lowercase();
-    let want = wanted.to_ascii_lowercase();
-    have == want || have.split(['-', '_']).next() == Some(want.as_str())
+/// The first of `subtitles` in exactly `wanted` (`en-gb` takes `en-GB`), else the first in its
+/// base language or a regional form of it (`en`, or `en-US` for `en`). Two regional forms
+/// (`en-GB`, `en-US`) are not the same language.
+fn in_language<'a>(
+    subtitles: impl Iterator<Item = &'a MediaSubtitle> + Clone,
+    wanted: &str,
+) -> Option<&'a MediaSubtitle> {
+    let code = |code: &str| code.to_ascii_lowercase().replace('_', "-");
+    let want = code(wanted);
+    let is_base_of = |base: &str, code: &str| code.split('-').next() == Some(base);
+    subtitles
+        .clone()
+        .find(|s| code(&s.language) == want)
+        .or_else(|| {
+            subtitles.into_iter().find(|s| {
+                let have = code(&s.language);
+                is_base_of(&want, &have) || is_base_of(&have, &want)
+            })
+        })
 }
 
 /// A quality of `height`, or audio alone, offered as the original and as MKV (audio: MP3 and
@@ -440,6 +448,58 @@ mod tests {
         assert_eq!(
             preselected_subtitles(&offered, &languages(&["pt-br", "pt"]), true),
             ["pt"]
+        );
+    }
+
+    /// A code matches its base language either way round, and two regional forms of one language never match.
+    #[test]
+    fn a_language_matches_its_base_language_both_ways() {
+        let subtitle = |id: &str, language: &str, auto: bool| MediaSubtitle {
+            id: id.into(),
+            language: language.into(),
+            name: language.into(),
+            auto,
+        };
+        let english = [subtitle("sub:en", "en", false)];
+        let languages = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            preselected_subtitles(&english, &languages(&["en-us"]), true),
+            ["sub:en"]
+        );
+        assert_eq!(
+            preselected_subtitles(&english, &languages(&["EN_us"]), true),
+            ["sub:en"]
+        );
+        let british = [subtitle("sub:en-GB", "en-GB", false)];
+        assert_eq!(
+            preselected_subtitles(&british, &languages(&["en_gb"]), true),
+            ["sub:en-GB"]
+        );
+        assert_eq!(
+            preselected_subtitles(&british, &languages(&["en-us"]), true),
+            Vec::<String>::new()
+        );
+        let both = [
+            subtitle("sub:en", "en", false),
+            subtitle("sub:en-GB", "en-GB", false),
+        ];
+        assert_eq!(
+            preselected_subtitles(&both, &languages(&["en-gb"]), true),
+            ["sub:en-GB"],
+            "the code itself before its base language"
+        );
+        assert_eq!(
+            preselected_subtitles(&both, &languages(&["en", "en-gb"]), true),
+            ["sub:en", "sub:en-GB"]
+        );
+        let chinese = [
+            subtitle("sub:zh", "zh", false),
+            subtitle("auto:zh-Hans-orig", "zh-Hans", true),
+        ];
+        assert_eq!(
+            OutputDefaults::default().subtitles_when_switched_on(&chinese),
+            ["sub:zh"],
+            "written by people comes before the auto-generated original"
         );
     }
 
