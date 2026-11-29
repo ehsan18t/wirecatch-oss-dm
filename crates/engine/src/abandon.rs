@@ -19,6 +19,9 @@ struct Flags {
     /// Tests: count the download as dropped the next time a slow step ends.
     #[cfg(test)]
     drop_after_slow_step: AtomicBool,
+    /// Tests: work to run, once, the next time a slow step ends.
+    #[cfg(test)]
+    at_slow_step: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Abandonment {
@@ -56,11 +59,28 @@ impl Abandoned {
         }
     }
 
-    /// Tests: called right after a slow step ends (a flush to the disk, creating a folder), before the check that follows it; a test drops the download here.
+    /// Tests: called right after a slow step ends (a flush to the disk, creating a folder), before the check that follows it; a test drops the download or runs another run's work here.
     #[cfg(test)]
     pub fn slow_step_done(&self) {
         if self.0.drop_after_slow_step.load(Ordering::SeqCst) {
             self.0.dropped.store(true, Ordering::SeqCst);
+        }
+        let work = self
+            .0
+            .at_slow_step
+            .lock()
+            .ok()
+            .and_then(|mut work| work.take());
+        if let Some(work) = work {
+            work();
+        }
+    }
+
+    /// Tests: runs `work` once the next slow step ends, as another run doing its work in that moment.
+    #[cfg(test)]
+    pub fn at_slow_step(&self, work: impl FnOnce() + Send + 'static) {
+        if let Ok(mut slot) = self.0.at_slow_step.lock() {
+            *slot = Some(Box::new(work));
         }
     }
 
