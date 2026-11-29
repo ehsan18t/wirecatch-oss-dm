@@ -2328,6 +2328,129 @@ mod tests {
         assert_eq!(settings.connections_per_download, 8);
     }
 
+    /// Fails to compile on a new format until it is added here, where [`OutputFormat::ALL`] is checked.
+    fn listed(format: OutputFormat) -> usize {
+        let index = match format {
+            OutputFormat::Original => 0,
+            OutputFormat::Mp4 => 1,
+            OutputFormat::Mkv => 2,
+            OutputFormat::Webm => 3,
+            OutputFormat::Mp3 => 4,
+            OutputFormat::M4a => 5,
+            OutputFormat::Opus => 6,
+            OutputFormat::Flac => 7,
+            OutputFormat::Wav => 8,
+        };
+        assert_eq!(
+            OutputFormat::ALL[index],
+            format,
+            "OutputFormat::ALL misses or reorders {format:?}"
+        );
+        index
+    }
+    #[test]
+    fn a_queue_setting_has_its_own_value_or_none() {
+        assert_eq!(Setting::Own(3).own(), Some(3));
+        assert_eq!(Setting::<u8>::Global.own(), None);
+        assert_eq!(Setting::Own(3).own_ref(), Some(&3));
+        assert_eq!(Setting::<u8>::Global.own_ref(), None);
+    }
+
+    #[test]
+    fn notice_times_say_how_long_they_last() {
+        let start = [
+            (StartNoticeTime::ThreeSeconds, 3_000),
+            (StartNoticeTime::FiveSeconds, 5_000),
+            (StartNoticeTime::EightSeconds, 8_000),
+            (StartNoticeTime::TenSeconds, 10_000),
+        ];
+        for (time, millis) in start {
+            assert_eq!(time.millis(), millis, "{time:?}");
+        }
+        let finish = [
+            (FinishNoticeTime::FiveSeconds, Some(5_000)),
+            (FinishNoticeTime::EightSeconds, Some(8_000)),
+            (FinishNoticeTime::FifteenSeconds, Some(15_000)),
+            (FinishNoticeTime::UntilClosed, None),
+        ];
+        for (time, millis) in finish {
+            assert_eq!(time.millis(), millis, "{time:?}");
+        }
+    }
+
+    /// The usual quality is one a person can pick, and only formats with a choice have one.
+    #[test]
+    fn a_formats_usual_audio_quality_is_one_of_its_choices() {
+        for format in OutputFormat::ALL {
+            match format.default_kbps() {
+                Some(kbps) => assert!(format.kbps_choices().contains(&kbps), "{format:?}"),
+                None => assert!(format.kbps_choices().is_empty(), "{format:?}"),
+            }
+        }
+        assert_eq!(OutputFormat::Mp3.default_kbps(), Some(192));
+        assert_eq!(OutputFormat::Opus.default_kbps(), Some(128));
+    }
+
+    /// A media patch changes what it names, for videos or for audio, and leaves the rest.
+    #[test]
+    fn a_media_patch_changes_only_what_it_names() {
+        let mut media = MediaDefaults::default();
+        media.audio.audio_kbps = Some(256);
+        media.apply(MediaDefaultsPatch {
+            video: Some(OutputDefaultsPatch {
+                format: Some(OutputFormat::Mkv),
+                chapters: Some(true),
+                ..OutputDefaultsPatch::default()
+            }),
+            quality: Some(VideoQuality::AudioOnly),
+            ..MediaDefaultsPatch::default()
+        });
+        assert_eq!(media.video.format, OutputFormat::Mkv);
+        assert!(media.video.chapters);
+        assert_eq!(media.quality, VideoQuality::AudioOnly);
+        assert_eq!(media.audio.format, OutputFormat::Original);
+        assert_eq!(media.audio.audio_kbps, Some(256), "kept");
+        assert_eq!(media.fallback, MediaDefaults::default().fallback);
+
+        media.apply(MediaDefaultsPatch {
+            audio: Some(OutputDefaultsPatch {
+                audio_kbps: Update::Set(None),
+                ..OutputDefaultsPatch::default()
+            }),
+            ..MediaDefaultsPatch::default()
+        });
+        assert_eq!(
+            media.audio.audio_kbps, None,
+            "back to the format's usual quality"
+        );
+        assert_eq!(media.video.format, OutputFormat::Mkv);
+    }
+
+    #[test]
+    fn a_queue_icon_is_a_short_lower_case_kebab_name() {
+        for good in [
+            "film",
+            "file-down",
+            "music-2",
+            &"a".repeat(MAX_QUEUE_ICON_CHARS),
+        ] {
+            assert!(is_valid_queue_icon(good), "{good}");
+        }
+        let too_long = "a".repeat(MAX_QUEUE_ICON_CHARS + 1);
+        for bad in [
+            "",
+            "-film",
+            "film-",
+            "file--down",
+            "Film",
+            "film_2",
+            "fïlm",
+            &too_long,
+        ] {
+            assert!(!is_valid_queue_icon(bad), "{bad}");
+        }
+    }
+
     /// The design system's stylesheet names its accents with these words (`data-accent`).
     #[test]
     fn accents_and_themes_are_snake_case_words() {
@@ -2395,18 +2518,11 @@ mod tests {
 
     #[test]
     fn output_formats_are_snake_case_words() {
-        let all = [
-            (OutputFormat::Original, "original"),
-            (OutputFormat::Mp4, "mp4"),
-            (OutputFormat::Mkv, "mkv"),
-            (OutputFormat::Webm, "webm"),
-            (OutputFormat::Mp3, "mp3"),
-            (OutputFormat::M4a, "m4a"),
-            (OutputFormat::Opus, "opus"),
-            (OutputFormat::Flac, "flac"),
-            (OutputFormat::Wav, "wav"),
+        let words = [
+            "original", "mp4", "mkv", "webm", "mp3", "m4a", "opus", "flac", "wav",
         ];
-        for (format, word) in all {
+        for format in OutputFormat::ALL {
+            let word = words[listed(format)];
             assert_eq!(
                 serde_json::to_string(&format).unwrap(),
                 format!("\"{word}\"")

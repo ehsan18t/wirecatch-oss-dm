@@ -178,6 +178,7 @@ pub enum ProxyTestResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Secret;
 
     /// A kind this build does not know, or none, is refused: reading it as HTTP would send the password in the clear.
     #[test]
@@ -201,5 +202,32 @@ mod tests {
             r#"{"name":"Office","kind":"socks5","host":"10.0.0.5","port":1080,"user":"alice"}"#;
         let read: ProxyServerSettings = serde_json::from_str(socks).unwrap();
         assert_eq!(read.kind, ProxyKind::Socks5);
+    }
+
+    /// A draft keeps the saved password when it names none, clears it on `null`, and never prints it.
+    #[test]
+    fn a_draft_tells_a_kept_password_from_a_cleared_or_new_one() {
+        let settings =
+            r#"{"name":"","kind":"http","host":"proxy.example","port":8080,"user":"me"}"#;
+        let read = |password: &str| {
+            serde_json::from_str::<ProxyServerDraft>(&format!(
+                r#"{{"settings":{settings}{password}}}"#
+            ))
+        };
+        assert_eq!(read("").unwrap().password, Update::Keep);
+        assert_eq!(
+            read(r#","password":null"#).unwrap().password,
+            Update::Set(None)
+        );
+        let new = read(r#","password":"hunter2""#).unwrap();
+        assert_eq!(new.password, Update::Set(Some(Secret::new("hunter2"))));
+        assert!(!format!("{new:?}").contains("hunter2"), "{new:?}");
+        assert!(
+            read(r#","passwd":"x""#).is_err(),
+            "a misspelt field is refused"
+        );
+
+        let kept = serde_json::to_value(read("").unwrap()).unwrap();
+        assert!(kept.get("password").is_none(), "{kept}");
     }
 }

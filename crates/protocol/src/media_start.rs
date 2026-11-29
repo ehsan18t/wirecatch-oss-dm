@@ -494,6 +494,85 @@ mod tests {
         );
     }
 
+    /// Re-encoded audio starts from the format's usual quality, unless one was saved; audio kept as
+    /// it is has none to pick.
+    #[test]
+    fn audio_starts_from_the_saved_or_usual_quality_only_when_it_is_encoded() {
+        let audio = [test_option(None, true)];
+        let saved = |format: OutputFormat, audio_kbps: Option<u32>| MediaDefaults {
+            quality: VideoQuality::AudioOnly,
+            ask_each_time: false,
+            audio: OutputDefaults {
+                format,
+                audio_kbps,
+                ..OutputDefaults::default()
+            },
+            ..MediaDefaults::default()
+        };
+        let kbps = |saved: &MediaDefaults| saved.start(&audio, &[], false).selection.audio_kbps;
+        assert_eq!(kbps(&saved(OutputFormat::Mp3, None)), Some(192), "encoded");
+        assert_eq!(
+            kbps(&saved(OutputFormat::Mp3, Some(250))),
+            Some(256),
+            "nearest saved"
+        );
+        assert_eq!(
+            kbps(&saved(OutputFormat::Opus, None)),
+            None,
+            "kept as it is"
+        );
+        assert_eq!(kbps(&saved(OutputFormat::Opus, Some(100))), Some(96));
+        assert_eq!(
+            kbps(&saved(OutputFormat::Original, Some(192))),
+            None,
+            "no choice"
+        );
+    }
+
+    /// A page that offers nothing still starts a window, empty, which asks when the person said to.
+    #[test]
+    fn a_page_without_options_starts_empty() {
+        for ask_each_time in [false, true] {
+            let saved = MediaDefaults {
+                ask_each_time,
+                ..MediaDefaults::default()
+            };
+            let start = saved.start(&[], &test_subtitles(), true);
+            assert_eq!(start.selection.option_id, "");
+            assert_eq!(start.selection.subtitles, Vec::<String>::new());
+            assert!(!start.selection.chapters);
+            assert_eq!(start.missing, None);
+            assert_eq!(start.asks, ask_each_time);
+        }
+    }
+
+    /// Among several auto-generated subtitles the original one is the video's language, and only a
+    /// written one in that language comes before it.
+    #[test]
+    fn the_videos_own_language_is_its_original_auto_subtitle() {
+        let subtitle = |id: &str, language: &str, auto: bool| MediaSubtitle {
+            id: id.into(),
+            language: language.into(),
+            name: language.into(),
+            auto,
+        };
+        let offered = [
+            subtitle("sub:de", "de", false),
+            subtitle("auto:en", "en", true),
+            subtitle("auto:fr-orig", "fr", true),
+            subtitle("auto:es", "es", true),
+        ];
+        assert_eq!(own_language(&offered), ["auto:fr-orig"]);
+        let mut with_french = offered.to_vec();
+        with_french.push(subtitle("sub:fr", "fr", false));
+        assert_eq!(own_language(&with_french), ["sub:fr"]);
+        let no_original = [
+            subtitle("auto:en", "en", true),
+            subtitle("auto:es", "es", true),
+        ];
+        assert_eq!(own_language(&no_original), ["auto:en"]);
+    }
+
     /// Off takes nothing whatever is saved; on takes the saved languages the video has, and only
     /// with none saved its own language: a saved language it lacks is not replaced.
     #[test]
