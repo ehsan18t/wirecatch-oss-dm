@@ -117,7 +117,8 @@ impl SegmentTable {
             .enumerate()
             .map(|(i, s)| (i, s.unclaimed()))
             .max_by_key(|&(_, rem)| rem)?;
-        if remaining < 2 * self.min_split {
+        // Not `remaining < 2 * min_split`, which overflows for a `min_split` over half of `u64::MAX`.
+        if remaining / 2 < self.min_split {
             return None;
         }
 
@@ -330,6 +331,40 @@ mod tests {
         assert_eq!((allowed, done), (MIB, true));
     }
 
+    /// A segment splits once it holds twice `min_split`, and not a byte before.
+    #[test]
+    fn a_segment_splits_at_twice_min_split() {
+        let mut short = SegmentTable::new(Some(2 * MIB - 1), MIB);
+        short.acquire(0).unwrap();
+        assert_eq!(short.acquire(1), None);
+        let mut t = SegmentTable::new(Some(2 * MIB), MIB);
+        t.acquire(0).unwrap();
+        let a = t.acquire(1).unwrap();
+        assert_eq!((a.from, a.to), (MIB, 2 * MIB));
+        assert_eq!(t.position(0), (0, MIB));
+    }
+
+    /// A `min_split` whose double does not fit in a `u64` only means nothing is split.
+    #[test]
+    fn a_huge_min_split_never_splits() {
+        for min_split in [u64::MAX / 2 + 1, u64::MAX] {
+            let mut t = SegmentTable::new(Some(10 * MIB), min_split);
+            t.acquire(0).unwrap();
+            assert_eq!(t.acquire(1), None);
+        }
+    }
+
+    /// A finished segment handed back is not work: it has nothing left to fetch.
+    #[test]
+    fn a_finished_segment_handed_back_is_not_handed_out_again() {
+        let mut t = SegmentTable::new(Some(4 * MIB), MIB);
+        t.acquire(0).unwrap();
+        t.claim(0, 4 * MIB);
+        t.mark_flushed(0, range(0, 4 * MIB));
+        t.release(0);
+        assert_eq!(t.acquire(1), None);
+    }
+
     #[test]
     fn claim_respects_end_moved_by_split() {
         let mut t = SegmentTable::new(Some(8 * MIB), MIB);
@@ -379,6 +414,7 @@ mod tests {
             ByteRange { start: 50, end: 50 },
         ];
         let mut t = SegmentTable::from_remaining(&saved, 1);
+        assert_eq!(t.file_len(), 10, "an empty range is no segment");
         assert_eq!(
             t.acquire(0),
             Some(Assignment {
@@ -387,6 +423,8 @@ mod tests {
                 to: 10
             })
         );
+        t.claim(0, 10);
+        assert_eq!(t.acquire(1), None, "an empty range is no work");
     }
 
     #[test]

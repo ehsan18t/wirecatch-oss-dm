@@ -17,6 +17,8 @@ enum Op {
     /// A worker's pending write completes, covering this percentage of what it
     /// has claimed but not yet written.
     Flush(usize, u8),
+    /// A write lands after one that failed: it starts above the flushed offset.
+    Gap(usize),
     /// A worker gives its segment back (error, cancel or stepping back).
     Release(usize),
 }
@@ -26,9 +28,29 @@ fn ops(max_claim: u64) -> impl Strategy<Value = Vec<Op>> {
         3 => (0..WORKERS).prop_map(Op::Acquire),
         4 => (0..WORKERS, 1..=max_claim).prop_map(|(w, n)| Op::Claim(w, n)),
         2 => (0..WORKERS, 0u8..=100).prop_map(|(w, p)| Op::Flush(w, p)),
+        1 => (0..WORKERS).prop_map(Op::Gap),
         1 => (0..WORKERS).prop_map(Op::Release),
     ];
     prop::collection::vec(op, 0..200)
+}
+
+/// Sizes up to `small`, and the ones past 4 GiB up to the largest known size.
+fn file_len(small: u64) -> impl Strategy<Value = u64> {
+    prop_oneof![
+        8 => 1..=small,
+        1 => (1u64 << 32)..=(1u64 << 40),
+        1 => Just(UNKNOWN_END - 1),
+    ]
+}
+
+/// The smallest piece worth splitting off, up to sizes whose double does not fit in a `u64`.
+fn min_split(small: u64) -> impl Strategy<Value = u64> {
+    prop_oneof![
+        8 => 1..=small,
+        1 => Just(u64::MAX / 2),
+        1 => Just(u64::MAX / 2 + 1),
+        1 => Just(u64::MAX),
+    ]
 }
 
 /// The table plus what the test knows independently of it.
@@ -64,8 +86,13 @@ impl Model {
     fn apply(&mut self, op: &Op) {
         match *op {
             Op::Acquire(w) => {
-                if self.current[w].is_some() {
-                    return;
+                if let Some(i) = self.current[w] {
+                    let seg = &self.table.segments[i];
+                    if seg.flushed < seg.end {
+                        return;
+                    }
+                    // Done and written: the worker asks for more and stays the finished segment's owner.
+                    self.current[w] = None;
                 }
                 let Some(a) = self.table.acquire(w) else {
                     return;
@@ -91,18 +118,30 @@ impl Model {
                 assert!(allowed <= len);
                 assert_eq!(seg.claimed, before + allowed);
                 assert_eq!(done, seg.claimed == seg.end);
-                if done {
-                    // A finished stretch writes out everything before the worker
-                    // asks for more; it stays the owner of the finished segment.
-                    self.flush_to(i, seg.claimed);
-                    self.current[w] = None;
-                }
             }
             Op::Flush(w, percent) => {
                 let Some(i) = self.current[w] else { return };
                 let seg = &self.table.segments[i];
-                let upto = seg.flushed + (seg.claimed - seg.flushed) * u64::from(percent) / 100;
-                self.flush_to(i, upto);
+                let pending = u128::from(seg.claimed - seg.flushed);
+                let part = u64::try_from(pending * u128::from(percent) / 100).unwrap();
+                self.flush_to(i, seg.flushed + part);
+            }
+            Op::Gap(w) => {
+                let Some(i) = self.current[w] else { return };
+                let seg = &self.table.segments[i];
+                if seg.claimed <= seg.flushed {
+                    return;
+                }
+                let before = seg.flushed;
+                let gap = ByteRange {
+                    start: before + 1,
+                    end: seg.claimed,
+                };
+                self.table.mark_flushed(i, gap);
+                assert_eq!(
+                    self.table.segments[i].flushed, before,
+                    "a write past a hole counted"
+                );
             }
             Op::Release(w) => {
                 let Some(i) = self.current[w].take() else {
@@ -201,11 +240,15 @@ impl Model {
             let mut busy = false;
             for w in 0..WORKERS {
                 self.apply(&Op::Acquire(w));
-                if self.current[w].is_some() {
-                    busy = true;
-                    self.apply(&Op::Claim(w, u64::MAX / 2));
-                    self.check();
+                let Some(i) = self.current[w] else { continue };
+                let seg = &self.table.segments[i];
+                if seg.flushed == seg.end {
+                    continue;
                 }
+                busy = true;
+                self.apply(&Op::Claim(w, u64::MAX / 2));
+                self.apply(&Op::Flush(w, 100));
+                self.check();
             }
             if !busy {
                 break;
@@ -220,24 +263,31 @@ impl Model {
     }
 }
 
-/// Random disjoint ranges inside `0..len`: the parts a resumed download still needs.
-fn saved_ranges() -> impl Strategy<Value = (u64, Vec<ByteRange>)> {
-    (1u64..=4_000_000, prop::collection::vec(any::<u64>(), 0..10)).prop_map(|(len, cuts)| {
-        let mut points: Vec<u64> = cuts.into_iter().map(|c| c % (len + 1)).collect();
-        points.push(0);
-        points.push(len);
-        points.sort_unstable();
-        points.dedup();
-        let ranges = points
-            .windows(2)
-            .step_by(2)
-            .map(|w| ByteRange {
-                start: w[0],
-                end: w[1],
-            })
-            .collect();
-        (len, ranges)
-    })
+/// Random disjoint ranges inside a file, some of them empty, or none: the parts a resumed download still needs.
+fn saved_ranges() -> impl Strategy<Value = Vec<ByteRange>> {
+    let cut = (
+        file_len(4_000_000),
+        prop::collection::vec(any::<u64>(), 0..10),
+        prop::collection::vec(any::<prop::sample::Index>(), 0..3),
+    )
+        .prop_map(|(len, cuts, twice)| {
+            let mut points: Vec<u64> = cuts.into_iter().map(|c| c % (len + 1)).collect();
+            points.push(0);
+            points.push(len);
+            for at in twice {
+                points.push(points[at.index(points.len())]);
+            }
+            points.sort_unstable();
+            points
+                .windows(2)
+                .step_by(2)
+                .map(|w| ByteRange {
+                    start: w[0],
+                    end: w[1],
+                })
+                .collect()
+        });
+    prop_oneof![9 => cut, 1 => Just(Vec::new())]
 }
 
 proptest! {
@@ -245,8 +295,8 @@ proptest! {
 
     #[test]
     fn fresh_table_stays_consistent(
-        len in 1u64..=8_000_000,
-        min_split in 1u64..=1_000_000,
+        len in file_len(8_000_000),
+        min_split in min_split(1_000_000),
         ops in ops(2_000_000),
     ) {
         let mut model = Model::new(
@@ -272,7 +322,7 @@ proptest! {
     fn limited_requests_cover_a_shrinking_segment(
         len in 1u64..=8_000_000,
         limit in 1u64..=3_000_000,
-        min_split in 1u64..=500_000,
+        min_split in min_split(500_000),
         steps in prop::collection::vec((1u64..=1_000_000, any::<bool>()), 1..300),
     ) {
         let mut table = SegmentTable::new(Some(len), min_split);
@@ -318,15 +368,13 @@ proptest! {
 
     #[test]
     fn request_end_respects_the_limit(
-        from in 0u64..=u64::MAX / 2,
-        len in 1u64..=u64::MAX / 4,
-        limit in prop::option::of(0u64..=u64::MAX / 4),
+        (from, to) in (0..UNKNOWN_END - 1).prop_flat_map(|from| (Just(from), from + 1..UNKNOWN_END)),
+        limit in prop::option::of(prop_oneof![0..=u64::MAX / 4, u64::MAX - 1..=u64::MAX]),
     ) {
-        let to = from + len;
         let end = request_end(from, to, limit);
         prop_assert!(from < end && end <= to);
         match limit {
-            Some(n) if n > 0 => prop_assert_eq!(end, to.min(from + n)),
+            Some(n) if n > 0 => prop_assert!(end - from == n || (end == to && to - from < n)),
             _ => prop_assert_eq!(end, to),
         }
         // A range of unknown length is never cut.
@@ -335,8 +383,8 @@ proptest! {
 
     #[test]
     fn resumed_table_stays_consistent(
-        (_len, saved) in saved_ranges(),
-        min_split in 1u64..=500_000,
+        saved in saved_ranges(),
+        min_split in min_split(500_000),
         ops in ops(1_000_000),
     ) {
         let mut model = Model::new(SegmentTable::from_remaining(&saved, min_split), saved.clone());
