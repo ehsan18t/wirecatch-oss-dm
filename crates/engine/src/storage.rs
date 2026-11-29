@@ -90,8 +90,9 @@ pub(crate) fn size_part(path: &Path, file: &File, total: Option<u64>) -> io::Res
 /// What this user may still write on the disk of the part file, when the system says.
 #[cfg(windows)]
 fn free_bytes(path: &Path, _file: &File) -> Option<u64> {
-    let dir = path.parent()?;
-    windows::free_bytes(dir)
+    // A bare name's parent is empty, which `std::path::absolute` refuses.
+    let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
+    windows::free_bytes(dir.unwrap_or(Path::new(".")))
         .inspect_err(
             |e| tracing::debug!(error = %crate::error::Chain(e), "could not read the free space"),
         )
@@ -674,6 +675,16 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::StorageFull);
         assert_eq!(file.metadata().unwrap().len(), 0);
         size_part(&path, &file, Some(1)).unwrap();
+        drop(file);
+        dir.remove().unwrap();
+    }
+
+    /// A bare file name is in the current folder, whose disk tells its free space as any other.
+    #[test]
+    fn the_free_space_of_a_bare_file_name_is_known() {
+        let dir = wirecatch_test_support::private_dir("free-bare-name").unwrap();
+        let file = File::create(dir.join("f.bin.wcpart")).unwrap();
+        assert!(free_bytes(Path::new("f.bin.wcpart"), &file).is_some());
         drop(file);
         dir.remove().unwrap();
     }
