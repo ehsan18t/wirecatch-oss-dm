@@ -347,13 +347,24 @@ fn look_at_name(mut candidate: Target, url: &str, file: &Described) -> Result<Lo
     if !same_download(&saved.url, url) {
         return Ok(Look::Occupied);
     }
-    if part_len(&candidate.part)?.is_none() {
-        return Ok(Look::Take(Plan::Claim(candidate)));
+    // Not `metadata`: a link to nothing reads as missing, and `create_new` would never take its name.
+    match std::fs::symlink_metadata(&candidate.part) {
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Ok(Look::Take(Plan::Claim(candidate)));
+        }
+        Err(e) => return Err(e).context(IoAction::OpenFile, &candidate.part),
     }
-    let Some(lock) = PartLock::open(&candidate.part) else {
-        return Ok(Look::Occupied);
+    candidate.lock = match storage::open_for_write(&candidate.part) {
+        Ok(part) => match PartLock::hold(part) {
+            Some(lock) => lock,
+            None => return Ok(Look::Occupied),
+        },
+        // Gone since the look, or a link to nothing: not this run's to start over unlocked.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Look::Occupied),
+        // Held by another program: D154.1 decides at the run's first save.
+        Err(_) => PartLock::default(),
     };
-    candidate.lock = lock;
     if continues(&saved, url, &candidate, file)? {
         return Ok(Look::Take(Plan::Planned(candidate, Some(Box::new(saved)))));
     }
@@ -448,8 +459,9 @@ fn claim(mut target: Target, total: Option<u64>) -> Result<Option<Target>> {
 fn ready_or_given_back(mut target: Target, part: File, ready: Result<()>) -> Result<Target> {
     if let Err(e) = ready {
         drop(part);
-        target.lock = PartLock::default();
+        // Deleted while still locked: once the lock goes, another run could take the file over.
         discard(&target.part);
+        target.lock = PartLock::default();
         return Err(e);
     }
     Ok(target)
@@ -933,6 +945,33 @@ mod tests {
                 std::fs::remove_file(dir.join(name)).unwrap();
             }
         }
+        dir.remove().unwrap();
+    }
+
+    /// A link where the part file should be, to a file that is gone (an unplugged drive): the name is passed over, and the link is left as it is.
+    #[test]
+    fn a_part_file_link_to_nothing_is_passed_over() {
+        let dir = wirecatch_test_support::private_dir("dangling-part").unwrap();
+        let url = "https://a/f.bin";
+        let (part, state) = naming::part_paths(&dir.join("f.bin"));
+        leave_resume_file(&state, Some(url));
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(dir.join("gone"), &part);
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(dir.join("gone"), &part);
+        if linked.is_err() {
+            // Windows makes links only with Developer Mode or as an administrator.
+            dir.remove().unwrap();
+            return;
+        }
+        let abandonment = Abandonment::new();
+        let prepared = in_folder(&dir)
+            .prepare(url, &ten_bytes(), 1, &abandonment.flag())
+            .unwrap();
+        assert_eq!(prepared.target.file, dir.join("f (1).bin"));
+        assert!(std::fs::symlink_metadata(&part).unwrap().is_symlink());
+        assert!(state.is_file());
+        drop(prepared);
         dir.remove().unwrap();
     }
 
