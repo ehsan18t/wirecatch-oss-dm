@@ -1,0 +1,45 @@
+diff --git a/crates/protocol/src/page_read.rs b/crates/protocol/src/page_read.rs
+index 079bd875b..645ec120b 100644
+--- a/crates/protocol/src/page_read.rs
++++ b/crates/protocol/src/page_read.rs
+@@ -95,3 +95,40 @@ pub enum PageReadFailure {
+     /// The answer was longer than [`MAX_PAGE_READ_LEN`].
+     TooLarge,
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::wire::{Call, Event, Message};
++
++    #[test]
++    fn page_read_payloads_hide_their_bytes_in_debug() {
++        let payload = "cGFzc3dvcmQ9c2VjcmV0";
++        let read = PageRead {
++            id: PageReadId(1),
++            method: "POST".into(),
++            url: Secret::new("https://example.com/api"),
++            headers: Vec::new(),
++            body: Some(payload.into()),
++        };
++        let part = PageReadPart {
++            id: PageReadId(1),
++            bytes: payload.into(),
++        };
++        let event = Event::PageReadRequested(read.clone());
++        let call = Call::PageReadPart(part.clone());
++        let msg = Message::Request {
++            id: 1,
++            call: call.clone(),
++        };
++        for printed in [
++            format!("{read:?}"),
++            format!("{part:?}"),
++            format!("{event:?}"),
++            format!("{call:?}"),
++            format!("{msg:?}"),
++        ] {
++            assert!(!printed.contains(payload), "payload printed in {printed}");
++        }
++    }
++}

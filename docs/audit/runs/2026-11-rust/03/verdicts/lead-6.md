@@ -1,0 +1,5 @@
+# lead-6: confirmed
+
+- Reason: `frame::read` and `frame::write` in `crates/protocol/src/frame.rs` are `pub fn` blocking whole-frame helpers with zero callers outside the unit tests in `crates/protocol/src/frame.rs` (`round_trip_through_a_stream` and `a_header_cut_short_is_an_error_not_a_clean_end`). Workspace search across all crates confirms `crates/bridge/src/raw_frame.rs` builds its blocking reader on `frame::read_header` and `frame::body_len`, `crates/bridge/src/main.rs` writes raw `RawFrame` bytes directly to stdout, and `crates/server`, `crates/shell`, `crates/e2e`, `crates/ipc`, and `crates/core` tests use `read_async`, `write_async`, `read_body_async`, `encode`, and `decode`.
+- Proof: Verified by reading `crates/protocol/src/frame.rs` and `crates/bridge/src/main.rs`, and searching all workspace imports and callers of `wirecatch_protocol::frame`.
+- Also here: `frame::read_body` in `crates/protocol/src/frame.rs` is only called by `frame::read` and likewise has no callers outside `crates/protocol/src/frame.rs`.
