@@ -1,0 +1,5 @@
+# size-3: confirmed
+
+- Reason: `extension::apply_cases` in `crates/protocol/src/extension.rs` is `pub(crate)` and documents that `pnpm protocol:generate` writes each case for the TypeScript port of `ExtensionSettings::apply`, yet `exported::tests::write_typescript_fixtures` in `crates/protocol/src/exported.rs` writes only `normalize_site` and `normalize_file_type`, and `packages/protocol/src/extension-settings.ts` and `packages/protocol/src/extension-settings.test.ts` port and test only those two functions. Its sole caller is `extension::tests::site_edits_are_matched_the_way_the_list_keeps_them`, which iterates over `apply_cases()` only to assert that `applied.ignored_sites` is a fixed point of `normalize_site` without checking expected lists or `video_sites`, while repeating exact list expectations inline right afterward.
+- Proof: P3 dead fixture code and stale documentation; no failing runtime test is possible, verified by reading `crates/protocol/src/extension.rs`, `crates/protocol/src/exported.rs`, `packages/protocol/src/extension-settings.ts`, and `packages/protocol/src/extension-settings.test.ts`.
+- Also here:

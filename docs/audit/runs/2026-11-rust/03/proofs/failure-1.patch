@@ -1,0 +1,30 @@
+diff --git a/crates/protocol/src/frame.rs b/crates/protocol/src/frame.rs
+index 056b9cba6..3e63c1da5 100644
+--- a/crates/protocol/src/frame.rs
++++ b/crates/protocol/src/frame.rs
+@@ -272,6 +272,25 @@ mod tests {
+         assert_eq!(read::<Message>(&mut cursor).unwrap(), None);
+     }
+ 
++    /// A browser's `JSON.stringify` writes a string cut inside an emoji as a lone `\ud83d`.
++    #[test]
++    fn a_lone_surrogate_escape_does_not_make_the_message_unreadable() {
++        let msg = Message::Request {
++            id: 7,
++            call: Call::OpenLinks(crate::wire::OpenLinks {
++                links: vec!["Video CUT".into()],
++            }),
++        };
++        let body = serde_json::to_string(&msg)
++            .unwrap()
++            .replace("CUT", r"\ud83d");
++        let read = decode::<Message>(body.as_bytes());
++        assert!(
++            matches!(&read, Ok(Message::Request { call: Call::OpenLinks(o), .. }) if o.links == ["Video \u{FFFD}"]),
++            "{body}: {read:?}"
++        );
++    }
++
+     #[cfg(feature = "tokio")]
+     #[tokio::test]
+     async fn async_round_trip_over_a_duplex_stream() {

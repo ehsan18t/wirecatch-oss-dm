@@ -1,0 +1,5 @@
+# lead-3: confirmed
+
+- Reason: In `crates/protocol/src/shell.rs::name_tables`, `BROWSER_ROWS` is generated into `packages/protocol/src/generated/constants.ts` with the wide TypeScript type `readonly string[]` (unlike `OPTION_KINDS` and `SHELL_ACTIONS` beside it, which use `Readonly<Record<..., string>>`). Consequently `extension/src/lib/options.ts` hardcodes `row: 'shortcut' | 'page_site'` in `ParsedOption` while `isBrowserRow` accepts any entry in `KNOWN_ROWS` (`new Set<string>(BROWSER_ROWS)`), and `extension/src/ui/popup/options/OptionRow.svelte` checks `option.row === 'shortcut'` with a catch-all `{:else}` rendering `PageSiteRow`. Adding or renaming an entry in `shell::BROWSER_ROWS` passes TypeScript type-checking and `isBrowserRow` at runtime, causing `OptionRow.svelte` to render the unrecognized browser row as `PageSiteRow`.
+- Proof: P3 single-source / type-safety duplication across `crates/protocol` and `extension/`; verified by reading `crates/protocol/src/shell.rs`, `packages/protocol/src/generated/constants.ts`, `extension/src/lib/options.ts`, and `extension/src/ui/popup/options/OptionRow.svelte`.
+- Also here:

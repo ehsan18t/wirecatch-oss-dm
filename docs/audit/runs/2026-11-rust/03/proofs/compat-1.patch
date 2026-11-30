@@ -1,0 +1,23 @@
+diff --git a/packages/protocol/scripts/validators.test.mjs b/packages/protocol/scripts/validators.test.mjs
+index 6e159fa7d..c0e935720 100644
+--- a/packages/protocol/scripts/validators.test.mjs
++++ b/packages/protocol/scripts/validators.test.mjs
+@@ -126,3 +126,18 @@ test('a branded number that is not an id may be below 0', async () => {
+     assert.equal(guards.isUnixMillis(notOne), false, String(notOne));
+   }
+ });
++
++test('a union member with an unknown property still requires that property', async () => {
++  const { guards } = await guardsFor({
++    OptionChange: '{ set: unknown } | { edit: { add: Array<unknown>, remove: Array<unknown> } }',
++  });
++  const { isOptionChange } = guards;
++  assert.equal(isOptionChange({ set: true }), true);
++  assert.equal(isOptionChange({ edit: { add: [1], remove: [] } }), true);
++  assert.equal(isOptionChange({}), false, 'an empty object is neither set nor edit');
++  assert.equal(
++    isOptionChange({ edit: { add: 'bad', remove: [] } }),
++    false,
++    'a malformed edit must not pass the set arm',
++  );
++});

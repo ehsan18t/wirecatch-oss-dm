@@ -1,0 +1,33 @@
+diff --git a/crates/protocol/src/wire.rs b/crates/protocol/src/wire.rs
+index aaa3fdccd..a53333ec5 100644
+--- a/crates/protocol/src/wire.rs
++++ b/crates/protocol/src/wire.rs
+@@ -952,4 +952,28 @@ mod tests {
+             json!({"kind": "response", "id": 2, "outcome": {"status": "ok", "value": {"type": "done"}}})
+         );
+     }
++
++    #[test]
++    fn open_links_debug_hides_sign_ins() {
++        let links = OpenLinks {
++            links: vec!["https://user:password-that-must-not-print@example.com/f.zip".into()],
++        };
++        let call = Call::OpenLinks(links.clone());
++        let message = Message::Request {
++            id: 1,
++            call: call.clone(),
++        };
++        for printed in [
++            format!("{links:?}"),
++            format!("{links:#?}"),
++            format!("{call:?}"),
++            format!("{message:?}"),
++        ] {
++            assert!(
++                !printed.contains("password-that-must-not-print"),
++                "sign-in printed in {printed}"
++            );
++            assert!(printed.contains("example.com/f.zip"), "{printed}");
++        }
++    }
+ }
