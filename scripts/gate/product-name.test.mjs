@@ -1,11 +1,23 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { namesInStrings } from './product-name.mjs';
+import { generatedProductName, namesInStrings } from './product-name.mjs';
 
 const lines = (...text) => namesInStrings(text.join('\n'), 'Wirecatch');
 
 test('the name in a string is found on its line', () => {
   assert.deepEqual(lines('fn a() {', '    say("Wirecatch stopped");', '}'), [2]);
+});
+
+test('a generated multiword name is checked as a whole, including after rustfmt wraps it', () => {
+  const name = generatedProductName('pub const PRODUCT_NAME: &str =\n    "Wirecatch Pro";');
+  assert.deepEqual(namesInStrings('say("Wirecatch Pro stopped");', name), [1]);
+  assert.deepEqual(namesInStrings('say("Wirecatch Project");', name), []);
+});
+
+test('punctuation in a display name is literal, including at its edge', () => {
+  const name = 'Acme.Pro+';
+  assert.deepEqual(namesInStrings('say("Open Acme.Pro+!");', name), [1]);
+  assert.deepEqual(namesInStrings('say("Open AcmeXPro+ or Acme.Pro or Acme.Pro+Plus");', name), []);
 });
 
 test('a raw string counts too', () => {
