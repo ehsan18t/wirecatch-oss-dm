@@ -64,6 +64,15 @@ const NUMBER_MPD: &str = r#"<?xml version="1.0"?>
 </MPD>"#;
 
 #[test]
+fn a_live_or_multi_period_manifest_does_not_take_one_period_as_its_duration() {
+    for (kind, next) in [("dynamic", ""), ("static", r#"<Period start="PT10S"/>"#)] {
+        let text =
+            format!(r#"<MPD type="{kind}"><Period start="PT0S" duration="PT10S"/>{next}</MPD>"#);
+        assert_eq!(parse(&text, &base()).unwrap().duration, None, "{kind}");
+    }
+}
+
+#[test]
 fn number_templates_inherit_and_count_from_the_duration() {
     let mpd = parse(NUMBER_MPD, &base()).unwrap();
     assert!(!mpd.dynamic);

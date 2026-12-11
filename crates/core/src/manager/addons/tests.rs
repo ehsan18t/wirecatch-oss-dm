@@ -153,17 +153,16 @@ fn a_part_cannot_be_put_outside_the_add_on_folder() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("media");
     let work = dir.join(WORK_FOLDER);
+    std::fs::create_dir_all(&work).unwrap();
+    let release = work.join("fixture");
+    std::fs::write(&release, b"tool").unwrap();
+    let digest = archive::sha256_file(&release).unwrap();
     let mut staged = Vec::new();
     for id in ComponentId::ALL {
+        let component = part(id, digest);
         let stage = work.join(stage_folder(id));
-        std::fs::create_dir_all(&stage).unwrap();
-        std::fs::write(stage.join("tool"), b"tool").unwrap();
-        let files = vec![addons::InstalledFile {
-            path: "tool".into(),
-            size: 4,
-            sha256: archive::sha256_file(&stage.join("tool")).unwrap(),
-        }];
-        staged.push((part(id, Sha256Digest::from_bytes([0; 32])), (stage, files)));
+        let prepared = verify_and_unpack(&component, &release, &stage, 4).unwrap();
+        staged.push((component, prepared));
     }
     let (_, tools) = swap_in(&dir, &work, Record::default(), staged, |from, to| {
         std::fs::rename(from, to)

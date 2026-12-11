@@ -28,7 +28,7 @@ use template::Template;
 pub(crate) struct Mpd {
     /// `type="dynamic"`: a live stream.
     pub dynamic: bool,
-    /// `mediaPresentationDuration`, in seconds.
+    /// The presentation length in seconds, when the manifest states it.
     pub duration: Option<f64>,
     pub periods: usize,
     pub reps: Vec<Rep>,
@@ -91,17 +91,22 @@ fn read(doc: &Document<'_>, base: &Url) -> Result<Mpd, ManifestError> {
     if root.tag_name().name() != "MPD" {
         return Err(ManifestError::NotMpd);
     }
-    let dynamic = root.attribute("type") == Some("dynamic");
-    let duration = root
-        .attribute("mediaPresentationDuration")
-        .and_then(iso_duration);
     let mpd_base = base_url(&Arc::new(base.clone()), root)?;
     let periods: Vec<Node<'_, '_>> = children(root, "Period").collect();
     let Some(period) = periods.first().copied() else {
         return Err(ManifestError::NoPeriods);
     };
+    let kind = root.attribute("type").unwrap_or("static");
+    let start = period.attribute("start").map_or(Some(0.0), iso_duration);
+    let period_duration = period.attribute("duration").and_then(iso_duration);
+    let duration = match root.attribute("mediaPresentationDuration") {
+        Some(value) => iso_duration(value),
+        None if kind == "static" && periods.len() == 1 && start == Some(0.0) => period_duration,
+        None => None,
+    };
+    let period_length =
+        period_duration.or_else(|| duration.map(|d| (d - start.unwrap_or(0.0)).max(0.0)));
     let period_base = base_url(&mpd_base, period)?;
-    let period_length = period_length(period, duration);
     let period_segments = Inherited::default().within(period)?;
 
     let mut reps = Vec::new();
@@ -118,7 +123,7 @@ fn read(doc: &Document<'_>, base: &Url) -> Result<Mpd, ManifestError> {
         }
     }
     Ok(Mpd {
-        dynamic,
+        dynamic: kind == "dynamic",
         duration,
         periods: periods.len(),
         reps,
@@ -232,20 +237,6 @@ fn channels(node: Node<'_, '_>) -> Option<Arc<str>> {
     child(node, "AudioChannelConfiguration")
         .and_then(|c| c.attribute("value"))
         .map(Arc::from)
-}
-
-/// How long `period` lasts, in seconds: its own `duration`, or what the presentation's `duration` leaves after the period's `start`.
-fn period_length(period: Node<'_, '_>, presentation: Option<f64>) -> Option<f64> {
-    period
-        .attribute("duration")
-        .and_then(iso_duration)
-        .or_else(|| {
-            let start = period
-                .attribute("start")
-                .and_then(iso_duration)
-                .unwrap_or(0.0);
-            presentation.map(|d| (d - start).max(0.0))
-        })
 }
 
 /// The segment information a representation inherits from the levels around it, innermost last, as the standard says. Read once per level; what it holds is shared, not copied, by the levels inside.

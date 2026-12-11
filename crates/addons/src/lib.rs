@@ -15,6 +15,8 @@ pub mod manifest;
 pub mod signature;
 
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -118,7 +120,7 @@ pub fn ytdlp_cache(dir: &Path) -> PathBuf {
     dir.join("cache")
 }
 
-/// The add-on's programs if every recorded file is there with its recorded size, so nothing half-installed or damaged is ever run, and with [`Check::Hashes`] its SHA-256. Each program must be one of those files: a record naming any other (written by hand, or by a bug) runs nothing. Blocks on the disk.
+/// The add-on's programs if every recorded file is there with its recorded size, and with [`Check::Hashes`] its SHA-256. Each program must be one of those files and, on Unix, marked executable. Blocks on the disk.
 #[must_use]
 pub fn tools(dir: &Path, record: &Record, check: Check) -> Option<ToolPaths> {
     scan(dir, record, check).tools
@@ -172,6 +174,11 @@ fn intact_program(dir: &Path, record: &Record, id: ComponentId, check: Check) ->
     for file in &component.files {
         let path = archive::safe_join(&folder, &file.path).ok()?;
         let meta = std::fs::metadata(&path).ok()?;
+        #[cfg(unix)]
+        if file.path == component.program && meta.permissions().mode() & 0o111 == 0 {
+            warn!(path = %path.display(), "the add-on's program is no longer executable");
+            return None;
+        }
         let intact = meta.is_file()
             && meta.len() == file.size
             && (check == Check::Sizes
@@ -336,29 +343,69 @@ mod tests {
         }
     }
 
-    /// A record whose program is not one of its checked files would run a file nothing ever checked.
-    #[test]
-    fn a_program_that_is_not_one_of_the_checked_files_is_never_run() {
-        let dir = tempfile::tempdir().unwrap();
+    /// A checked program and an ordinary data file for every part, as an install leaves them.
+    fn installed_fixture(dir: &Path) -> Record {
         let mut record = Record::default();
         for id in ComponentId::ALL {
-            let folder = dir.path().join(id.as_str());
+            let folder = dir.join(id.as_str());
             std::fs::create_dir_all(&folder).unwrap();
-            std::fs::write(folder.join("tool"), b"checked").unwrap();
-            std::fs::write(folder.join("other"), b"never checked").unwrap();
+            let files = ["tool", "data"].map(|name| {
+                let path = folder.join(name);
+                std::fs::write(&path, b"checked").unwrap();
+                InstalledFile {
+                    path: name.into(),
+                    size: 7,
+                    sha256: archive::sha256_file(&path).unwrap(),
+                }
+            });
+            #[cfg(unix)]
+            std::fs::set_permissions(folder.join("tool"), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
             record.components.insert(
                 id,
                 InstalledComponent {
                     version: "1".into(),
                     program: "tool".into(),
-                    files: vec![InstalledFile {
-                        path: "tool".into(),
-                        size: 7,
-                        sha256: archive::sha256_file(&folder.join("tool")).unwrap(),
-                    }],
+                    files: files.into(),
                 },
             );
         }
+        record
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_program_needs_execute_permission() {
+        let dir = tempfile::tempdir().unwrap();
+        let record = installed_fixture(dir.path());
+        for check in [Check::Sizes, Check::Hashes] {
+            assert!(
+                scan(dir.path(), &record, check).tools.is_some(),
+                "{check:?}"
+            );
+        }
+        std::fs::set_permissions(
+            dir.path().join("ffmpeg/tool"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        for check in [Check::Sizes, Check::Hashes] {
+            let scan = scan(dir.path(), &record, check);
+            assert_eq!(
+                scan.damaged,
+                BTreeSet::from([ComponentId::Ffmpeg]),
+                "{check:?}"
+            );
+            assert!(scan.tools.is_none());
+        }
+    }
+
+    /// A record whose program is not one of its checked files would run a file nothing ever checked.
+    #[test]
+    fn a_program_that_is_not_one_of_the_checked_files_is_never_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut record = installed_fixture(dir.path());
+        std::fs::write(dir.path().join("ffmpeg/other"), b"never checked").unwrap();
         assert!(tools(dir.path(), &record, Check::Hashes).is_some());
         record
             .components
