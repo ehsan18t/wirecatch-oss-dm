@@ -453,6 +453,26 @@ async fn pause_report(
     Ok(h.wait_status(row.id, DownloadStatus::Paused).await)
 }
 
+/// Current versions save the keep-both choice on Retry; older versions could already have
+/// queued the same row without recording a replacement decision.
+fn use_old_queued_retry_record(h: &Harness, id: DownloadId) -> TestResult {
+    let db = h
+        .root
+        .path()
+        .join("data")
+        .join(wirecatch_store::DATABASE_FILE);
+    let updated = rusqlite::Connection::open(db)?.execute(
+        "UPDATE downloads SET answers = json_set(answers, '$.on_existing', NULL)
+         WHERE id = ?1 AND json_extract(answers, '$.on_existing') = 'keep_both'",
+        [id.0],
+    )?;
+    assert_eq!(
+        updated, 1,
+        "Retry must save that it no longer owns the old name"
+    );
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guessed_and_cancelled_rows_do_not_delete_another_transfers_checkpoint() -> TestResult {
     let mut owner = Harness::new().await?;
@@ -516,22 +536,7 @@ async fn guessed_and_cancelled_rows_do_not_delete_another_transfers_checkpoint()
         "retrying before a new run has nothing to delete"
     );
 
-    // Current versions save KeepBoth when Retry is pressed. Older versions could
-    // already have queued this same row without saving any replacement decision.
-    let db = owner
-        .root
-        .path()
-        .join("data")
-        .join(wirecatch_store::DATABASE_FILE);
-    let updated = rusqlite::Connection::open(db)?.execute(
-        "UPDATE downloads SET answers = json_set(answers, '$.on_existing', NULL)
-         WHERE id = ?1 AND json_extract(answers, '$.on_existing') = 'keep_both'",
-        [earlier.id.0],
-    )?;
-    assert_eq!(
-        updated, 1,
-        "Retry must save that it no longer owns the old name"
-    );
+    use_old_queued_retry_record(&owner, earlier.id)?;
     owner.reopen().await?;
     first.release_bodies();
     owner.manager.set_queue_paused(earlier.queue, false)?;
