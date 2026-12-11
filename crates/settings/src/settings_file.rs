@@ -13,7 +13,7 @@ use wirecatch_protocol::proxy::ProxyUse;
 use wirecatch_protocol::{ProxyServerId, QueueId, UnixMillis};
 
 use crate::DEFAULT_QUEUE_ID;
-use crate::error::{Result, SettingsFileError};
+use crate::error::{Result, SettingsError, SettingsFileError};
 use crate::folders::KnownFolders;
 use crate::proxy::SavedProxyServer;
 use wirecatch_engine::units::MIB;
@@ -26,20 +26,28 @@ const MAX_SETTINGS_FILE_BYTES: u64 = MIB;
 /// A profile of the current settings, queues and proxy servers, with every folder written
 /// relative to the user's standard folders where possible. Proxy passwords stay on this
 /// computer (A6).
-#[must_use]
+///
+/// # Errors
+///
+/// A folder under a standard folder cannot be stored without changing its name.
 pub fn export(
     settings: &AppSettings,
     queues: &[Queue],
     proxies: &[SavedProxyServer],
     folders: &KnownFolders,
     exported_at: UnixMillis,
-) -> SettingsFile {
+) -> Result<SettingsFile> {
+    let portable = |folder: &PortablePath, setting: &str| {
+        folders.to_portable(folder).ok_or_else(|| SettingsError::Invalid(format!(
+            "Settings were not exported. {setting} contains a name the settings file cannot preserve. Choose a folder without a colon or a backslash in its name, then export again."
+        )))
+    };
     let mut settings = settings.clone();
-    settings.default_folder = folders.to_portable(&settings.default_folder);
+    settings.default_folder = portable(&settings.default_folder, "Default folder")?;
     for rule in &mut settings.categories {
-        rule.folder = folders.to_portable(&rule.folder);
+        rule.folder = portable(&rule.folder, category_folder_name(rule.category))?;
     }
-    SettingsFile {
+    Ok(SettingsFile {
         format_version: SETTINGS_FILE_FORMAT_VERSION,
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         exported_at,
@@ -49,15 +57,15 @@ pub fn export(
             .map(|q| {
                 let mut settings = q.settings.clone();
                 if let Setting::Own(folder) = &mut settings.folder {
-                    *folder = folders.to_portable(folder);
+                    *folder = portable(folder, &format!("{} queue folder", settings.name.trim()))?;
                 }
-                SettingsFileQueue {
+                Ok(SettingsFileQueue {
                     id: q.id,
                     is_default: q.is_default,
                     settings,
-                }
+                })
             })
-            .collect(),
+            .collect::<Result<_>>()?,
         proxy_servers: proxies
             .iter()
             .map(|p| SettingsFileProxy {
@@ -66,7 +74,7 @@ pub fn export(
             })
             .collect(),
         addons: Vec::new(),
-    }
+    })
 }
 
 /// Checks the format version first, so another version's file gets its own error.
@@ -529,7 +537,8 @@ mod tests {
             &[],
             &folders(),
             UnixMillis(42),
-        );
+        )
+        .unwrap();
         let mut profile = serde_json::to_value(&exported).unwrap();
         profile["settings"]["categories"] =
             serde_json::json!([{ "category": "video", "extensions": [], "folder": 5 }]);
@@ -546,7 +555,8 @@ mod tests {
             &[],
             &folders(),
             UnixMillis(42),
-        );
+        )
+        .unwrap();
         let mut profile = serde_json::to_value(&exported).unwrap();
         let proxy = serde_json::json!({
             "id": 7,
@@ -588,7 +598,7 @@ mod tests {
         let f = folders();
         let mut s = default_settings();
         s.default_folder = PortablePath(f.downloads.join("Stuff").to_string_lossy().into_owned());
-        let profile = export(&s, &[default_queue()], &[], &f, UnixMillis(42));
+        let profile = export(&s, &[default_queue()], &[], &f, UnixMillis(42)).unwrap();
         assert_eq!(
             profile.settings.default_folder,
             PortablePath("{Downloads}/Stuff".into())
@@ -605,7 +615,7 @@ mod tests {
         s.media.video.subtitle_languages = vec!["en".into()];
         s.media.audio.format = wirecatch_protocol::app::OutputFormat::Mp3;
         s.media.audio.audio_kbps = Some(256);
-        let profile = export(&s, &[default_queue()], &[], &f, UnixMillis(42));
+        let profile = export(&s, &[default_queue()], &[], &f, UnixMillis(42)).unwrap();
         let bytes = serde_json::to_vec(&profile).unwrap();
         assert_eq!(parse(&bytes).unwrap().settings.media, s.media);
 
@@ -618,14 +628,15 @@ mod tests {
 
     #[test]
     fn a_profile_of_an_earlier_format_is_refused() {
-        let mut old = serde_json::to_value(export(
+        let exported = export(
             &default_settings(),
             &[default_queue()],
             &[],
             &folders(),
             UnixMillis(42),
-        ))
+        )
         .unwrap();
+        let mut old = serde_json::to_value(exported).unwrap();
         old["format_version"] = (SETTINGS_FILE_FORMAT_VERSION - 1).into();
         let err = parse(&serde_json::to_vec(&old).unwrap()).unwrap_err();
         assert!(
@@ -641,14 +652,15 @@ mod tests {
     fn a_profile_carries_queue_settings_without_their_status() {
         let mut paused = default_queue();
         paused.status.paused = true;
-        let profile = serde_json::to_value(export(
+        let exported = export(
             &default_settings(),
             &[paused],
             &[],
             &folders(),
             UnixMillis(42),
-        ))
+        )
         .unwrap();
+        let profile = serde_json::to_value(exported).unwrap();
         let queue = profile["queues"][0].as_object().unwrap();
         let mut keys: Vec<_> = queue.keys().map(String::as_str).collect();
         keys.sort_unstable();
@@ -929,7 +941,7 @@ mod tests {
         let mut settings = default_settings();
         let picked = folders().downloads.join("Music");
         settings.categories[1].folder = PortablePath(picked.to_string_lossy().into_owned());
-        let exported = export(&settings, &[], &[], &folders(), UnixMillis(0));
+        let exported = export(&settings, &[], &[], &folders(), UnixMillis(0)).unwrap();
         let imported = merge(exported, &[default_queue()], &folders(), || QueueId(2)).unwrap();
         let kept: Vec<&str> = imported.settings.categories[..2]
             .iter()
@@ -995,7 +1007,8 @@ mod tests {
             &[],
             &folders(),
             UnixMillis(0),
-        );
+        )
+        .unwrap();
         assert_eq!(
             exported.queues[0].settings.folder,
             Setting::Own(PortablePath("{Downloads}/Night".into()))
@@ -1213,7 +1226,8 @@ mod tests {
             &[],
             &f,
             UnixMillis(0),
-        );
+        )
+        .unwrap();
         let bytes = serde_json::to_vec(&exported).unwrap();
         let parsed = parse(&bytes).unwrap();
         let imported = merge(parsed, &[default_queue()], &f, || QueueId(3)).unwrap();
