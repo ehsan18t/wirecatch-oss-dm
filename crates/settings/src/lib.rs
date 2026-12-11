@@ -609,8 +609,11 @@ pub fn in_download_folder(folder: &PortablePath, download_folder: &PortablePath)
         return folder.clone();
     }
     let mut full = download_folder.0.trim().to_owned();
+    // A placeholder accepts both separators; a backslash in a picked Unix name is literal.
+    let placeholder = full.starts_with('{');
+    let separator = |ch| std::path::is_separator(ch) || (placeholder && ch == '\\');
     for name in folder.0.trim().split(['/', '\\']).filter(|s| !s.is_empty()) {
-        if !full.ends_with(['/', '\\']) {
+        if !full.ends_with(separator) {
             full.push('/');
         }
         full.push_str(name);
@@ -1150,6 +1153,23 @@ mod tests {
             f.documents.join("Saved").join("Video")
         );
         assert_eq!(type_folder(&s, Category::Audio, &f).unwrap(), picked);
+    }
+
+    #[test]
+    fn inherited_type_folders_join_native_and_placeholder_paths() {
+        let f = folders();
+        let picked = f.downloads.join(r"Summer\");
+        let mut s = default_settings();
+        for (root, expected) in [
+            (picked.to_string_lossy().into_owned(), picked.join("Video")),
+            (
+                r"{Downloads}\Summer\".into(),
+                f.downloads.join("Summer").join("Video"),
+            ),
+        ] {
+            s.default_folder = PortablePath(root);
+            assert_eq!(type_folder(&s, Category::Video, &f).unwrap(), expected);
+        }
     }
 
     #[test]
