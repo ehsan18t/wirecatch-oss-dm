@@ -490,10 +490,12 @@ const CUT_AT: usize = 30_000;
 async fn pause_in_a_segment(
     server: &FileServer,
     folder: &str,
+    etag: Option<&str>,
 ) -> TestResult<(StreamRequest, Segments, PrivateDir)> {
     let mut segments = media_playlist(server, "c", 3, 8)?;
     segments[1] = ts_segment(8_888, 2 * CUT_AT);
     server.put("c/seg1.ts", segments[1].clone());
+    server.set_version("c/seg1.ts", etag, true);
     server.hold_after("c/seg1.ts", CUT_AT as u64);
     let dir = private_dir(folder)?;
     let mut req = request(server.url("c/index.m3u8"), dir.join("v.ts"));
@@ -530,7 +532,7 @@ fn asked_since(server: &FileServer, before: usize) -> Vec<Option<(u64, Option<u6
 #[tokio::test]
 async fn resuming_continues_a_segment_cut_off_by_a_pause() {
     let server = FileServer::start().await;
-    let (req, segments, dir) = pause_in_a_segment(&server, "hls-cut-segment")
+    let (req, segments, dir) = pause_in_a_segment(&server, "hls-cut-segment", None)
         .await
         .unwrap();
     let before = server.requests("c/seg1.ts");
@@ -551,11 +553,54 @@ async fn resuming_continues_a_segment_cut_off_by_a_pause() {
     dir.remove().unwrap();
 }
 
+/// A pause keeps the old response as well as its bytes. A corrected segment
+/// must be fetched whole, even when the server accepts the old offset.
+#[tokio::test]
+async fn a_resumed_segment_uses_one_version_of_the_file() -> TestResult {
+    let original = Some("\"edition-1\"");
+    let revised = Some("\"edition-2\"");
+    for (first, second, length, ranges, changed) in [
+        (original, revised, 2 * CUT_AT, true, true),
+        (original, revised, 2 * CUT_AT, false, true),
+        (None, None, 3 * CUT_AT, true, true),
+        (original, original, 2 * CUT_AT, true, false),
+        (original, Some("W/\"edition-1\""), 2 * CUT_AT, true, false),
+        (None, None, 2 * CUT_AT, true, false),
+    ] {
+        let server = FileServer::start().await;
+        let (req, mut segments, dir) =
+            pause_in_a_segment(&server, "hls-cut-version", first).await?;
+        if changed {
+            segments[1] = ts_segment(9_999, length);
+        }
+        server.put("c/seg1.ts", segments[1].clone());
+        server.set_version("c/seg1.ts", second, ranges);
+        let before = server.requests("c/seg1.ts");
+        let neighbor = server.requests("c/seg0.ts");
+        let progress = Arc::new(StreamProgress::default());
+        let (path, bytes) =
+            completed(download(req, progress.clone(), CancellationToken::new()).await?);
+        assert_eq!(std::fs::read(path)?, segments.concat());
+        assert_eq!(progress.bytes(), bytes);
+        assert_eq!(bytes, segments.iter().map(|p| p.len() as u64).sum::<u64>());
+        assert_eq!(server.requests("c/seg0.ts"), neighbor);
+        let tail = Some((CUT_AT as u64, None));
+        let asked = asked_since(&server, before);
+        if changed {
+            assert_eq!(asked, [tail, None]);
+        } else {
+            assert_eq!(asked, [tail]);
+        }
+        dir.remove()?;
+    }
+    Ok(())
+}
+
 /// A cut segment the server can no longer continue (the file there is now shorter) is fetched whole, and counted once.
 #[tokio::test]
 async fn a_cut_segment_that_cannot_continue_is_fetched_whole() {
     let server = FileServer::start().await;
-    let (req, mut segments, dir) = pause_in_a_segment(&server, "hls-cut-changed")
+    let (req, mut segments, dir) = pause_in_a_segment(&server, "hls-cut-changed", None)
         .await
         .unwrap();
     segments[1] = ts_segment(9_999, CUT_AT / 2);
