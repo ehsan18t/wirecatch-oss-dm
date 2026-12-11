@@ -648,13 +648,19 @@ fn move_by_copy(from: &Path, to: &Path, copy_bytes: &CopyBytes<'_>) -> io::Resul
     let mut source = std::fs::File::open(from)?;
     let hidden = wirecatch_engine::naming::is_hidden(from);
     let (staged, mut copy) = create_staged(to, hidden)?;
-    let whole = copy_bytes(&mut source, &mut copy)
-        .and_then(|()| copy.sync_all())
-        .and_then(|()| {
-            drop(copy);
-            wirecatch_files::zone::copy_mark(from, &staged);
-            wirecatch_engine::naming::rename_no_replace(&staged, to)
-        });
+    let whole = copy_bytes(&mut source, &mut copy).and_then(|()| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // Keep the original's access bits, not its special bits, on the finished copy.
+            let mode = source.metadata()?.permissions().mode() & 0o777;
+            copy.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
+        copy.sync_all()?;
+        drop(copy);
+        wirecatch_files::zone::copy_mark(from, &staged);
+        wirecatch_engine::naming::rename_no_replace(&staged, to)
+    });
     if let Err(e) = whole {
         discard(&staged);
         return Err(e);
@@ -669,6 +675,8 @@ fn create_staged(to: &Path, hidden: bool) -> io::Result<(PathBuf, std::fs::File)
     let dir = to.parent().unwrap_or(Path::new(""));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     if hidden {
         wirecatch_engine::naming::created_hidden(&mut options);
     }
@@ -753,6 +761,32 @@ mod tests {
         .unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"downloaded");
         assert_eq!(names_in(dir.path()), ["b.zip"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_stays_private_until_whole_and_keeps_only_ordinary_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        for (original, expected) in [(0o600, 0o600), (0o1750, 0o750)] {
+            let dir = tempfile::tempdir().unwrap();
+            let (from, to) = (dir.path().join("original"), dir.path().join("moved"));
+            std::fs::write(&from, b"local sample").unwrap();
+            std::fs::set_permissions(&from, std::fs::Permissions::from_mode(original)).unwrap();
+
+            move_by_copy(&from, &to, &|source, copy| {
+                assert_eq!(copy.metadata()?.permissions().mode() & 0o077, 0);
+                io::copy(source, copy).map(|_| ())
+            })
+            .unwrap();
+
+            assert_eq!(
+                std::fs::metadata(&to).unwrap().permissions().mode() & 0o7777,
+                expected
+            );
+            assert_eq!(std::fs::read(to).unwrap(), b"local sample");
+            assert!(!from.exists());
+        }
     }
 
     #[test]
