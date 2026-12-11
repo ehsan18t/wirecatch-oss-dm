@@ -189,66 +189,42 @@ impl ImageFormat {
     }
 }
 
-/// The three-letter (ISO 639-2) code for a two-letter one, which MP4 needs for a track's language; other codes are returned as they are.
+// ISO 639-1 to ISO 639-2/B: the two-letter and bibliographic columns of
+// https://www.loc.gov/standards/iso639-2/ISO-639-2_utf-8.txt.
+// Keep the existing track labels for Filipino (tl), Norwegian (nb), and legacy Hebrew (iw).
+const TRACK_LANGUAGES: &str = "
+    aa:aar ab:abk ae:ave af:afr ak:aka am:amh an:arg ar:ara as:asm av:ava ay:aym az:aze ba:bak
+    be:bel bg:bul bi:bis bm:bam bn:ben bo:tib br:bre bs:bos ca:cat ce:che ch:cha co:cos cr:cre
+    cs:cze cu:chu cv:chv cy:wel da:dan de:ger dv:div dz:dzo ee:ewe el:gre en:eng eo:epo es:spa
+    et:est eu:baq fa:per ff:ful fi:fin fj:fij fo:fao fr:fre fy:fry ga:gle gd:gla gl:glg gn:grn
+    gu:guj gv:glv ha:hau he:heb hi:hin ho:hmo hr:hrv ht:hat hu:hun hy:arm hz:her ia:ina id:ind
+    ie:ile ig:ibo ii:iii ik:ipk io:ido is:ice it:ita iu:iku iw:heb ja:jpn jv:jav ka:geo kg:kon
+    ki:kik kj:kua kk:kaz kl:kal km:khm kn:kan ko:kor kr:kau ks:kas ku:kur kv:kom kw:cor ky:kir
+    la:lat lb:ltz lg:lug li:lim ln:lin lo:lao lt:lit lu:lub lv:lav mg:mlg mh:mah mi:mao mk:mac
+    ml:mal mn:mon mr:mar ms:may mt:mlt my:bur na:nau nb:nor nd:nde ne:nep ng:ndo nl:dut nn:nno
+    no:nor nr:nbl nv:nav ny:nya oc:oci oj:oji om:orm or:ori os:oss pa:pan pi:pli pl:pol ps:pus
+    pt:por qu:que rm:roh rn:run ro:rum ru:rus rw:kin sa:san sc:srd sd:snd se:sme sg:sag si:sin
+    sk:slo sl:slv sm:smo sn:sna so:som sq:alb sr:srp ss:ssw st:sot su:sun sv:swe sw:swa ta:tam
+    te:tel tg:tgk th:tha ti:tir tk:tuk tl:fil tn:tsn to:ton tr:tur ts:tso tt:tat tw:twi ty:tah
+    ug:uig uk:ukr ur:urd uz:uzb ve:ven vi:vie vo:vol wa:wln wo:wol xh:xho yi:yid yo:yor za:zha
+    zh:chi zu:zul";
+
+/// The three-letter language label for an embedded subtitle track, or `und` when unknown.
 pub(crate) fn iso639_2(language: &str) -> String {
     let primary = language
         .split(['-', '_'])
         .next()
         .unwrap_or(language)
         .to_ascii_lowercase();
-    let three = match primary.as_str() {
-        "ar" => "ara",
-        "bg" => "bul",
-        "bn" => "ben",
-        "ca" => "cat",
-        "cs" => "cze",
-        "da" => "dan",
-        "de" => "ger",
-        "el" => "gre",
-        "en" => "eng",
-        "es" => "spa",
-        "et" => "est",
-        "fa" => "per",
-        "fi" => "fin",
-        "fil" | "tl" => "fil",
-        "fr" => "fre",
-        "he" | "iw" => "heb",
-        "hi" => "hin",
-        "hr" => "hrv",
-        "hu" => "hun",
-        "id" => "ind",
-        "it" => "ita",
-        "ja" => "jpn",
-        "ko" => "kor",
-        "lt" => "lit",
-        "lv" => "lav",
-        "ms" => "may",
-        "nl" => "dut",
-        "no" | "nb" => "nor",
-        "pa" => "pan",
-        "pl" => "pol",
-        "pt" => "por",
-        "ro" => "rum",
-        "ru" => "rus",
-        "sk" => "slo",
-        "sl" => "slv",
-        "sr" => "srp",
-        "sv" => "swe",
-        "sw" => "swa",
-        "ta" => "tam",
-        "te" => "tel",
-        "th" => "tha",
-        "tr" => "tur",
-        "uk" => "ukr",
-        "ur" => "urd",
-        "vi" => "vie",
-        "zh" => "chi",
-        other if other.len() == 3 && other.bytes().all(|b| b.is_ascii_lowercase()) => {
-            return other.to_string();
-        }
-        _ => "und",
-    };
-    three.to_string()
+    if primary.len() == 3 && primary.bytes().all(|b| b.is_ascii_lowercase()) {
+        return primary;
+    }
+    TRACK_LANGUAGES
+        .split_ascii_whitespace()
+        .filter_map(|pair| pair.split_once(':'))
+        .find_map(|(two, three)| (two == primary).then_some(three))
+        .unwrap_or("und")
+        .to_owned()
 }
 
 /// Subtitle languages remembered for next time from the subtitles picked, and whether an auto-generated one was ticked, which makes them wanted. Leaving them unticked never makes them unwanted (D50): a person who ticks the subtitles written by people still wants a language's auto-generated ones when it has none. `None` when the video had no subtitles to pick from, so the last choice stays.
@@ -356,11 +332,23 @@ mod tests {
     }
 
     #[test]
-    fn languages_get_three_letter_codes_for_mp4() {
-        assert_eq!(iso639_2("en"), "eng");
-        assert_eq!(iso639_2("pt-BR"), "por");
-        assert_eq!(iso639_2("fil"), "fil");
-        assert_eq!(iso639_2("zz-top"), "und");
+    fn embedded_subtitles_keep_their_language_labels() {
+        for (tag, expected) in [
+            ("gu", "guj"),
+            ("ML_in", "mal"),
+            ("cy-GB", "wel"),
+            ("pt-BR", "por"),
+            ("iw", "heb"),
+            ("tl", "fil"),
+            ("nb", "nor"),
+            ("FIL", "fil"),
+            ("zz-top", "und"),
+        ] {
+            assert_eq!(iso639_2(tag), expected, "{tag}");
+        }
+        for language in wirecatch_protocol::languages::LANGUAGES {
+            assert_ne!(iso639_2(language.code), "und", "{}", language.code);
+        }
     }
 
     #[test]
