@@ -16,6 +16,7 @@ struct Listed {
     name: String,
     hosts: Vec<String>,
     path: Option<String>,
+    exclude_path_prefix: Option<String>,
     #[serde(default)]
     ignore_case: bool,
 }
@@ -25,6 +26,7 @@ struct Site {
     hosts: Vec<String>,
     /// Matched against the path; `None` takes any path but the home page.
     path: Option<Regex>,
+    exclude_path_prefix: Option<String>,
 }
 
 /// The list as built in; its test reads every entry, so a bad one never ships.
@@ -57,6 +59,7 @@ static SITES: LazyLock<Vec<Site>> = LazyLock::new(|| {
                 name: site.name,
                 hosts: site.hosts,
                 path,
+                exclude_path_prefix: site.exclude_path_prefix,
             })
         })
         .collect()
@@ -73,6 +76,10 @@ pub fn video_site_for(url: &str, added: &[String]) -> Option<String> {
     let path = page.path();
     let listed = SITES.iter().find(|site| {
         site.hosts.iter().any(|on| host_on_site(host, on))
+            && site
+                .exclude_path_prefix
+                .as_deref()
+                .is_none_or(|prefix| !path.starts_with(prefix))
             && site
                 .path
                 .as_ref()

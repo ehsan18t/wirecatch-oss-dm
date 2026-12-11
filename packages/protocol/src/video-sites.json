@@ -67,7 +67,8 @@
   {
     "name": "SoundCloud",
     "hosts": ["soundcloud.com"],
-    "path": "^/[^/]+/[^/]+"
+    "path": "^/[^/]+/[^/]+",
+    "exclude_path_prefix": "/search/"
   },
   {
     "name": "Bandcamp",

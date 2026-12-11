@@ -17,11 +17,14 @@ interface VideoSite {
   hosts: readonly string[];
   /** Matched against the path; absent means any path except the site's home page. */
   path?: RegExp;
+  /** A reserved section, like search results, whose pages are not individual tracks. */
+  excludePathPrefix?: string;
 }
 
 export const VIDEO_SITES: readonly VideoSite[] = SITES.map((site) => ({
   name: site.name,
   hosts: site.hosts,
+  excludePathPrefix: site.exclude_path_prefix,
   ...(site.path === undefined
     ? {}
     : { path: new RegExp(site.path, 'ignore_case' in site && site.ignore_case ? 'i' : '') }),
@@ -39,6 +42,7 @@ export function videoSiteFor(url: string | null, added: readonly string[] = []):
   const listed = VIDEO_SITES.find(
     (site) =>
       site.hosts.some((h) => hostOnSite(host, h)) &&
+      (site.excludePathPrefix === undefined || !path.startsWith(site.excludePathPrefix)) &&
       (site.path === undefined ? path.length > 1 : site.path.test(path)),
   );
   if (listed !== undefined) return listed.name;
