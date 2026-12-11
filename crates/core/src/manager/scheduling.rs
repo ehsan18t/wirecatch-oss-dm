@@ -54,7 +54,12 @@ impl Manager {
     /// Carries out one plan; whether a download failed to start.
     fn plan_round(&self, state: &mut State, queues: &[QueueView]) -> bool {
         let downloads: Vec<DownloadView> = state.unfinished().filter_map(view_of).collect();
-        let plan = plan::plan(queues, &downloads, state.settings.max_concurrent_downloads);
+        let plan = plan::plan(
+            queues,
+            &downloads,
+            state.settings.max_concurrent_downloads,
+            state.last_served_queue,
+        );
         for id in plan.stop {
             if let Some(entry) = state.downloads.get_mut(&id) {
                 self.stop_run(entry, Stop::Requeue);
@@ -63,10 +68,10 @@ impl Manager {
         let mut failed = false;
         for id in plan.start {
             self.start_run(state, id);
-            failed |= state
-                .downloads
-                .get(&id)
-                .is_some_and(|entry| entry.row.status == DownloadStatus::Failed);
+            if let Some(entry) = state.downloads.get(&id) {
+                state.last_served_queue = Some(entry.row.queue);
+                failed |= entry.row.status == DownloadStatus::Failed;
+            }
         }
         failed
     }

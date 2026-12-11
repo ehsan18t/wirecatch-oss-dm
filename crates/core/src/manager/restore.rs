@@ -73,7 +73,7 @@ pub(super) struct Surroundings<'a> {
 /// download whose file finished just before the app stopped (the file is there and
 /// its partial files are gone) is marked completed instead of downloaded again.
 pub(super) fn restore(snapshot: Snapshot, around: &Surroundings<'_>) -> Restored {
-    let (settings, settings_changed) = match snapshot.settings {
+    let (mut settings, settings_changed) = match snapshot.settings {
         None => (wirecatch_settings::default_settings(), true),
         Some(stored) => {
             let kept = wirecatch_settings::within_limits(stored.clone(), &around.suffixes);
@@ -104,7 +104,6 @@ pub(super) fn restore(snapshot: Snapshot, around: &Surroundings<'_>) -> Restored
         &snapshot.pending_deletions,
     );
 
-    let mut settings = settings;
     let profiles = snapshot.proxy_servers;
     // A password stays only with its profile; its id stays used, so no new profile takes it.
     ids.proxy_server = profiles
@@ -119,6 +118,7 @@ pub(super) fn restore(snapshot: Snapshot, around: &Surroundings<'_>) -> Restored
     let mut state = State {
         settings,
         queues,
+        last_served_queue: None,
         downloads: BTreeMap::new(),
         claimed: Claimed::default(),
         running: BTreeSet::default(),

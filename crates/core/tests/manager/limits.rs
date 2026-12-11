@@ -93,6 +93,36 @@ async fn queue_and_global_concurrency_limits_hold() -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queues_take_turns_as_a_single_slot_reopens() -> TestResult {
+    let h = Harness::new().await?;
+    tune(&h.manager, |s| s.max_concurrent_downloads = 1)?;
+    let second = h.manager.create_queue(QueueSettings::new("Second"))?.id;
+    let server = held_server(KIB, 0).await?;
+
+    for (file, queue) in [
+        ("a1.bin", DEFAULT_QUEUE_ID),
+        ("a2.bin", DEFAULT_QUEUE_ID),
+        ("a3.bin", DEFAULT_QUEUE_ID),
+        ("b1.bin", second),
+        ("b2.bin", second),
+    ] {
+        h.add_with(server.url(file), |r| r.queue = Some(queue))
+            .await?;
+    }
+    // All five are now in line, and only the first can have started.
+    server.release_bodies();
+    for row in h.manager.list_downloads() {
+        h.wait_status(row.id, DownloadStatus::Completed).await;
+    }
+    let paths: Vec<_> = server.stats.seen().into_iter().map(|r| r.path).collect();
+    assert_eq!(
+        paths,
+        ["/a1.bin", "/b1.bin", "/a2.bin", "/b2.bin", "/a3.bin"]
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn lowering_a_limit_sends_extra_downloads_back_in_line() -> TestResult {
     let server = held_server(256 * KIB, 0).await?;
     let h = Harness::new().await?;

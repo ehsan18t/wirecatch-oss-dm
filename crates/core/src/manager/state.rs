@@ -48,6 +48,8 @@ pub(super) struct State {
     pub settings: AppSettings,
     /// In sidebar order.
     pub queues: Vec<QueueSlot>,
+    /// The last queue offered a slot, so other queues get a turn when one reopens.
+    pub last_served_queue: Option<QueueId>,
     pub downloads: BTreeMap<DownloadId, Entry>,
     /// Final paths of unfinished downloads and what they reserved, each with its holder, so no two ever write one file.
     /// Kept up to date by [`State::insert_entry`], [`State::remove_entry`] and by
