@@ -88,20 +88,58 @@ fn offer(id: String, label: String, height: Option<u32>, size: Option<u64>, plan
     )
 }
 
-/// The video and audio formats `info` offers now as `quality`, for a download whose saved formats the page stopped listing.
-#[must_use]
+/// Replacement tracks for a saved quality and the job that actually fits those tracks.
+pub struct RenewedFormats {
+    pub video: Option<FormatId>,
+    pub audio: Option<FormatId>,
+    pub output: Option<Box<OutputJob>>,
+}
+
+/// Re-applies the saved output to the current listing when a page drops its old format ids.
+/// The original uses the current original tracks; an explicit container uses its own variant,
+/// just as it would in the quality window.
+///
+/// # Errors
+///
+/// If the quality or requested output is no longer offered.
 pub fn formats_of_quality(
     info: &Info,
     quality: &str,
-) -> Option<(Option<FormatId>, Option<FormatId>)> {
-    from_page(info)
-        .ok()?
+    saved: Option<&OutputJob>,
+) -> Result<RenewedFormats, UserError> {
+    let (_, plan) = from_page(info)
+        .ok()
+        .and_then(|rows| rows.into_iter().find(|(_, plan)| plan.quality == quality))
+        .ok_or_else(|| crate::describe::quality_gone(quality))?;
+    let variant = plan
+        .variants
         .into_iter()
-        .find(|(_, plan)| plan.quality == quality)
-        .and_then(|(_, plan)| match plan.job {
-            MediaJob::Page { video, audio, .. } => Some((video, audio)),
-            _ => None,
+        .find(|v| match saved {
+            Some(job) if !job.original => {
+                v.fit.format != OutputFormat::Original && v.container == job.container
+            }
+            _ => v.fit.format == OutputFormat::Original,
         })
+        .ok_or_else(|| crate::describe::output_gone(quality))?;
+    let output = saved.map(|saved| {
+        let mut job = Box::new(saved.clone());
+        job.container = variant.container;
+        job.original_ext = variant.kept_ext;
+        job.video = variant.video_action;
+        // A stored audio-only encode may carry the person's chosen bit rate.
+        if job.original
+            || job.container.is_video()
+            || !matches!(job.audio, AudioAction::Encode { kbps: Some(_), .. })
+        {
+            job.audio = variant.audio_action;
+        }
+        job
+    });
+    Ok(RenewedFormats {
+        video: variant.video,
+        audio: variant.audio,
+        output,
+    })
 }
 
 /// Why a selection cannot be downloaded: it asks for something that was not offered. Each message says what to choose instead.
