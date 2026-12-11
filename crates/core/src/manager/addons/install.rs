@@ -11,7 +11,7 @@ use wirecatch_addons::{self as addons, Check, Record, WORK_FOLDER, archive};
 use wirecatch_engine::{
     CancellationToken, DownloadOptions, DownloadRequest, Outcome, Progress, RemoteFile,
 };
-use wirecatch_files::FileError;
+use wirecatch_files::{FileError, whole_file::ReplaceError};
 use wirecatch_media::MediaTools;
 use wirecatch_media::ytdlp;
 use wirecatch_protocol::app::UiEvent;
@@ -422,9 +422,11 @@ pub(super) fn swap_in(
         let id = component.id();
         let target = dir.join(id.as_str());
         let old = work.join(old_folder(id));
-        wirecatch_files::discard::dir(&old);
-        let had_old = target.exists();
+        let had_old = target
+            .try_exists()
+            .map_err(|e| format!("The old {id} could not be checked ({e})."))?;
         if had_old {
+            wirecatch_files::discard::dir(&old);
             rename(&target, &old).map_err(|e| {
                 format!(
                     "The old {} could not be replaced ({e}). Wait until no video is being processed, then try again.",
@@ -435,25 +437,16 @@ pub(super) fn swap_in(
         if let Err(e) = rename(&stage, &target) {
             // Put the old part back, so what was installed keeps working.
             if had_old && let Err(restore) = rename(&old, &target) {
-                warn!(part = id.as_str(), from = %old.display(), to = %target.display(), error = %restore, "could not put the old add-on part back");
-                // The part is gone from its place: the record must not claim it,
-                // so the add-on shows as needing an install and nothing runs it.
-                record.components.remove(&id);
-                if let Err(error) = record.save(dir) {
-                    warn!(%error, "could not record that an add-on part is missing");
-                }
-                return Err(InstallFailure {
-                    reason: format!(
-                        "{} could not be put in place ({e}), and the version that was installed could not be put back ({restore}). Install the media add-on again from Settings > Media.",
-                        component.id()
-                    ),
-                    part_lost: true,
-                    refused: None,
-                });
+                return Err(lost_part(
+                    dir,
+                    &mut record,
+                    id,
+                    &format!("{id} could not be put in place ({e})"),
+                    &restore,
+                ));
             }
             return Err(format!("{id} could not be put in place ({e}).").into());
         }
-        wirecatch_files::discard::dir(&old);
         record.components.insert(
             id,
             addons::InstalledComponent {
@@ -465,15 +458,63 @@ pub(super) fn swap_in(
         // Recorded at once: if a later part cannot be swapped in, the record
         // still says exactly what is on disk, so the next install repairs only
         // what is missing and nothing is run that does not match it.
-        record
-            .save(dir)
-            .map_err(|e| format!("The add-on could not record what it installed ({e})."))?;
-        discard_release_files(work, id);
+        let flush_error = match record.save(dir) {
+            Ok(()) => {
+                wirecatch_files::discard::dir(&old);
+                discard_release_files(work, id);
+                None
+            }
+            // The new record is visible. Keep the backup while its durability is uncertain.
+            Err(ReplaceError::Replaced(e)) => Some(e),
+            Err(ReplaceError::Unchanged(e)) => {
+                let reason = format!("The add-on could not record what it installed ({e})");
+                let restored = rename(&target, &stage).and_then(|()| {
+                    if had_old {
+                        rename(&old, &target)
+                    } else {
+                        Ok(())
+                    }
+                });
+                if let Err(restore) = restored {
+                    return Err(lost_part(dir, &mut record, id, &reason, &restore));
+                }
+                wirecatch_files::discard::dir(&stage);
+                return Err(format!("{reason}.").into());
+            }
+        };
         // What another version cached (player code, signatures) is a known cause of failed reads.
         if id == ComponentId::YtDlp {
             wirecatch_files::discard::dir(&addons::ytdlp_cache(dir));
         }
+        if let Some(error) = flush_error {
+            return Err(format!(
+                "The new {id} is in place, but its record could not be flushed to disk ({error})."
+            )
+            .into());
+        }
     }
     let tools = addons::tools(dir, &record, Check::Sizes).map(MediaTools::from);
     Ok((record, tools))
+}
+
+/// A rollback failed: do not claim the files are usable; keep any backup and ask for repair.
+fn lost_part(
+    dir: &Path,
+    record: &mut Record,
+    id: ComponentId,
+    reason: &str,
+    restore: &std::io::Error,
+) -> InstallFailure {
+    warn!(part = id.as_str(), error = %restore, "could not restore the media add-on part");
+    record.components.remove(&id);
+    if let Err(error) = record.save(dir) {
+        warn!(%error, "could not record that an add-on part is missing");
+    }
+    InstallFailure {
+        reason: format!(
+            "{reason}, and its previous installation state could not be restored ({restore}). Install the media add-on again from Settings > Media."
+        ),
+        part_lost: true,
+        refused: None,
+    }
 }

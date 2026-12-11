@@ -5,12 +5,38 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-/// Writes `bytes` to `name` in `dir`, which is made if missing: first to a file
-/// beside it, flushed to the disk, which then replaces `name` in one step. When
-/// any step fails, `name` is left as it was. Blocks on the disk.
+/// Failure to replace a file, before or after its new name became visible.
+#[derive(Debug, thiserror::Error)]
+pub enum ReplaceError {
+    /// The old name still refers to its original contents, if any.
+    #[error(transparent)]
+    Unchanged(#[from] io::Error),
+    /// The rename succeeded, but flushing its parent directory failed.
+    #[error(transparent)]
+    Replaced(io::Error),
+}
+
+impl From<ReplaceError> for io::Error {
+    fn from(error: ReplaceError) -> Self {
+        match error {
+            ReplaceError::Unchanged(e) | ReplaceError::Replaced(e) => e,
+        }
+    }
+}
+
+/// Writes `bytes` to `name` in `dir`, which is made if missing. The new file is flushed before it
+/// replaces the old one; on Unix the directory is flushed afterwards. Blocks on the disk.
 pub fn replace(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    replace_with_status(dir, name, bytes).map_err(io::Error::from)
+}
+
+/// Like [`replace`], distinguishing a write that failed before publishing from a failed directory
+/// flush after the new file was published.
+pub fn replace_with_status(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), ReplaceError> {
     std::fs::create_dir_all(dir)?;
-    write_then_rename(&dir.join(format!("{name}.tmp")), &dir.join(name), bytes)
+    let staged = dir.join(format!("{name}.tmp"));
+    fill(File::create(&staged)?, bytes)?;
+    rename_into_place(&staged, &dir.join(name))
 }
 
 /// Writes `bytes` to a file a person chose at `path`, as [`replace`] does. A link at `path` keeps pointing at the file, which is what gets replaced. On Unix the file keeps its permissions, and a new one is its owner's alone. The file beside it is new, under a name of Wirecatch's own, since a person's folder may hold anything, and it goes again when a step fails. Blocks on the disk.
@@ -20,7 +46,8 @@ pub fn replace_chosen(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let written = fill(file, bytes);
     #[cfg(unix)]
     let written = written.and_then(|()| keep_access(&target, &staged));
-    let written = written.and_then(|()| rename_into_place(&staged, &target));
+    let written =
+        written.and_then(|()| rename_into_place(&staged, &target).map_err(io::Error::from));
     if written.is_err() {
         crate::discard::file(&staged);
     }
@@ -62,12 +89,7 @@ fn fill(mut file: File, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
-fn write_then_rename(staged: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
-    fill(File::create(staged)?, bytes)?;
-    rename_into_place(staged, path)
-}
-
-fn rename_into_place(staged: &Path, path: &Path) -> io::Result<()> {
+fn rename_into_place(staged: &Path, path: &Path) -> Result<(), ReplaceError> {
     std::fs::rename(staged, path)?;
     // The rename reaches the disk with its folder on Unix. Windows has no handle for a folder to flush, and records the rename with the file.
     #[cfg(unix)]
@@ -76,7 +98,9 @@ fn rename_into_place(staged: &Path, path: &Path) -> io::Result<()> {
             Some(dir) if !dir.as_os_str().is_empty() => dir,
             _ => Path::new("."),
         };
-        std::fs::File::open(dir)?.sync_all()?;
+        File::open(dir)
+            .and_then(|folder| folder.sync_all())
+            .map_err(ReplaceError::Replaced)?;
     }
     Ok(())
 }
@@ -190,13 +214,40 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_flush_error_does_not_undo_the_published_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        replace(dir.path(), "kept", b"old").unwrap();
+        let permissions = dir.path().metadata().unwrap().permissions();
+        // Write and traverse allow the rename, but not opening the directory to flush it.
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o300)).unwrap();
+        let can_open = File::open(dir.path()).is_ok(); // A privileged test runner can still open it.
+        let result = replace_with_status(dir.path(), "kept", b"new");
+        std::fs::set_permissions(dir.path(), permissions).unwrap();
+        if can_open {
+            result.unwrap();
+        } else {
+            assert!(
+                matches!(result, Err(ReplaceError::Replaced(_))),
+                "{result:?}"
+            );
+        }
+        assert_eq!(std::fs::read(dir.path().join("kept")).unwrap(), b"new");
+    }
+
     #[test]
     fn a_failed_replace_leaves_the_file_as_it_was() {
         let dir = private_dir("whole-file-fail").unwrap();
         replace(dir.path(), "kept", b"old").unwrap();
         // The file a new copy is written to first cannot be made.
         std::fs::create_dir(dir.path().join("kept.tmp")).unwrap();
-        replace(dir.path(), "kept", b"new").unwrap_err();
+        assert!(matches!(
+            replace_with_status(dir.path(), "kept", b"new"),
+            Err(ReplaceError::Unchanged(_))
+        ));
         assert_eq!(std::fs::read(dir.path().join("kept")).unwrap(), b"old");
     }
 }
