@@ -3,7 +3,7 @@
 #
 # Usage: bash scripts/ci/linux-packages.sh LIST CACHE_DIR
 #
-# LIST names one package per line (`#` starts a comment). With the .deb files of an earlier run in CACHE_DIR, which CI restores for the same runner image and list, they are installed with dpkg and nothing is downloaded. Otherwise they are downloaded and left in CACHE_DIR for the cache to keep.
+# LIST names one package per line (`#` starts a comment). On a cache hit for this runner image and list, apt installs the local .deb files in dependency order without contacting a mirror. An incomplete cache falls back to the bounded downloads below.
 #
 # A mirror sometimes slows to a crawl for one runner, once for 49 minutes, so no download may take long: every mirror gets a probe of PROBE_SECONDS, and the mirrors are tried fastest first, each with STEP_SECONDS for its package lists and again for the packages. A mirror that runs out of time, or leaves a file with no data for HANG_SECONDS, gives way to the next; what it already downloaded is kept. apt reads only the source list written here, so no other repository on the runner can hold it up either. Every mirror serves the same files signed by Ubuntu's archive key, which apt checks.
 set -euo pipefail
@@ -30,26 +30,37 @@ STEP_SECONDS=120
 HANG_SECONDS=15
 
 list=$1
-cache=$2
 sudo=()
 [ "$(id -u)" = 0 ] || sudo=(sudo)
 
 mapfile -t packages < <(sed -e 's/#.*//' -e 's/[[:space:]]//g' "$list" | grep -v '^$')
-mkdir -p "$cache"
+mkdir -p "$2"
+# apt interprets relative file names without ./ as package names.
+cache=$(cd "$2" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+: >"$work/empty.list"
+mkdir -p "$work/sources"
+apt=(apt-get -q -y
+  -o "Dir::Etc::SourceList=$work/empty.list" -o "Dir::Etc::SourceParts=$work/sources"
+  -o "Acquire::http::Timeout=$HANG_SECONDS" -o "Acquire::Retries=1"
+  -o "APT::Keep-Downloaded-Packages=true")
 
-if compgen -G "$cache/*.deb" >/dev/null; then
-  echo "Installing ${#packages[@]} packages from the cache."
-  if "${sudo[@]}" dpkg --install "$cache"/*.deb; then
+cached_debs=("$cache"/*.deb)
+if [[ -f ${cached_debs[0]} ]]; then
+  # No mirror is configured yet. Resolve the entire request before touching dpkg's state:
+  # a cached package may need a newer library configured before it can even be unpacked.
+  cached_install=(install --no-remove --no-install-recommends "${packages[@]}" "${cached_debs[@]}")
+  if "${sudo[@]}" "${apt[@]}" --simulate "${cached_install[@]}"; then
+    echo "Installing ${#packages[@]} packages from the cache."
+    "${sudo[@]}" "${apt[@]}" "${cached_install[@]}"
     exit 0
   fi
-  echo "::warning::The cached packages did not install; downloading them instead."
-  rm -f "$cache"/*.deb
+  echo "::warning::The cache cannot satisfy the package list; downloading it instead."
+  rm -f -- "${cached_debs[@]}"
 fi
 
 codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-
 echo "Probing ${#MIRRORS[@]} mirrors for ${PROBE_SECONDS} seconds."
 for i in "${!MIRRORS[@]}"; do
   curl --silent --output /dev/null --range "0-$((PROBE_BYTES - 1))" --max-time "$PROBE_SECONDS" \
@@ -65,11 +76,6 @@ done < <(for i in "${!MIRRORS[@]}"; do
   echo "${speed:-0} ${MIRRORS[$i]}"
 done | sort -rn -k1,1)
 
-apt=(apt-get -q -y
-  -o "Dir::Etc::SourceList=/dev/null" -o "Dir::Etc::SourceParts=$work/sources"
-  -o "Acquire::http::Timeout=$HANG_SECONDS" -o "Acquire::Retries=1"
-  -o "APT::Keep-Downloaded-Packages=true")
-mkdir -p "$work/sources"
 # So the cache gets this install's packages and nothing else.
 "${sudo[@]}" rm -f /var/cache/apt/archives/*.deb
 
