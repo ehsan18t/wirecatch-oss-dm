@@ -180,6 +180,50 @@ async fn replace_downloads_over_the_file_and_can_be_remembered() -> TestResult {
     Ok(())
 }
 
+/// A fresh Replace answer applies to the named file even when a matching
+/// replacement has already saved a checkpoint beside it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replace_uses_a_matching_checkpoint_beside_the_existing_file() -> TestResult {
+    let server = TestServer::start(test_data(256 * KIB_USIZE), ranged()).await;
+    server.hold_bodies();
+    let previous = Harness::new().await?;
+    let dir = folder_with(&previous, b"older file")?;
+    let url = server.url("report");
+    let mut events = previous.manager.subscribe();
+    let first = add_into(&previous, url.as_str(), &dir).await?;
+    let question = asked(&mut events).await?;
+    server.wait_until_no_bodies().await;
+    server.hold_bodies_after(64 * KIB);
+    previous
+        .manager
+        .answer_file_exists(question.id, answer(FileExistsChoice::Replace, false))?;
+    previous
+        .wait_for(first.id, "the replacement's first bytes", |row| {
+            row.done > 0
+        })
+        .await;
+    previous.manager.pause(first.id)?;
+    previous.wait_status(first.id, DownloadStatus::Paused).await;
+    previous.shutdown().await;
+    let path = dir.join(NAME);
+    let (part, state) = wirecatch_engine::naming::part_paths(&path);
+    assert!(part.is_file() && state.is_file());
+    assert_eq!(std::fs::read(&path)?, b"older file");
+
+    server.release_bodies();
+    let next = Harness::new().await?;
+    let mut events = next.manager.subscribe();
+    let row = add_into(&next, url.as_str(), &dir).await?;
+    let question = asked(&mut events).await?;
+    next.manager
+        .answer_file_exists(question.id, answer(FileExistsChoice::Replace, false))?;
+    let done = next.wait_status(row.id, DownloadStatus::Completed).await;
+    assert_eq!(Path::new(&done.path), path);
+    assert_eq!(std::fs::read(&path)?, server.data);
+    assert_eq!(std::fs::read_dir(&dir)?.count(), 1);
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_cancels_the_download_and_is_never_remembered() -> TestResult {
     let server = server().await;
