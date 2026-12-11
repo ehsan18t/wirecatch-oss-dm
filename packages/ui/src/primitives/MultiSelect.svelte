@@ -246,6 +246,9 @@
               'bg-wash-strong forced-colors:bg-sys-highlight forced-colors:text-sys-highlight-text',
             option.disabled === true && 'opacity-disabled',
           )}
+          onmousedown={(event) => {
+            if (event.button === 0) event.preventDefault();
+          }}
           onclick={() => toggle(option)}
           onkeydown={onSearchKey}
           onpointermove={() => (highlighted = index)}

@@ -130,6 +130,55 @@ async fn settings_and_queues_move_to_another_machine() -> TestResult {
     Ok(())
 }
 
+// A name the profile cannot express must not silently redirect a later import.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unrepresentable_folder_leaves_the_backup_untouched() -> TestResult {
+    for (setting, leaf) in [
+        ("Default folder", "Lecture 09:30"),
+        ("Video folder", r"Artist\Album"),
+        ("Night queue folder", r"Acts\Live"),
+    ] {
+        let h = Harness::new().await?;
+        let existing = h.root.path().join("existing.json");
+        let new = h.root.path().join("new.json");
+        h.manager.export_settings(&existing).await?;
+        let backup = std::fs::read(&existing)?;
+        let directory = h.folders.downloads.join(leaf);
+        std::fs::create_dir_all(&directory)?;
+        let folder = absolute(&directory);
+        match setting {
+            "Default folder" => tune(&h.manager, |s| s.default_folder = folder)?,
+            "Video folder" => tune(&h.manager, |s| {
+                s.categories
+                    .iter_mut()
+                    .find(|r| r.category == Category::Video)
+                    .unwrap()
+                    .folder = folder;
+            })?,
+            _ => {
+                h.manager.create_queue(QueueSettings {
+                    folder: Setting::Own(folder),
+                    ..QueueSettings::new("Night")
+                })?;
+            }
+        }
+        for destination in [&existing, &new] {
+            let error = h
+                .manager
+                .export_settings(destination)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(setting), "{error}");
+            assert!(!error.contains(h.folders.home.to_str().unwrap()), "{error}");
+        }
+        assert_eq!(std::fs::read(&existing)?, backup);
+        assert!(!new.exists());
+    }
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_profile_from_a_newer_version_is_refused() -> TestResult {
     let h = Harness::new().await?;

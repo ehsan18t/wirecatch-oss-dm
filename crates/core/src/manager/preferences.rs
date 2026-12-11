@@ -115,6 +115,7 @@ impl Manager {
     ///
     /// # Errors
     ///
+    /// [`CoreError::Invalid`] when a folder cannot be saved portably, or
     /// [`CoreError::File`] when `path` cannot be written.
     pub async fn export_settings(&self, path: &Path) -> Result<()> {
         let profile = {
@@ -125,7 +126,7 @@ impl Manager {
                 &state.proxy_servers,
                 &self.inner.folders,
                 self.inner.clock.unix_millis(),
-            );
+            )?;
             if state.addon.tools.is_some() {
                 profile.addons.push(AddonId::Media);
             }
