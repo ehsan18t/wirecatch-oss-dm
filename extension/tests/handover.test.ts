@@ -853,6 +853,30 @@ describe('handover', () => {
     expect(s.app.calls('add_download')).toHaveLength(0);
   });
 
+  it.each([
+    ['cancelled', { state: 'interrupted', paused: false }, 'gone'],
+    ['erased', null, 'gone'],
+    ['finished', { state: 'complete', paused: false }, 'gone'],
+    ['resumed', { state: 'in_progress', paused: false }, 'resumed'],
+  ] as const)(
+    'does not offer a copy the browser %s before the app took it',
+    async (_label, state, copy) => {
+      s = await setup();
+      s.app.onRequest = (call) => {
+        if (call.method === 'check_download') s.downloads.states.set(1, state);
+      };
+
+      const result = await s.hub.onDownload(downloadItem());
+
+      expect(s.app.calls('check_download')).toHaveLength(1);
+      expect(s.app.calls('add_download')).toHaveLength(0);
+      expect(s.app.calls('withdraw_download')).toHaveLength(0);
+      expect(s.downloads.log).toEqual(['pause:1']);
+      expect(result).toMatchObject({ kind: 'kept', browserCopy: copy, uncertain: false });
+      expect(latestAlert(s.hub)).toBeNull();
+    },
+  );
+
   it('cancels the copy when the browser cannot say how it stands, and warns it may run twice', async () => {
     s = await setup();
     s.downloads.failing.add('state');
