@@ -233,11 +233,12 @@ impl KnownFolders {
 
     /// `path` written relative to the most specific known folder that contains it,
     /// so it resolves correctly on another machine. Placeholders and paths outside
-    /// every known folder are returned unchanged.
+    /// every known folder are returned unchanged. Returns `None` if the placeholder
+    /// would not resolve back to the original path.
     #[must_use]
-    pub fn to_portable(&self, path: &PortablePath) -> PortablePath {
+    pub fn to_portable(&self, path: &PortablePath) -> Option<PortablePath> {
         if path.0.trim_start().starts_with('{') {
-            return path.clone();
+            return Some(path.clone());
         }
         let absolute = Path::new(path.0.trim());
         let mut candidates = self.placeholders();
@@ -250,10 +251,11 @@ impl KnownFolders {
                     out.push('/');
                     out.push_str(&part.as_os_str().to_string_lossy());
                 }
-                return PortablePath(out);
+                let portable = PortablePath(out);
+                return (self.resolve(&portable).as_deref() == Ok(absolute)).then_some(portable);
             }
         }
-        path.clone()
+        Some(path.clone())
     }
 
     fn resolve_plain(raw: &str) -> Result<PathBuf, PathError> {
@@ -535,7 +537,7 @@ mod tests {
         );
         assert_eq!(
             folders.to_portable(&portable(elsewhere)),
-            portable(elsewhere)
+            Some(portable(elsewhere))
         );
     }
 
@@ -607,16 +609,16 @@ mod tests {
         let in_downloads = home().join("Downloads").join("Video");
         assert_eq!(
             folders.to_portable(&portable(&in_downloads.to_string_lossy())),
-            portable("{Downloads}/Video")
+            Some(portable("{Downloads}/Video"))
         );
         let in_home = home().join("Projects");
         assert_eq!(
             folders.to_portable(&portable(&in_home.to_string_lossy())),
-            portable("{Home}/Projects")
+            Some(portable("{Home}/Projects"))
         );
         assert_eq!(
             folders.to_portable(&portable("{Videos}/x")),
-            portable("{Videos}/x")
+            Some(portable("{Videos}/x"))
         );
     }
 
@@ -625,7 +627,9 @@ mod tests {
         let here = KnownFolders::under_home(home());
         let there = KnownFolders::under_home(home().join("other-user"));
         let original = home().join("Videos").join("Talks");
-        let exported = here.to_portable(&portable(&original.to_string_lossy()));
+        let exported = here
+            .to_portable(&portable(&original.to_string_lossy()))
+            .unwrap();
         assert_eq!(
             there.resolve(&exported),
             Ok(home().join("other-user").join("Videos").join("Talks"))
