@@ -1,7 +1,7 @@
 //! Rebuilding the manager's state from the database at startup.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use jiff::civil::DateTime;
@@ -20,9 +20,7 @@ use wirecatch_store::{Snapshot, Store, StoredDownload};
 use super::addons::AddonSlot;
 use super::handovers::Handovers;
 use super::questions;
-use super::relocate::{
-    discard_staged, files_that_arrived, finish_interrupted_move, finish_removed_move,
-};
+use super::relocate::{discard_staged, finish_interrupted_move, finish_removed_move};
 use super::run::mark_completed;
 use super::state::{Counters, Entry, Hold, Partial, QueueSlot, Seen, State};
 use super::suffix_list::SuffixCheck;
@@ -173,9 +171,8 @@ fn restore_downloads(
     let mut changed = Vec::new();
     let mut moved_files = Vec::new();
     for stored in stored_rows {
-        let moved_file = moved_file_of(&stored);
-        let (entry, fixed) = restore_entry(stored, queues, default_queue, around);
-        moved_files.extend(moved_file.filter(|file| file.ended_at(&entry)));
+        let (entry, fixed, moved_file) = restore_entry(stored, queues, default_queue, around);
+        moved_files.extend(moved_file.filter(|_| entry.row.status == DownloadStatus::Completed));
         ids.download = ids.download.max(entry.row.id.0);
         ids.position = ids.position.max(entry.position);
         if fixed {
@@ -208,8 +205,9 @@ fn follow_removed_moves(
             e.row.status == DownloadStatus::Completed
                 && crate::naming::same_path(e.path(), &deletion.path)
         }) {
+            let old_sidecars = entry.files.sidecars.clone();
             finish_interrupted_move(entry, &record);
-            if entry.path() == path.as_path() {
+            if entry.path() == path.as_path() || entry.files.sidecars != old_sidecars {
                 moved.push(entry.stored());
             }
         }
@@ -245,45 +243,37 @@ fn finish_deletions(state: &State, deletions: &[PendingDeletion]) {
     }
 }
 
-/// A finished file with a move on record, as a row saved it.
+/// The files that actually moved at this start, for the other finished rows of that download.
 struct FileMoved {
     id: DownloadId,
     old_path: String,
-    files: Vec<MovedFile>,
-    new_path: PathBuf,
-}
-
-fn moved_file_of(stored: &StoredDownload) -> Option<FileMoved> {
-    let record = stored.files.moving.as_ref()?;
-    Some(FileMoved {
-        id: stored.summary.id,
-        old_path: stored.summary.path.clone(),
-        files: record.files.clone(),
-        new_path: record.path.clone(),
-    })
+    arrived: Vec<MovedFile>,
 }
 
 impl FileMoved {
-    /// Whether the move finished at this start, with the file now at its new path.
-    fn ended_at(&self, entry: &Entry) -> bool {
-        entry.row.status == DownloadStatus::Completed && entry.path() == self.new_path
-    }
-
-    /// The other finished rows of the file go with it (D118); returns them as saved.
     fn move_other_rows(&self, downloads: &mut [Entry]) -> Vec<StoredDownload> {
-        let arrived = files_that_arrived(&self.files);
+        let old_path = Path::new(&self.old_path);
+        let primary = self.arrived.iter().find(|file| file.from == old_path);
         downloads
             .iter_mut()
             .filter(|e| {
                 e.row.id != self.id
                     && e.row.status == DownloadStatus::Completed
-                    && e.row.path == self.old_path
+                    && crate::naming::same_path(e.path(), old_path)
             })
-            .map(|e| {
-                e.row.path = self.new_path.to_string_lossy().into_owned();
-                e.row.file_name = crate::naming::file_name_of(&self.new_path);
-                e.files.follow(&arrived);
-                e.stored()
+            .filter_map(|e| {
+                if let Some(file) = primary {
+                    e.row.path = file.to.to_string_lossy().into_owned();
+                    e.row.file_name = crate::naming::file_name_of(&file.to);
+                } else if !self
+                    .arrived
+                    .iter()
+                    .any(|file| e.files.sidecars.contains(&file.from))
+                {
+                    return None;
+                }
+                e.files.follow(&self.arrived);
+                Some(e.stored())
             })
             .collect()
     }
@@ -335,7 +325,7 @@ fn restore_entry(
     queues: &[QueueSlot],
     default_queue: QueueId,
     around: &Surroundings<'_>,
-) -> (Entry, bool) {
+) -> (Entry, bool, Option<FileMoved>) {
     let media_job = stored.media.and_then(|m| m.job);
     let mut entry = Entry {
         // D51: a link the person added is still read for its video if its server has not answered with a file.
@@ -370,10 +360,16 @@ fn restore_entry(
         entry.row.file_name.clone_from(plain);
     }
     let mut fixed = false;
-    if let Some(record) = entry.files.moving.take() {
-        finish_interrupted_move(&mut entry, &record);
+    let moved_file = entry.files.moving.take().and_then(|record| {
+        let old_path = entry.row.path.clone();
+        let arrived = finish_interrupted_move(&mut entry, &record);
         fixed = true;
-    }
+        (!arrived.is_empty()).then_some(FileMoved {
+            id: entry.row.id,
+            old_path,
+            arrived,
+        })
+    });
     if !queues.iter().any(|s| s.queue.id == entry.row.queue) {
         entry.row.queue = default_queue;
         entry.row.queue_reason = QueueReason::DefaultQueue;
@@ -403,7 +399,7 @@ fn restore_entry(
         entry.row.status = DownloadStatus::Queued;
         entry.resume_first = true;
     }
-    (entry, fixed)
+    (entry, fixed, moved_file)
 }
 
 #[cfg(test)]
@@ -419,6 +415,8 @@ pub(super) fn first_start() -> State {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
     use crate::headers::Origin;
     use wirecatch_protocol::app::{DownloadSummary, Setting};
@@ -655,20 +653,20 @@ mod tests {
         assert!(!from.exists(), "the original stayed as a second copy");
     }
 
-    /// Another size at the new place is another program's file, so the original is the only copy.
+    /// Another program's file at the new place is not a copy, even when their sizes match.
     #[test]
     fn a_kill_during_a_removals_move_keeps_an_original_nothing_replaced() {
         let (source, target) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (from, to) = (source.path().join("a.bin"), target.path().join("a.bin"));
         std::fs::write(&from, b"the file").unwrap();
-        std::fs::write(&to, b"someone else's").unwrap();
+        std::fs::write(&to, b"not ours").unwrap();
         let snapshot = Snapshot {
             pending_deletions: vec![finished_removal_of(&from, &to)],
             ..Snapshot::default()
         };
         restore(snapshot, &nowhere(&|_| None));
         assert_eq!(std::fs::read(&from).unwrap(), b"the file");
-        assert_eq!(std::fs::read(&to).unwrap(), b"someone else's");
+        assert_eq!(std::fs::read(&to).unwrap(), b"not ours");
     }
 
     /// A new download has taken the old name since: what lies there is left to it.
@@ -924,7 +922,11 @@ mod tests {
         let mut other = stored(2, 1, DownloadStatus::Completed);
         other.summary.path.clone_from(&row.summary.path);
 
-        let restored = restored_with(vec![row, other]);
+        // A row kept under another spelling of the same name belongs to this file only on Windows.
+        let other_case = source.path().join("A.mp4");
+        let mut third = stored(3, 1, DownloadStatus::Completed);
+        third.summary.path = other_case.to_string_lossy().into_owned();
+        let restored = restored_with(vec![row, other, third]);
 
         assert!(!from.exists() && !old_srt.exists());
         assert_eq!(std::fs::read(&new_srt).unwrap(), b"words");
@@ -935,7 +937,73 @@ mod tests {
             Path::new(&restored.state.downloads[&DownloadId(2)].row.path),
             to
         );
+        assert_eq!(
+            restored.state.downloads[&DownloadId(3)].path(),
+            if cfg!(windows) { &to } else { &other_case }
+        );
+        assert_eq!(restored.changed.len(), if cfg!(windows) { 3 } else { 2 });
+    }
+
+    /// A subtitle has reached its new name, but a different file took the primary name during the outage.
+    #[test]
+    fn a_moved_subtitle_never_claims_an_unrelated_primary_for_either_row() {
+        let (source, target) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (from, to) = (source.path().join("a.mp4"), target.path().join("a.mp4"));
+        let (old_srt, new_srt) = (source.path().join("a.srt"), target.path().join("a.srt"));
+        // Identical through several buffers. Only the last byte tells them apart.
+        let original = vec![b'x'; 32 * 1024 + 1];
+        let mut unrelated = original.clone();
+        *unrelated.last_mut().unwrap() = b'y';
+        std::fs::write(&from, &original).unwrap();
+        std::fs::write(&to, &unrelated).unwrap();
+        std::fs::write(&new_srt, b"words").unwrap();
+        let mut row = moving(
+            DownloadStatus::Completed,
+            &from,
+            &to,
+            vec![pair(&from, &to), pair(&old_srt, &new_srt)],
+        );
+        row.files.sidecars = vec![old_srt.clone()];
+        let mut other = stored(2, 1, DownloadStatus::Completed);
+        other.summary.path.clone_from(&row.summary.path);
+        other.files.sidecars = vec![old_srt];
+
+        let restored = restored_with(vec![row, other]);
         assert_eq!(restored.changed.len(), 2);
+        let reopened = restored_with(restored.changed);
+        for id in [1, 2] {
+            let entry = &reopened.state.downloads[&DownloadId(id)];
+            assert_eq!(entry.path(), from);
+            assert_eq!(entry.row.status, DownloadStatus::Completed);
+            assert_eq!(entry.files.sidecars, std::slice::from_ref(&new_srt));
+        }
+        assert_eq!(std::fs::read(&from).unwrap(), original);
+        assert_eq!(std::fs::read(&to).unwrap(), unrelated);
+        assert_eq!(std::fs::read(&new_srt).unwrap(), b"words");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_folder_that_cannot_be_read_is_not_proof_the_file_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, to) = (dir.path().join("old"), dir.path().join("new.csv"));
+        // The old folder is unavailable, not proof the file left it.
+        std::fs::write(&folder, b"not a directory").unwrap();
+        let from = folder.join("original.csv");
+        assert_eq!(
+            std::fs::metadata(&from).unwrap_err().kind(),
+            std::io::ErrorKind::NotADirectory
+        );
+        std::fs::write(&to, b"another report").unwrap();
+
+        let restored = restored_with(vec![moving(
+            DownloadStatus::Completed,
+            &from,
+            &to,
+            vec![pair(&from, &to)],
+        )]);
+        assert_eq!(restored.state.downloads[&DownloadId(1)].path(), from);
+        assert_eq!(std::fs::read(to).unwrap(), b"another report");
     }
 
     /// Another program took the subtitle file's new name: "Remove and delete" must never reach that file through the list.

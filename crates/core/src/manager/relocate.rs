@@ -379,91 +379,134 @@ fn take_moved_path(entry: &mut Entry, dir: &Path, new_path: &Path) {
 }
 
 /// Finishes the move a kill interrupted, as far as its `record` and the disk tell (D132). Once a file has reached its new place the others follow, being the small ones; before that the download stays where it is. Blocks on the disk.
-pub(super) fn finish_interrupted_move(entry: &mut Entry, record: &MoveUnderWay) {
+pub(super) fn finish_interrupted_move(entry: &mut Entry, record: &MoveUnderWay) -> Vec<MovedFile> {
     let dir = record.path.parent().unwrap_or(Path::new(""));
     discard_staged(dir);
-    if !record.files.iter().any(has_arrived) {
-        return;
-    }
-    match finish_files(&record.files) {
-        // A finished file is whole at its new place; only a subtitle file can have stayed.
-        Some((file, source)) if entry.row.status != DownloadStatus::Completed => {
-            let stranded: Vec<String> = record
-                .files
-                .iter()
-                .filter(|file| file.to.exists())
-                .map(|file| {
-                    format!(
-                        "{} (it belongs at {})",
-                        file.to.display(),
-                        file.from.display()
-                    )
-                })
-                .collect();
-            let split = CoreError::FilesSplit {
-                path: file.from.display().to_string(),
-                source,
-                stuck: stranded.join(", "),
-            };
-            entry.row.status = DownloadStatus::Failed;
-            entry.row.error = Some(UserError {
-                message: split.to_string(),
-                fix: None,
-            });
-            entry.stranded = Some(record.path.clone());
-        }
-        _ => {
-            take_moved_path(entry, dir, &record.path);
-            entry.files.follow(&files_that_arrived(&record.files));
-        }
-    }
-}
-
-/// Finishes the move of a finished row a removal took off the list, so one copy of each file is left (D171). Blocks on the disk.
-pub(super) fn finish_removed_move(files: &[MovedFile]) {
-    if files.iter().any(has_arrived) {
-        finish_files(files);
-    }
-}
-
-/// Takes each of `files` to its new place. What cannot go is logged; returns the first of those.
-fn finish_files(files: &[MovedFile]) -> Option<(&MovedFile, io::Error)> {
-    let mut stuck = None;
-    for file in files {
-        let moved = if has_arrived(file) {
-            match std::fs::remove_file(&file.from) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            }
-        } else if file.from.exists() {
-            move_file(&file.from, &file.to)
-        } else {
-            Ok(())
+    let Some(recovery) = finish_files(&record.files) else {
+        return Vec::new();
+    };
+    if let Some((file, source)) = recovery.stuck
+        && entry.row.status != DownloadStatus::Completed
+    {
+        let stranded: Vec<String> = recovery
+            .arrived
+            .iter()
+            .map(|file| {
+                format!(
+                    "{} (it belongs at {})",
+                    file.to.display(),
+                    file.from.display()
+                )
+            })
+            .collect();
+        let split = CoreError::FilesSplit {
+            path: file.from.display().to_string(),
+            source,
+            stuck: stranded.join(", "),
         };
-        if let Err(source) = moved {
-            warn!(from = %file.from.display(), to = %file.to.display(), error = %source, "could not finish a move a kill cut short");
-            stuck.get_or_insert((file, source));
+        entry.row.status = DownloadStatus::Failed;
+        entry.row.error = Some(UserError {
+            message: split.to_string(),
+            fix: None,
+        });
+        entry.stranded = Some(record.path.clone());
+    } else {
+        // A subtitle can arrive without the finished download's own file.
+        if entry.row.status != DownloadStatus::Completed
+            || recovery.arrived.iter().any(|file| file.to == record.path)
+        {
+            take_moved_path(entry, dir, &record.path);
+        }
+        entry.files.follow(&recovery.arrived);
+    }
+    recovery.arrived
+}
+
+/// Finishes the move of a finished row a removal took off the list (D171).
+pub(super) fn finish_removed_move(files: &[MovedFile]) {
+    drop(finish_files(files));
+}
+
+struct Recovery<'a> {
+    arrived: Vec<MovedFile>,
+    stuck: Option<(&'a MovedFile, io::Error)>,
+}
+
+/// No file is moved until at least one reached its target. Inspect each pair only once: comparing copies can read the whole download.
+fn finish_files(files: &[MovedFile]) -> Option<Recovery<'_>> {
+    let places: Vec<_> = files.iter().map(place_of).collect();
+    let started = places
+        .iter()
+        .any(|place| matches!(place, Ok(Place::Target | Place::Both)));
+    let mut recovery = Recovery {
+        arrived: Vec::new(),
+        stuck: None,
+    };
+    for (file, place) in files.iter().zip(places) {
+        let moved = place.and_then(|place| match place {
+            Place::Target => Ok(true),
+            Place::Both => match std::fs::remove_file(&file.from) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(true),
+            },
+            Place::Pending if started && file.from.try_exists()? => {
+                move_file(&file.from, &file.to).map(|()| true)
+            }
+            Place::Pending => Ok(false),
+        });
+        match moved {
+            Ok(true) => recovery.arrived.push(file.clone()),
+            Ok(false) => {}
+            Err(source) => {
+                warn!(from = %file.from.display(), to = %file.to.display(), error = %source, "could not finish a move a kill cut short");
+                recovery.stuck.get_or_insert((file, source));
+            }
         }
     }
-    stuck
+    started.then_some(recovery)
 }
 
-/// Those of `files` now only at their new place. A file at the new place of one that could not follow is someone else's, and must not be listed as the download's.
-pub(super) fn files_that_arrived(files: &[MovedFile]) -> Vec<MovedFile> {
-    files
-        .iter()
-        .filter(|file| !file.from.exists() && file.to.exists())
-        .cloned()
-        .collect()
+enum Place {
+    Pending,
+    Target,
+    Both,
 }
 
-/// Whether `file` is whole at its new place: a copy takes its final name only when whole, and one of another size is some other program's.
-fn has_arrived(file: &MovedFile) -> bool {
-    let size = |path: &Path| std::fs::metadata(path).map(|meta| meta.len());
-    match (size(&file.from), size(&file.to)) {
-        (Err(_), Ok(_)) => true,
-        (Ok(from), Ok(to)) => from == to,
-        (_, Err(_)) => false,
+fn place_of(file: &MovedFile) -> io::Result<Place> {
+    let target = match std::fs::metadata(&file.to) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Place::Pending),
+        other => other?,
+    };
+    if !target.is_file() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let original = match std::fs::metadata(&file.from) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Place::Target),
+        other => other?,
+    };
+    if original.is_file() && original.len() == target.len() && same_contents(&file.from, &file.to)?
+    {
+        Ok(Place::Both)
+    } else {
+        Err(io::ErrorKind::AlreadyExists.into())
+    }
+}
+
+fn same_contents(from: &Path, to: &Path) -> io::Result<bool> {
+    use std::io::{BufRead, BufReader};
+    let mut from = BufReader::new(std::fs::File::open(from)?);
+    let mut to = BufReader::new(std::fs::File::open(to)?);
+    loop {
+        let (left, right) = (from.fill_buf()?, to.fill_buf()?);
+        let n = left.len().min(right.len());
+        if n == 0 {
+            return Ok(left.is_empty() && right.is_empty());
+        }
+        if left[..n] != right[..n] {
+            return Ok(false);
+        }
+        from.consume(n);
+        to.consume(n);
     }
 }
 
