@@ -37,7 +37,7 @@ webpki-root-certs.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "test-util"] }
-wirecatch-test-support = { path = "../test-support" }
+wirecatch-test-support = { path = "../test-support", features = ["servers"] }
 
 [lints]
 workspace = true

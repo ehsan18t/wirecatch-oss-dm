@@ -293,10 +293,10 @@ pub fn from_stream(info: &StreamInfo, ffmpeg: Ffmpeg) -> Result<Vec<Offer>, User
         return Err(live());
     }
     let seconds = info.duration.map(|d| d.as_secs_f64());
-    let audio = info
-        .audio
-        .iter()
-        .max_by_key(|a| (a.default, a.bandwidth.unwrap_or(0)));
+    let automatic_audio = |video| {
+        let id = info.automatic_audio_id(video)?;
+        info.audio.iter().find(|a| a.id == id)
+    };
     let mut best_per_height: BTreeMap<u32, &VideoTrack> = BTreeMap::new();
     let mut no_height = Vec::new();
     for video in &info.video {
@@ -316,7 +316,8 @@ pub fn from_stream(info: &StreamInfo, ffmpeg: Ffmpeg) -> Result<Vec<Offer>, User
         videos = no_height;
     }
     let mut offers = Vec::new();
-    for (n, video) in videos.iter().enumerate() {
+    for (n, video) in videos.into_iter().take(MAX_OPTIONS).enumerate() {
+        let audio = automatic_audio(Some(&video.id));
         let needs_ffmpeg = audio.is_some();
         let audio_pick = audio.map_or(Choice::Skip, |a| Choice::Track(a.id.clone()));
         let ext = safe_ext(
@@ -353,7 +354,7 @@ pub fn from_stream(info: &StreamInfo, ffmpeg: Ffmpeg) -> Result<Vec<Offer>, User
     }
     let offers = with_audio_last(
         offers,
-        audio.map(|a| audio_only_stream(info, a, ffmpeg, seconds)),
+        automatic_audio(None).map(|a| audio_only_stream(info, a, ffmpeg, seconds)),
     );
     if offers.is_empty() {
         return Err(nothing());
