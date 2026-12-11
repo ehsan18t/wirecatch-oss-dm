@@ -61,7 +61,7 @@ pub(crate) fn header_text(value: &HeaderValue) -> Cow<'_, str> {
 }
 
 /// Values that change when the file on the server changes.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Validators {
     pub etag: Option<String>,
     pub last_modified: Option<String>,

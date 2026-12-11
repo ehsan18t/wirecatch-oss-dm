@@ -84,9 +84,9 @@ impl Record {
     }
 
     /// Writes the record, replacing the old one in one step, on disk before it replaces the old one, so a power cut leaves one or the other whole. Blocks on the disk.
-    pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+    pub fn save(&self, dir: &Path) -> Result<(), wirecatch_files::whole_file::ReplaceError> {
         let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-        wirecatch_files::whole_file::replace(dir, RECORD_FILE, &json)
+        wirecatch_files::whole_file::replace_with_status(dir, RECORD_FILE, &json)
     }
 
     #[must_use]

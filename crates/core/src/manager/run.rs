@@ -345,7 +345,7 @@ impl Manager {
             (_, Some(Stop::Cancel)) => mark_cancelled(entry),
             (_, Some(Stop::Restart)) => {
                 mark_cancelled(entry);
-                entry.row.status = DownloadStatus::Queued;
+                mark_requeued(entry);
             }
             (Ended::Failed(error) | Ended::NotConverted(error), None) => {
                 entry.row.status = DownloadStatus::Failed;
@@ -510,6 +510,19 @@ pub(super) fn mark_cancelled(entry: &mut Entry) {
     entry.replaces = None;
     entry.row.error = None;
     entry.row.done = 0;
+}
+
+/// Queues a retry. Cancellation gave up its partial files, so even an earlier
+/// Replace no longer grants this run the contents at its old name.
+pub(super) fn mark_requeued(entry: &mut Entry) {
+    if entry.row.status == DownloadStatus::Cancelled
+        && entry.naming.settled
+        && entry.media_job.is_none()
+    {
+        entry.on_existing = Some(OnExisting::KeepBoth);
+    }
+    entry.row.status = DownloadStatus::Queued;
+    entry.row.error = None;
 }
 
 /// What a download's next run does after a run that showed `done` of `total` bytes. A run that finishes proven data asks the server nothing, so one that fails with the data still whole keeps it (D278).

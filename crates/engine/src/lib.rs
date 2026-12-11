@@ -290,7 +290,7 @@ pub use download::{
 };
 pub use error::HELD_FILE_CODES;
 pub use error::{Error, IoAction, NetworkError, NetworkFailure, REFUSED_LINK_STATUSES, Result};
-pub use fetch::{Fetched, Fetcher};
+pub use fetch::{Fetched, Fetcher, SegmentSource};
 pub use file_work::FileWork;
 pub use host_pace::{HostPace, HostProgress, HostWait};
 pub use limiter::RateLimiter;

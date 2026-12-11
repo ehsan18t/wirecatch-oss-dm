@@ -14,7 +14,7 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 use url::Url;
-use wirecatch_engine::{Fetcher, FileWork};
+use wirecatch_engine::{Fetcher, FileWork, SegmentSource};
 
 use super::{blocking, discarded};
 use crate::crypto;
@@ -89,7 +89,7 @@ pub(super) fn queue(plan: &mut Plan, work: &WorkDir) -> Queue {
                 queue.done += 1;
                 queue.bytes += size;
             } else {
-                queue.bytes += work.partial.get(&(track, index)).copied().unwrap_or(0);
+                queue.bytes += work.partial.get(&(track, index)).map_or(0, |p| p.size);
                 queue.jobs.push_back(Job {
                     track,
                     index,
@@ -236,22 +236,28 @@ async fn fetch_piece(shared: &Shared, job: &Job, buffer: &mut Vec<u8>) -> Result
 /// Downloads one piece into its `.part` file, after what a cut-off earlier run kept of it, and gives the file's path. A kept start the server cannot continue is dropped and the piece fetched whole; a piece cut off again keeps what arrived.
 async fn receive_piece(shared: &Shared, job: &Job) -> Result<PathBuf> {
     let part = shared.work.part_path(job.track, job.index);
-    let kept = shared.work.partial.get(&(job.track, job.index)).copied();
+    let partial = shared.work.partial.get(&(job.track, job.index));
+    let kept = partial.map(|part| part.size);
+    let mut source = partial.map(|part| part.source.clone());
     let counted = Arc::new(AtomicU64::new(0));
-    let save = |kept: u64| {
+    let save = async |kept: u64, source: &mut Option<SegmentSource>| {
         let (progress, counted) = (shared.progress.clone(), counted.clone());
-        shared.fetcher.save_segment_after(
-            &job.piece.url,
-            job.piece.range.clone(),
-            &part,
-            kept,
-            move |n| {
-                progress.add_bytes(n);
-                counted.fetch_add(n, Ordering::Relaxed);
-            },
-        )
+        shared
+            .fetcher
+            .save_segment_with_source(
+                &job.piece.url,
+                job.piece.range.clone(),
+                &part,
+                kept,
+                source,
+                move |n| {
+                    progress.add_bytes(n);
+                    counted.fetch_add(n, Ordering::Relaxed);
+                },
+            )
+            .await
     };
-    let mut saved = save(kept.unwrap_or(0)).await;
+    let mut saved = save(kept.unwrap_or(0), &mut source).await;
     if let Some(kept) = kept
         && saved.as_ref().is_err_and(|error| {
             !matches!(
@@ -272,10 +278,12 @@ async fn receive_piece(shared: &Shared, job: &Job) -> Result<PathBuf> {
         shared
             .progress
             .remove_bytes(kept + counted.swap(0, Ordering::Relaxed));
-        saved = save(0).await;
+        saved = save(0, &mut source).await;
     }
     if let Err(e) = saved {
-        keep_cut_segment(shared, job).await;
+        if let Some(source) = source {
+            keep_cut_segment(shared, job, source).await;
+        }
         return Err(map_engine(e, |cause| Error::Segment {
             number: job.number,
             total: shared.total,
@@ -286,7 +294,7 @@ async fn receive_piece(shared: &Shared, job: &Job) -> Result<PathBuf> {
 }
 
 /// Keeps what a segment cut off by a pause or a failure received, so the next run asks only for the rest. Its bytes reach the disk before the log names them; anything that fails only loses the segment.
-async fn keep_cut_segment(shared: &Shared, job: &Job) {
+async fn keep_cut_segment(shared: &Shared, job: &Job, source: SegmentSource) {
     let work = shared.work.clone();
     let (track, index) = (job.track, job.index);
     let kept = blocking(&shared.file_work, move || {
@@ -300,7 +308,7 @@ async fn keep_cut_segment(shared: &Shared, job: &Job) {
         let size = file.metadata()?.len();
         if size > 0 {
             file.sync_all()?;
-            work.record_partial(track, index, size)?;
+            work.record_partial(track, index, size, &source)?;
         }
         Ok(())
     })

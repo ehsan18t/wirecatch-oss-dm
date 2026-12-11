@@ -18,7 +18,7 @@ use wirecatch_protocol::DownloadId;
 use wirecatch_protocol::app::Category;
 
 use super::Manager;
-use super::state::{Entry, Expectation, State, Stop};
+use super::state::{Entry, Expectation, OnExisting, State, Stop};
 use crate::naming;
 
 /// What the server said about the file, as far as choosing its path goes.
@@ -112,7 +112,7 @@ impl Manager {
         run_id: u64,
         remote: &ServerAnswer,
     ) -> Result<Option<PathBuf>, String> {
-        let path = {
+        let (path, keep_both) = {
             let mut state = self.lock();
             let entry = current_run(&state, id, run_id)?;
             if !entry.naming.settled {
@@ -120,6 +120,10 @@ impl Manager {
             }
             let path = entry.path().to_path_buf();
             let writing = entry.naming.writing;
+            // Older queued retries did not record KeepBoth. Only a recorded Replace
+            // allows a non-writing download to take an occupied settled path.
+            let keep_both =
+                (entry.on_existing != Some(OnExisting::Replace)).then_some(entry.row.category);
             if let Some(expect) = &entry.expect {
                 check_expectation(expect, remote)?;
                 if let Some(entry) = state.downloads.get_mut(&id) {
@@ -131,8 +135,19 @@ impl Manager {
                 self.take_over_after_answer(&mut state, id);
                 return Ok(Some(path));
             }
-            path
+            (path, keep_both)
         };
+        if let Some(category) = keep_both {
+            let place = Place {
+                dir: path.parent().map_or_default(Path::to_path_buf),
+                name: naming::file_name_of(&path),
+                category,
+                provisional: path,
+            };
+            return self
+                .claim_path(id, run_id, place, &naming::is_free_on_disk)
+                .map(Some);
+        }
         // Before the record: with it, no part file means the file there is this download's, also after a crash or a failed run. The engine starts over from an empty one.
         let [part, _] = naming::partial_files(&path);
         let made = path
@@ -228,16 +243,25 @@ impl Manager {
         if self.read_as_video(id, run_id, remote)? {
             return Err(READ_AS_VIDEO.into());
         }
+        let place = self.place_for_answer(id, run_id, remote)?;
+        let first = naming::candidate(&place.dir, &place.name, 0);
+        self.stop_for_duplicate(id, run_id, remote, &first, place.category)?;
+        self.claim_path(id, run_id, place, free_on_disk)
+    }
+
+    fn claim_path(
+        &self,
+        id: DownloadId,
+        run_id: u64,
+        place: Place,
+        free_on_disk: &dyn Fn(&Path) -> bool,
+    ) -> Result<PathBuf, String> {
         let Place {
             dir,
             name,
             category,
             provisional,
-        } = self.place_for_answer(id, run_id, remote)?;
-
-        let first = naming::candidate(&dir, &name, 0);
-        self.stop_for_duplicate(id, run_id, remote, &first, category)?;
-
+        } = place;
         // The disk is checked without the lock, which a folder that is slow to
         // answer (an unreachable network share) would otherwise keep from every
         // command. Each name is claimed before its check, so no other download can

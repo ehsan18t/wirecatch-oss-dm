@@ -4,7 +4,7 @@
 //! `<output name>.wcstream/` holds:
 //! - `stream.txt`: which plan the folder belongs to (a fingerprint of its
 //!   segments and their owner). A folder for another plan is cleared.
-//! - `done.log`: one line per finished segment (`S <track> <index> <size>`), per segment cut off by a pause or a failure (`P <track> <index> <bytes kept>`), per batch of segments appended to their track (`A <track> <next index> <track size>`) and per joined track (`J <track> <size>`), appended as they finish. A line whose file is missing or has another size is ignored, so a crash at any point only costs the segments it interrupted.
+//! - `done.log`: one line per finished segment (`S <track> <index> <size>`), per segment cut off by a pause or a failure (`P <track> <index> <bytes kept> <source>`), per batch of segments appended to their track (`A <track> <next index> <track size>`) and per joined track (`J <track> <size>`), appended as they finish. A line whose file is missing or has another size is ignored, so a crash at any point only costs the segments it interrupted.
 //! - `t<track>/<index>.seg`: finished segments, decrypted. A segment is
 //!   written as `.part` and renamed once complete, and removed once it is
 //!   appended to its track.
@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::lock;
+use wirecatch_engine::SegmentSource;
 
 /// Added to the output file name to name the temporary folder that holds a
 /// stream download in progress (for example `video.mp4.wcstream`).
@@ -37,6 +38,13 @@ pub(crate) struct Appended {
     pub size: u64,
 }
 
+/// An interrupted segment and the response that supplied its first bytes.
+#[derive(Debug, Clone)]
+pub(crate) struct Partial {
+    pub size: u64,
+    pub source: SegmentSource,
+}
+
 pub(crate) struct WorkDir {
     dir: PathBuf,
     /// `None` once the folder is removed.
@@ -44,7 +52,7 @@ pub(crate) struct WorkDir {
     /// Finished segments and their sizes, by `(track, index)`.
     pub done: HashMap<(usize, usize), u64>,
     /// Segments cut off before their end, by `(track, index)`: how many of their first bytes their `.part` file holds.
-    pub partial: HashMap<(usize, usize), u64>,
+    pub partial: HashMap<(usize, usize), Partial>,
     /// Tracks whose segments are partly appended to their file.
     pub appended: HashMap<usize, Appended>,
     /// Joined tracks and their sizes.
@@ -55,7 +63,7 @@ pub(crate) struct WorkDir {
 #[derive(Default)]
 struct Log {
     done: HashMap<(usize, usize), u64>,
-    partial: HashMap<(usize, usize), u64>,
+    partial: HashMap<(usize, usize), Partial>,
     appended: HashMap<usize, Appended>,
     joined: HashMap<usize, u64>,
 }
@@ -65,7 +73,7 @@ impl Log {
         let mut log = Log::default();
         // A last line with no newline was cut short, and may still read as a line of smaller numbers.
         for line in text.split_inclusive('\n').filter(|l| l.ends_with('\n')) {
-            let fields: Vec<&str> = line.trim_end().split(' ').collect();
+            let fields: Vec<&str> = line.trim_end().splitn(5, ' ').collect();
             match fields.as_slice() {
                 ["S", track, index, size] => {
                     if let (Ok(track), Ok(index), Ok(size)) =
@@ -84,11 +92,15 @@ impl Log {
                         }
                     }
                 }
-                ["P", track, index, size] => {
-                    if let (Ok(track), Ok(index), Ok(size)) =
-                        (track.parse(), index.parse(), size.parse())
-                    {
-                        log.partial.insert((track, index), size);
+                // An old P line has no source: fetch only that interrupted piece again.
+                ["P", track, index, size, source] => {
+                    if let (Ok(track), Ok(index), Ok(size), Ok(source)) = (
+                        track.parse(),
+                        index.parse(),
+                        size.parse(),
+                        serde_json::from_str(source),
+                    ) {
+                        log.partial.insert((track, index), Partial { size, source });
                     }
                 }
                 ["J", track, size] => {
@@ -162,11 +174,13 @@ impl WorkDir {
         work.partial = log
             .partial
             .into_iter()
-            .filter(|((track, index), size)| {
-                *size > 0
+            .filter(|((track, index), partial)| {
+                partial.size > 0
+                    && partial.source.can_continue()
                     && pieces.get(*track).is_some_and(|n| index < n)
                     && !work.done.contains_key(&(*track, *index))
-                    && fs::metadata(work.part_path(*track, *index)).is_ok_and(|m| m.len() >= *size)
+                    && fs::metadata(work.part_path(*track, *index))
+                        .is_ok_and(|m| m.len() >= partial.size)
             })
             .collect();
         // The track file holds at least what was appended: it is synced before its line is written, and cut back to it before appending more.
@@ -216,8 +230,15 @@ impl WorkDir {
     }
 
     /// Notes that the `.part` file of a segment cut off before its end holds its first `size` bytes, which must already be synced. Blocks on the file system.
-    pub fn record_partial(&self, track: usize, index: usize, size: u64) -> io::Result<()> {
-        self.append(&format!("P {track} {index} {size}\n"), Sync::No)
+    pub fn record_partial(
+        &self,
+        track: usize,
+        index: usize,
+        size: u64,
+        source: &SegmentSource,
+    ) -> io::Result<()> {
+        let source = serde_json::to_string(source)?;
+        self.append(&format!("P {track} {index} {size} {source}\n"), Sync::No)
     }
 
     /// Notes that a track's segments before `appended.next` are in its file, which is `appended.size` long. The line is on disk when this returns, so the segments can be removed. Blocks on the file system.
@@ -370,6 +391,24 @@ mod tests {
         assert!(!work.segment_path(0, 0).exists());
         work.remove().unwrap();
         assert!(!path_for(&out).exists());
+        dir.remove().unwrap();
+    }
+
+    #[test]
+    fn an_older_partial_record_restarts_that_segment_but_keeps_its_neighbor() {
+        let dir = wirecatch_test_support::private_dir("old-cut-segment").unwrap();
+        let out = dir.join("video.ts");
+        let work = WorkDir::open(&out, 1, &[2]).unwrap();
+        fs::write(work.segment_path(0, 0), b"done").unwrap();
+        work.record_segment(0, 0, 4).unwrap();
+        fs::write(work.part_path(0, 1), b"cut").unwrap();
+        work.append("P 0 1 3\n", Sync::No).unwrap();
+        drop(work);
+
+        let work = WorkDir::open(&out, 1, &[2]).unwrap();
+        assert!(work.partial.is_empty());
+        assert_eq!(work.done.get(&(0, 0)), Some(&4));
+        work.remove().unwrap();
         dir.remove().unwrap();
     }
 

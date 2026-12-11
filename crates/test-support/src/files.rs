@@ -45,6 +45,8 @@ use crate::http::{ByteGate, Seen, index, parse_range, path_key, throttled};
 struct File {
     body: Bytes,
     content_type: Option<String>,
+    etag: Option<String>,
+    ignore_ranges: bool,
     set_cookie: Option<String>,
     /// The next this many requests get `fail_status` instead of the file.
     failures: usize,
@@ -116,6 +118,14 @@ impl FileServer {
     /// Serves `body` at `path` with `content_type`, replacing any file there.
     pub fn put_typed(&self, path: &str, body: impl Into<Bytes>, content_type: &str) {
         self.insert(path, body.into(), Some(content_type.to_string()));
+    }
+
+    /// How this version of a file identifies itself and whether it answers range requests.
+    pub fn set_version(&self, path: &str, etag: Option<&str>, ranges: bool) {
+        self.change(path, |file| {
+            file.etag = etag.map(str::to_owned);
+            file.ignore_ranges = !ranges;
+        });
     }
 
     /// Adds a Set-Cookie header to the response for this file.
@@ -345,14 +355,20 @@ fn with_cookie(
 /// The file, or the part of it the `Range` header asks for.
 fn answer(file: &File, headers: &HeaderMap) -> (StatusCode, axum::http::Result<Response>) {
     let len = file.body.len() as u64;
-    let mut builder = with_cookie(
-        Response::builder().header(header::ACCEPT_RANGES, "bytes"),
-        file,
-    );
+    let mut builder = with_cookie(Response::builder(), file);
+    let range = if file.ignore_ranges {
+        None
+    } else {
+        builder = builder.header(header::ACCEPT_RANGES, "bytes");
+        parse_range(headers, len)
+    };
+    if let Some(etag) = &file.etag {
+        builder = builder.header(header::ETAG, etag);
+    }
     if let Some(content_type) = &file.content_type {
         builder = builder.header(header::CONTENT_TYPE, content_type);
     }
-    let (status, body) = match parse_range(headers, len) {
+    let (status, body) = match range {
         Some((start, _)) if start >= len => {
             let response = builder
                 .status(StatusCode::RANGE_NOT_SATISFIABLE)
