@@ -398,16 +398,17 @@ fn localize_folders(profile: &mut SettingsFile, folders: &KnownFolders) -> Vec<I
         let requested = folder.clone();
         // A file from elsewhere may not point downloads at a network folder, or
         // at a folder where a downloaded file could run by itself.
+        let use_fallback = |reason| (folders.resolve(fallback).unwrap_or_default(), Some(reason));
         let (resolved, reason) = match folders.resolve_local(folder) {
-            Ok(path) => (path, None),
-            Err(e) => {
-                *folder = fallback.clone();
-                (
-                    folders.resolve(folder).unwrap_or_default(),
-                    Some(e.to_string()),
-                )
+            Ok(path) if file_in_folder_path(&path) => {
+                use_fallback("A file already exists where a folder is needed.".into())
             }
+            Ok(path) => (path, None),
+            Err(e) => use_fallback(e.to_string()),
         };
+        if reason.is_some() {
+            folder.clone_from(fallback);
+        }
         report.push(ImportedFolder {
             setting,
             requested,
@@ -446,6 +447,17 @@ fn localize_folders(profile: &mut SettingsFile, folders: &KnownFolders) -> Vec<I
         }
     }
     report
+}
+
+/// Missing folders can be created below a directory, but not below a file.
+fn file_in_folder_path(path: &Path) -> bool {
+    // A known folder redirected to a network share is accepted without contacting it.
+    if crate::folders::is_network(path) {
+        return false;
+    }
+    path.ancestors()
+        .find_map(|part| part.metadata().ok())
+        .is_some_and(|entry| !entry.is_dir())
 }
 
 fn category_folder_name(category: Category) -> &'static str {
@@ -924,6 +936,47 @@ mod tests {
             .map(|rule| rule.folder.0.as_str())
             .collect();
         assert_eq!(kept, ["Video", "{Downloads}/Music"]);
+    }
+
+    #[test]
+    fn a_file_in_an_imported_folder_path_falls_back_without_changing_disk() {
+        let home = tempfile::tempdir().unwrap();
+        let folders = KnownFolders::under_home(home.path());
+        let file = folders.downloads.join("Albums");
+        std::fs::create_dir_all(folders.downloads.join("Ready")).unwrap();
+        std::fs::write(&file, b"Keep this file").unwrap();
+        let mut profile = profile_with_queues(vec![default_queue()]);
+        let downloads = PortablePath("{Downloads}".into());
+        profile.settings.default_folder = PortablePath("{Downloads}/Albums/Old".into());
+        profile.queues[0].settings.folder = Setting::Own(PortablePath("{Downloads}/Albums".into()));
+        let paths = ["Albums", "Albums/Live", "Ready", "New/Shows"];
+        for (rule, path) in profile.settings.categories.iter_mut().zip(paths) {
+            rule.folder = PortablePath(path.into());
+        }
+
+        let localized = localize(profile, &folders);
+        let settings = &localized.profile.settings;
+        assert_eq!(settings.default_folder, downloads);
+        assert_eq!(
+            localized.profile.queues[0].settings.folder,
+            Setting::Own(downloads.clone())
+        );
+        let types: Vec<_> = settings
+            .categories
+            .iter()
+            .take(paths.len())
+            .map(|rule| rule.folder.0.as_str())
+            .collect();
+        assert_eq!(types, ["", "", "Ready", "New/Shows"]);
+        let changed: Vec<_> = localized
+            .folders
+            .iter()
+            .filter(|entry| entry.reason.is_some())
+            .collect();
+        assert_eq!(changed.len(), 4);
+        assert!(changed.iter().all(|entry| entry.used == downloads));
+        assert!(!folders.downloads.join("New").exists());
+        assert_eq!(std::fs::read(file).unwrap(), b"Keep this file");
     }
 
     #[test]
