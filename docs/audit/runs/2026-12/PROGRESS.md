@@ -31,7 +31,7 @@ Active plan: [repository code audit](../../AUDIT-PLAN.md). Start revision: `22e1
 | W16 | Installing and updating media tools | Unstarted |  |
 | W17 | Page media and manager orchestration | Unstarted |  |
 | W18 | Browser media discovery | Unstarted |  |
-| W19 | Browser UI foundations | Unstarted |  |
+| W19 | Browser UI foundations | Fix accompanies this entry | Clicking a subtitle language took focus from the search field. Typing the next language left all 183 choices on screen. The picker now keeps the search ready for typing. Popup DOM checks covered mouse and keyboard selection, outside dismissal, disabled reasons, status announcements, reduced motion and long values. A native Edge regression exercises the same click-then-type sequence in the existing Browser CI job; local checks used a simulated DOM. |
 | W20 | Popup, notices and recovery | Unstarted |  |
 | W21 | Native application lifetime | Unstarted |  |
 | W22 | Desktop library and navigation | Unstarted |  |
