@@ -120,8 +120,10 @@ impl Manager {
             }
             let path = entry.path().to_path_buf();
             let writing = entry.naming.writing;
+            // Older queued retries did not record KeepBoth. Only a recorded Replace
+            // allows a non-writing download to take an occupied settled path.
             let keep_both =
-                (entry.on_existing == Some(OnExisting::KeepBoth)).then_some(entry.row.category);
+                (entry.on_existing != Some(OnExisting::Replace)).then_some(entry.row.category);
             if let Some(expect) = &entry.expect {
                 check_expectation(expect, remote)?;
                 if let Some(entry) = state.downloads.get_mut(&id) {
