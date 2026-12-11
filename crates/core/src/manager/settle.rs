@@ -18,7 +18,7 @@ use wirecatch_protocol::DownloadId;
 use wirecatch_protocol::app::Category;
 
 use super::Manager;
-use super::state::{Entry, Expectation, State, Stop};
+use super::state::{Entry, Expectation, OnExisting, State, Stop};
 use crate::naming;
 
 /// What the server said about the file, as far as choosing its path goes.
@@ -112,7 +112,7 @@ impl Manager {
         run_id: u64,
         remote: &ServerAnswer,
     ) -> Result<Option<PathBuf>, String> {
-        let (path, category) = {
+        let (path, keep_both) = {
             let mut state = self.lock();
             let entry = current_run(&state, id, run_id)?;
             if !entry.naming.settled {
@@ -120,7 +120,8 @@ impl Manager {
             }
             let path = entry.path().to_path_buf();
             let writing = entry.naming.writing;
-            let category = entry.row.category;
+            let keep_both =
+                (entry.on_existing == Some(OnExisting::KeepBoth)).then_some(entry.row.category);
             if let Some(expect) = &entry.expect {
                 check_expectation(expect, remote)?;
                 if let Some(entry) = state.downloads.get_mut(&id) {
@@ -132,25 +133,9 @@ impl Manager {
                 self.take_over_after_answer(&mut state, id);
                 return Ok(Some(path));
             }
-            (path, category)
+            (path, keep_both)
         };
-        // Before the record: with it, no part file means the file there is this download's, also after a crash or a failed run. The engine starts over from an empty one.
-        let [part, _] = naming::partial_files(&path);
-        let made = path
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| {
-                wirecatch_engine::naming::created_hidden(
-                    std::fs::OpenOptions::new().create_new(true).write(true),
-                )
-                .open(&part)
-                .map(drop)
-            });
-        // A settled name is not ownership of a part left after this download was cancelled.
-        if made
-            .as_ref()
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::AlreadyExists)
-        {
+        if let Some(category) = keep_both {
             let place = Place {
                 dir: path.parent().map_or_default(Path::to_path_buf),
                 name: naming::file_name_of(&path),
@@ -161,6 +146,18 @@ impl Manager {
                 .claim_path(id, run_id, place, &naming::is_free_on_disk)
                 .map(Some);
         }
+        // Before the record: with it, no part file means the file there is this download's, also after a crash or a failed run. The engine starts over from an empty one.
+        let [part, _] = naming::partial_files(&path);
+        let made = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| {
+                wirecatch_engine::naming::created_hidden(
+                    std::fs::OpenOptions::new().create(true).append(true),
+                )
+                .open(&part)
+                .map(drop)
+            });
         let mut guard = self.lock();
         let state = &mut *guard;
         current_run(state, id, run_id)?;
