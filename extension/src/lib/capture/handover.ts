@@ -10,7 +10,7 @@ import type {
   WithdrawOutcome,
 } from '@wirecatch/protocol';
 import type { CookieStore, DownloadCookies } from '../cookies';
-import { RequestError, type RequestErrorKind } from '../native/client';
+import { RequestError, type NativeClient, type RequestErrorKind } from '../native/client';
 import { fallback, log } from '../diag/log';
 import { messageOf } from '../errors';
 import { nonEmpty } from '../text';
@@ -102,6 +102,8 @@ export async function submit(download: NewDownload, deps: SubmitDeps): Promise<S
 }
 
 export interface HandoverDeps extends SubmitDeps {
+  /** Reconnect before judging the copy, rather than queueing its offer behind a new hello. */
+  connection: Pick<NativeClient, 'status' | 'waitUntilConnected'>;
   downloads: DownloadControl;
   /**
    * The values to judge by after pausing: the app's live ones (connecting within `timeoutMs`
@@ -247,7 +249,7 @@ export async function handOver(input: HandoverInput, deps: HandoverDeps): Promis
     browser_route: { ...browserRoute(input), private_session: asked.privateSession },
     ...(await deps.cookies(candidate.url, input.cookieStore, asked.request, asked.plan)),
   });
-  const moved = await movedBeforeOffer(deps.downloads, downloadId);
+  const moved = await movedBeforeOffer(deps, downloadId);
   if (moved !== null) {
     return {
       kind: 'kept',
@@ -258,6 +260,8 @@ export async function handOver(input: HandoverInput, deps: HandoverDeps): Promis
       uncertain: false,
     };
   }
+  // If the connection dropped during the final browser read, do not queue a stale offer behind another hello.
+  if (deps.connection.status.state !== 'connected') return keep(null, 'app_unreachable', null);
   const result = await submit(download, deps);
   if (!result.taken) {
     return keep(handoverId, KEPT_REASONS[result.reason], result.detail, result.uncertain);
@@ -269,10 +273,19 @@ export async function handOver(input: HandoverInput, deps: HandoverDeps): Promis
 
 /** The check did not take ownership. Only abandon the offer if the browser is known to have moved on. */
 async function movedBeforeOffer(
-  downloads: DownloadControl,
+  { downloads, connection }: HandoverDeps,
   id: number,
 ): Promise<'gone' | 'resumed' | null> {
-  const copy = await readBrowserCopy(downloads, id);
+  const moved = movedCopy(await readBrowserCopy(downloads, id));
+  if (moved !== null || connection.status.state === 'connected') return moved;
+  // Nothing has been offered while hello waits. The person can still cancel or resume the browser copy.
+  await connection
+    .waitUntilConnected()
+    .catch(fallback('capture', 'Could not reconnect before offering a download', undefined));
+  return movedCopy(await readBrowserCopy(downloads, id));
+}
+
+function movedCopy(copy: DownloadState | null | 'unreadable'): 'gone' | 'resumed' | null {
   if (copy === 'unreadable') return null;
   if (copy?.state !== 'in_progress') return 'gone';
   return copy.paused ? null : 'resumed';

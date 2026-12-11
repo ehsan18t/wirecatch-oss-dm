@@ -215,6 +215,7 @@ export class Hub {
         },
         {
           downloads: this.#deps.downloads,
+          connection: this.#client,
           liveSettings: (timeoutMs) => this.#app.judgingSettings(timeoutMs),
           check: (check, timeoutMs) => this.#app.check(check, timeoutMs),
           addDownload: (download) => this.#app.addDownload(download),

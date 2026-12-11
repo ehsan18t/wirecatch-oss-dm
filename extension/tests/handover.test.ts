@@ -877,6 +877,40 @@ describe('handover', () => {
     },
   );
 
+  it.each([true, false])(
+    'checks the browser after reconnect: cancelled during hello = %s',
+    async (cancelled) => {
+      s = await setup();
+      const greeting = new Promise<void>((resolve) => {
+        s.app.onRequest = (call) => {
+          if (call.method === 'hello') resolve();
+        };
+      });
+      const state = s.downloads.state.bind(s.downloads);
+      let disconnected = false;
+      vi.spyOn(s.downloads, 'state').mockImplementation((id) => {
+        if (!disconnected && s.app.calls('check_download').length > 0) {
+          disconnected = true;
+          s.app.running = false;
+          s.app.startDelayMs = 600;
+          s.app.openPort?.browserDisconnect('The app has closed.');
+        }
+        return state(id);
+      });
+
+      const pending = s.hub.onDownload(downloadItem());
+      await greeting;
+      expect(s.app.calls('add_download')).toHaveLength(0);
+      if (cancelled) s.downloads.states.set(1, { state: 'interrupted', paused: false });
+      await vi.advanceTimersByTimeAsync(600);
+
+      expect((await pending)?.kind).toBe(cancelled ? 'kept' : 'handed_over');
+      expect(s.app.calls('add_download')).toHaveLength(cancelled ? 0 : 1);
+      expect(s.app.calls('withdraw_download')).toHaveLength(0);
+      expect(s.downloads.log).toEqual(cancelled ? ['pause:1'] : ['pause:1', 'cancel:1', 'erase:1']);
+    },
+  );
+
   it('cancels the copy when the browser cannot say how it stands, and warns it may run twice', async () => {
     s = await setup();
     s.downloads.failing.add('state');
