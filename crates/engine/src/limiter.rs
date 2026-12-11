@@ -159,19 +159,36 @@ impl RateLimiter {
     }
 }
 
-/// Accounts for `bytes` just received with every limiter in `limiters`, one
-/// after the other; see [`RateLimiter::consume`].
+/// Charges the received bytes to every limit together. The slowest limit
+/// sets the wait: time spent under one cap counts toward the others.
 pub(crate) async fn pace(
     limiters: &[std::sync::Arc<RateLimiter>],
     bytes: u64,
     cancel: &CancellationToken,
 ) -> Paced {
-    for limiter in limiters {
-        if limiter.consume(bytes, cancel).await == Paced::Cancelled {
-            return Paced::Cancelled;
+    let cancelled = match limiters {
+        [] => return Paced::Done,
+        [only] => return only.consume(bytes, cancel).await,
+        // The app's global and queue limits need no per-chunk allocation.
+        [app, queue] => {
+            let (app, queue) =
+                tokio::join!(app.consume(bytes, cancel), queue.consume(bytes, cancel));
+            app == Paced::Cancelled || queue == Paced::Cancelled
         }
+        _ => {
+            let waits = limiters
+                .iter()
+                .map(|limiter| limiter.consume(bytes, cancel));
+            futures_util::future::join_all(waits)
+                .await
+                .contains(&Paced::Cancelled)
+        }
+    };
+    if cancelled {
+        Paced::Cancelled
+    } else {
+        Paced::Done
     }
-    Paced::Done
 }
 
 /// How waiting for the speed limit ended.
@@ -293,6 +310,33 @@ mod tests {
         // 1 MB at 100 kB/s is 10 s, minus at most the burst allowance.
         let elapsed = start.elapsed().as_secs_f64();
         assert!((9.5..=10.1).contains(&elapsed), "took {elapsed} s");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_chunk_waits_for_the_slowest_limit_not_the_sum() {
+        let bytes = 128 * KIB;
+        let cancel = CancellationToken::new();
+        // Equal caps, either order of unequal caps, and a third (library-supplied) cap.
+        let cases: &[&[u64]] = &[
+            &[bytes, bytes],
+            &[bytes, 2 * bytes],
+            &[2 * bytes, bytes],
+            &[2 * bytes, 4 * bytes, bytes],
+        ];
+        for &rates in cases {
+            let limiters: Vec<_> = rates
+                .iter()
+                .map(|rate| std::sync::Arc::new(RateLimiter::new(Some(*rate))))
+                .collect();
+            let start = Instant::now();
+            assert_eq!(pace(&limiters, bytes, &cancel).await, Paced::Done);
+            assert_eq!(start.elapsed(), Duration::from_secs(1), "rates: {rates:?}");
+            assert!(
+                limiters
+                    .iter()
+                    .all(|limiter| limiter.bucket().taken == bytes)
+            );
+        }
     }
 
     #[tokio::test(start_paused = true)]
