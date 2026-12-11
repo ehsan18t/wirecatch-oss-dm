@@ -313,11 +313,7 @@ impl Manager {
                         continue;
                     };
                     waits.extend(entry.hold.move_under_way());
-                    if let Some(cleanup) = &entry.cleanup
-                        && !cleanup.is_cancelled()
-                    {
-                        waits.push(cleanup.clone());
-                    }
+                    waits.extend(entry.cleanup.clone());
                     if let Some(run) = &entry.run {
                         waits.push(run.exited.clone());
                         self.stop_run(entry, Stop::Remove);

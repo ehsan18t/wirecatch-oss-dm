@@ -249,7 +249,8 @@ impl Manager {
             file_work.clone(),
             Arc::clone(&host_progress),
         );
-        let cleanup = entry.cleanup.take();
+        // A retry may be stopped before it runs; removal and shutdown still need this wait.
+        let cleanup = entry.cleanup.clone();
         let private = entry.row.private;
         let task = self.spawn(super::private_sessions::private_scope(
             private,
@@ -412,7 +413,7 @@ impl Manager {
         let Some(entry) = state.downloads.get_mut(&id) else {
             return;
         };
-        if !entry.owns_partial() {
+        if entry.cleanup.is_some() || !entry.owns_partial() {
             return;
         }
         let deletion = entry.pending_deletion();
@@ -435,14 +436,13 @@ impl Manager {
             }
             partial.delete();
             let mut state = manager.lock();
-            // A removal that began meanwhile answers for the record itself.
-            if state
-                .downloads
-                .get(&id)
-                .is_some_and(|e| !e.hold.is_removing())
-            {
-                state.pending_deletions.remove(&id);
-                manager.save_pending_deletions(&state);
+            if let Some(entry) = state.downloads.get_mut(&id) {
+                entry.cleanup = None;
+                // A removal that began meanwhile answers for the record itself.
+                if !entry.hold.is_removing() {
+                    state.pending_deletions.remove(&id);
+                    manager.save_pending_deletions(&state);
+                }
             }
             drop(state);
             deleted.cancel();

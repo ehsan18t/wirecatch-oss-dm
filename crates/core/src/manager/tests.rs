@@ -8,9 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::sync::Notify;
-use wirecatch_engine::{
-    CancellationToken, Error as EngineError, PathRejected, PrivateNetwork, ProxyChoice, Url,
-};
+use wirecatch_engine::{Error as EngineError, PathRejected, PrivateNetwork, ProxyChoice, Url};
 use wirecatch_protocol::DownloadId;
 use wirecatch_protocol::app::{AddRequest, CaptureConfirmation, DownloadStatus};
 use wirecatch_protocol::extension::{MediaHint, MediaKind, NewDownload};
@@ -1119,40 +1117,52 @@ async fn shutdown_waits_for_a_removal_to_delete_its_files() {
 /// the cancellation's deletion has finished using it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn removal_waits_for_the_cancelled_downloads_cleanup_before_releasing_its_name() {
-    let (manager, dir, id, part) = manager_with_owned_part().await;
-    let path = manager.lock().downloads[&id].path().to_path_buf();
-    let (entered, release) = hold_deletions(&manager);
-    manager.cancel(id).unwrap();
-    tokio::time::timeout(PATIENCE, entered.notified())
-        .await
-        .expect("the cancellation never reached its files");
-    // Removal itself is free to finish; only the earlier cancellation stays held.
-    manager.use_before_deleting(Arc::new(|| {}));
+    for retry in [false, true] {
+        let (manager, dir, id, part) = manager_with_owned_part().await;
+        let path = manager.lock().downloads[&id].path().to_path_buf();
+        let (entered, release) = hold_deletions(&manager);
+        manager.cancel(id).unwrap();
+        tokio::time::timeout(PATIENCE, entered.notified())
+            .await
+            .expect("the cancellation never reached its files");
+        // Removal itself is free to finish; only the earlier cancellation stays held.
+        manager.use_before_deleting(Arc::new(|| {}));
 
-    let mut removing = {
-        let manager = manager.clone();
-        tokio::spawn(async move { manager.remove(&[id], RemoveFiles::Keep).await })
-    };
-    wait_until("the row to be hidden", || manager.get_download(id).is_err()).await;
-    assert!(
-        tokio::time::timeout(QUIET, &mut removing).await.is_err(),
-        "removal released the path while the cancellation could still delete it"
-    );
-    assert!(manager.lock().claimed.contains(&path));
-    assert!(deletions_on_disk(&manager, dir.path()).contains("f.bin"));
+        let retry_exited = retry.then(|| {
+            manager.retry(id).unwrap();
+            let state = manager.lock();
+            state.downloads[&id].run.as_ref().unwrap().exited.clone()
+        });
+        let mut removing = {
+            let manager = manager.clone();
+            tokio::spawn(async move { manager.remove(&[id], RemoveFiles::Keep).await })
+        };
+        wait_until("the row to be hidden", || manager.get_download(id).is_err()).await;
+        if let Some(exited) = retry_exited {
+            tokio::time::timeout(PATIENCE, exited.cancelled())
+                .await
+                .expect("the retry stayed running after removal");
+        }
+        assert!(
+            tokio::time::timeout(QUIET, &mut removing).await.is_err(),
+            "removal released the path during cancellation cleanup (retry: {retry})"
+        );
+        assert!(manager.lock().claimed.contains(&path));
+        assert!(deletions_on_disk(&manager, dir.path()).contains("f.bin"));
 
-    drop(release);
-    tokio::time::timeout(PATIENCE, removing)
-        .await
-        .expect("the removal stayed blocked after deletion")
-        .unwrap()
-        .unwrap();
-    assert!(!part.exists());
-    assert_eq!(deletions_on_disk(&manager, dir.path()), "[]");
-    let mut request = add_request("https://example.com/f.bin");
-    request.start = false;
-    let next = manager.add_download(request).await.unwrap();
-    assert_eq!(manager.lock().downloads[&next].path(), path);
+        drop(release);
+        tokio::time::timeout(PATIENCE, removing)
+            .await
+            .expect("the removal stayed blocked after deletion")
+            .unwrap()
+            .unwrap();
+        assert!(!part.exists());
+        assert_eq!(deletions_on_disk(&manager, dir.path()), "[]");
+        let mut request = add_request("https://example.com/f.bin");
+        request.start = false;
+        let next = manager.add_download(request).await.unwrap();
+        assert_eq!(manager.lock().downloads[&next].path(), path);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1202,10 +1212,7 @@ async fn a_cancels_delete_is_on_record_until_its_files_are_gone() {
     }));
     manager.cancel(id).unwrap();
     wait_until("the delete to end", || {
-        manager.lock().downloads[&id]
-            .cleanup
-            .as_ref()
-            .is_some_and(CancellationToken::is_cancelled)
+        manager.lock().downloads[&id].cleanup.is_none()
     })
     .await;
     assert!(seen.lock().unwrap().contains("f.bin"), "not on record");
