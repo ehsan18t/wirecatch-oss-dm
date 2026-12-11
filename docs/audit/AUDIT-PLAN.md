@@ -1,283 +1,70 @@
-# Code audit plan
-
-How to run a code audit of this repository. An audit is done in small sessions across usage-limit resets, so a session is pointed at this file with one piece of work, for example:
-
-> Follow `docs/audit/AUDIT-PLAN.md`. Scope: desktop. Run stage 0.
-
-> Follow `docs/audit/AUDIT-PLAN.md`. Scope: desktop. Run the tools and fault tests.
-
-> Follow `docs/audit/AUDIT-PLAN.md`. Scope: desktop. Review the next 2 chunks, then stop.
-
-> Follow `docs/audit/AUDIT-PLAN.md`. Scope: desktop. Validate the next 2 batches, then stop.
-
-> Follow `docs/audit/AUDIT-PLAN.md`. Scope: desktop. Run stage 3.
-
-> Follow `docs/audit/AUDIT-PLAN.md`. Scope: rust. Run the next step of `docs/audit/rust-audit-order.md`.
-
-## Goal
-
-Wirecatch should be the most stable and correct download manager it can be. Nothing it has should be broken: whatever exists must work properly. An audit finds bugs, broken features, wrong implementations, inefficient code, duplicate and dead code, and fake tests, then puts them in the best order to fix. Review the way a senior developer would.
-
-**Report real issues only.** Fixing imagined issues is worse than finding nothing. A chunk with no findings is a good result; never pad it.
-
-A better way of doing something that already works is not an issue. It is a suggestion.
-
-## The stages
-
-| Stage       | What happens                                                                                            | Result                                                       |
-| ----------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| 0. Prepare  | Decide how to review: dependency graph, chunks, order. Map the features. Run the tools and fault tests. | `CHUNK-PLAN.md`, `FEATURES.md`, `tools.md`, `fault-tests.md` |
-| 1. Review   | Review chunks, cross-module flows and the UI, writing findings.                                         | `chunks/`, `contracts/`, `cross/`, `ui.md`                   |
-| 2. Validate | Group findings by related cause and double-check them in batches.                                       | `GROUPS.md`, `proofs/`                                       |
-| 3. Organize | Put the valid findings in the exact order to fix them.                                                  | `AUDIT-LOG.md`                                               |
-
-After stage 3 the audit is finished. Fixing works down the list, one item at a time, whenever there is time.
-
-## Chunk by chunk
-
-An audit can instead finish each chunk before the next starts: review it, validate its findings, fix them and merge, then move on. The `rust` scope runs this way, following `docs/audit/rust-audit-order.md`. In this mode:
-
-- **The order file replaces stage 0.** It holds the graph, the chunks, their order and the progress. Recount a chunk's files when it starts, since the code moves.
-- **Stages 1 to 3 run inside each chunk,** following the loop in the order file. Cross-module flows and the second review of resume and disk writes happen in its close-out step.
-- **Fixes are part of the audit.** The rule that an audit changes no product code does not apply. Each fix is its own pull request from main, with a failing test first for a bug.
-- **Results** go in `docs/audit/runs/<YYYY-MM>-rust/`: `chunks/NN.md` and `contracts/NN.md` as above, and `QUEUE.md` for findings whose fix belongs to a crate the audit has not reached yet. No `CHUNK-PLAN.md`, `GROUPS.md`, `AUDIT-LOG.md` or `WORK-LIST.md`.
-- **Find the run** by the order file's progress diagram: the step marked `now` is the one to work on. Mark it `done` and the next one `now` in the pull request that finishes it.
-
-## Before acting
-
-1. **Find the run.** Scope names are `desktop` and `extension`. The run is the folder in `docs/audit/runs/` named `<YYYY-MM>-<scope>` whose `CHUNK-PLAN.md` still has unfinished rows. Never work out the name from today's date: a session in a later month continues the same run. A new folder is made only when stage 0 was requested and no unfinished run exists.
-2. **Check the branch.** Work on the branch recorded in `CHUNK-PLAN.md`. If the checkout is on another one, report that and stop.
-3. **Check `## Progress` and `## Approvals`.** If an earlier step or approval is missing, report what is missing and stop, unless the request names that step. A pending pilot overrides a larger chunk count.
-4. **Read `## Bar corrections`,** and apply them over this file.
-
-## Roles
-
-- **Coordinator:** the session the person talks to. It gives out work, updates `CHUNK-PLAN.md`, commits, and gets approvals. It holds only the short replies, not the findings. The person sets how many workers run at once and on which model; record that in `## Bar corrections`.
-- **Worker:** an agent given one unit: a chunk, a flow, a set of UI states or a batch. It writes only that unit's files. It does not delegate, commit, edit `CHUNK-PLAN.md` or wait for approval. It replies in at most 10 lines: counts by severity, titles of P0 and P1 findings, and any file it could not read.
-
-## Ground rules
-
-- Do only what the request says, then stop. Never start or widen a review without being asked.
-- Usage limits are finite. Run only the amount of work requested, save it, and report how far the audit got.
-- An audit changes no product code. Anything that needs a code change, such as a proof or a temporary seed, is built in a temporary worktree outside the repo and saved as a patch.
-- Read code under review whole. Never sample it, and never let a search stand in for reading it: partial reading causes invented findings. Files over 2000 lines need several reads.
-- Read `docs/ENGINEERING.md` first. Search `docs/DECISIONS.md` by crate and topic before reporting a choice that may be deliberate: a recorded decision is a finding only if it causes a real failure. Do not report what `docs/ROADMAP.md` already lists as open.
-- Do not read earlier audits, or other chunks' findings. Reviews stay independent.
-- Do not run the full gate. Run focused tests when they confirm a suspicion.
-- Testing on Linux, real installers and real updates is done by hand after the fixes, and is not part of the audit.
-
-## Scope
-
-Name the scope in the request. Without one, ask.
-
-| Scope       | Covers                                                                                                                                                                                                                  |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `desktop`   | `crates/`, `scripts/`, `.github/`, `config/`, `.githooks/`, `.cargo/config.toml`, and the root `Cargo.toml`, `clippy.toml`, `deny.toml` and `rust-toolchain.toml`. Input arriving through `crates/bridge` is untrusted. |
-| `rust`      | `crates/`, chunk by chunk (see above).                                                                                                                                                                                  |
-| `extension` | `extension` and `packages/`.                                                                                                                                                                                            |
-
-Left out everywhere: generated code, data snapshots, binary files and standard licence texts.
-
-## Results
-
-Everything is in the run's folder. Commit after every finished row of `## Progress`, so that hitting a limit loses at most the unit in progress.
-
-- `CHUNK-PLAN.md`: the run's plan and state:
-  - the branch, and the commit the plan was made from
-  - the dependency graph
-  - every chunk with its job, risk, why it sits where it does in the order, its files and its line count
-  - `## Progress`: one row per unit of every stage (each tool, fault test, chunk, flow, UI window, batch), each `pending`, `in progress` or `done`
-  - `## Approvals`: the chunk plan, the pilot and the fix order
-  - `## Bar corrections`: anything the person corrected, which every worker reads
-- `FEATURES.md`: the feature map.
-- `tools.md` and `fault-tests.md`: what the tool runs and fault tests showed.
-- `chunks/NN.md` and `contracts/NN.md`: a chunk's review and its contract.
-- `cross/<flow>.md`: a cross-module review.
-- `ui.md`: the list of UI states and their review. Screenshots go in `%TEMP%\wirecatch-audit\<run>\`, outside the repo.
-- `GROUPS.md`: findings grouped by related cause, with each batch's findings.
-- `verdicts/<batch>.md`: each batch's verdicts.
-- `proofs/<id>.patch`: a failing test or reproduction against the recorded commit, with one line on how to run it and the output it gave.
-- `AUDIT-LOG.md`: the final ordered list.
-- `WORK-LIST.md`: the fix items grouped into pull requests, in the order to work them.
-
-## Stage 0: Prepare
-
-### Plan the chunks
-
-Do this right before the review, because the code changes between audits. This file never holds a graph or a chunk list.
-
-A chunk is a set of files that do one job together, and its place in the order is a judgement about what is most worth reviewing next. A script may supply facts, such as the dependency graph and line counts, and check that every file is assigned. It does not decide the groups or the order.
-
-1. **Generate the dependency graph** fresh from `cargo metadata --no-deps --format-version 1`. It shows what relies on what. It is an input, not a route to walk.
-2. **Understand each crate before dividing it.** Read its `lib.rs` or `main.rs`, its module tree, its public API and the decisions that mention it. Work out what each module is responsible for, which modules share state, and which flows run through several of them.
-3. **Group by responsibility.** Keep together the modules that serve one job or one flow, such as resume and the code it depends on to write to disk. Each test goes with the code it exercises, judged by what it tests rather than by its file name.
-4. **Treat size as a limit, not a target.** A chunk must fit one reader, about 8,000 lines or 300 KB at most. Adjust this after the pilot and record the change. Split a larger group only at a natural seam, where the two parts have a small, clear interface. A small chunk is fine; do not merge unrelated crates just because each is small.
-5. **Decide the order by value.** Start where a defect would hurt most and where review is most likely to find one: code with real logic that a lot depends on. Move code with little logic to the end even when the graph puts it first; a crate of mostly type definitions gives a poor return as a starting point. Among chunks of similar value, review what others depend on first, so its contract is ready for them.
-6. **Assign every file in scope to exactly one chunk.**
-7. **List the rest of the work** in `## Progress`.
-8. **Show the plan and wait.** Record the approval before any review starts.
-
-If anything about the order or grouping is unclear, ask rather than guess.
-
-For a repeat audit, review only the chunks whose files changed since the commit recorded in the last audit's chunk plan.
-
-### Map the features
-
-List what the product does, from the code, `README.md`, `docs/ROADMAP.md` and `docs/DECISIONS.md`. For core features only (such as segmented downloads, resume, queues, scheduling, media capture and failure handling), note how established download managers handle the same thing, searching the internet where needed. Keep this short: it must not use up the limit the review needs. Reviewers use this to judge how a feature should work; a difference from other apps is not a finding by itself.
-
-### Run the tools and fault tests
-
-These come before the reviews, because reading code finds logic errors well but rarely finds races, hangs and corruption after a crash. Failures tell reviewers where to look. They cost machine time more than usage limit. Nothing is installed into the repo, and all output goes outside it.
-
-| Looking for                          | Tool                                                     | How                                                                                                                               |
-| ------------------------------------ | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Untested code                        | `cargo llvm-cov`                                         | `--workspace --no-fail-fast --json --summary-only`                                                                                |
-| Tests that cannot fail               | `cargo-mutants` (`cargo install cargo-mutants --locked`) | Only named high-risk files with `--file`, plus `--timeout`, a low `--jobs`, `--output` outside the repo and `--iterate` to resume |
-| Duplicate code                       | `jscpd` (`npx --yes jscpd@4`)                            | Rust and JavaScript                                                                                                               |
-| Unused TypeScript, `extension` scope | `knip`                                                   |                                                                                                                                   |
-
-A mutation run can last days, so it gets a time cap, 2 hours unless the person says otherwise. Record in `tools.md` what did not run. Tool results are leads: the reviewer of that code decides whether they are findings.
-
-Then test the real downloader against a local server that injects faults: dropped connections, no range support, wrong sizes, a file changing mid-download, a full disk, files over 4 GB, and a killed process followed by a resume. Compare each finished file's checksum with the original.
-
-- **First list which faults existing tests already prove** (`crates/engine/tests`, `crates/core/tests`), and write only the rest.
-- **Targets:** the CLI for the engine, `Manager` in `crates/core` for resume at the download-list level. The CLI does not reach `core` or `store`.
-- **Server:** the server in `crates/test-support` holds the whole body in memory and cannot change it mid-download. Large files and changing bodies need a small server that generates bytes from the offset, built in a temporary worktree.
-- **Full disk:** only on a small dedicated volume the person provides, otherwise record it as untested. Never fill a real disk.
-- **Results:** each failure is a finding `F-n` in `fault-tests.md`, in the format below. Each new fault test is saved in `proofs/`; the fixing work turns them into permanent regression tests.
-
-## Stage 1: Review
-
-### Chunks
-
-Start with a pilot: review one high-risk chunk, then stop so the person can read its findings, correct the bar and see what a chunk costs in usage. Record the approval and any corrections. Continue only after that.
-
-Give each chunk to its own worker, in the plan's order. The worker reads `FEATURES.md`, `tools.md`, `fault-tests.md` and the `contracts/` of chunks already reviewed. It opens code outside its chunk only when a finding depends on it. It reads up to 10 files in parallel per message to save requests. After each batch, it updates `chunks/NN.md` with new findings and finished files. If that file already exists, it resumes from it.
-
-Look for:
-
-- **Bugs and wrong implementations:** behaviour that differs from what the code, its docs or the relevant spec promise.
-- **Broken features:** stubs, settings nothing reads, buttons or commands that do nothing or only partly work.
-- **Inefficient code** with a real cost in time, memory or disk.
-- **Duplicate logic and code that breaks DRY**, mainly within an area, since areas were built as separate tracks.
-- **Dead code, and code that adds lines without doing anything.**
-- **Fake tests:** tests that cannot fail, assert only their own mocks, or do not cover what their name claims.
-- **Design faults, including SOLID violations,** only with a concrete cost, such as a change that must be made in several places, or copies that have drifted apart.
-
-Pay special attention to what hurts a download manager most: file corruption, lost progress, resume, partial writes, cancellation, races, hangs, leaks, unbounded memory, panics on outside input, path traversal, overflow on large files, and error paths.
-
-Not findings: style preferences, speculative hardening, "could be cleaner".
-
-`contracts/NN.md`: at most one page on the public API, guarantees and invariants other chunks rely on, as the code really behaves.
-
-`chunks/NN.md`:
-
-```markdown
-# Chunk NN: <scope>
-
-## Files read
-
-<paths, one per line>
-
-## Findings
-
-### NN-1 [P0|P1|P2|P3] <one-line title>
-
-- Where: `path`, and the function or type (no line numbers: they go wrong as fixes land)
-- Category: bug | broken feature | wrong implementation | inefficiency | duplicate | dead code | no-op code | fake test | design
-- Failure: the exact input or state, then the wrong result or cost
-- Evidence: the code facts that prove it, and any test run
-- Confidence: certain | likely
-
-## Suggestions
-
-### NN-S1 <one-line title>
-
-- Today: how it works now
-- Better: what would improve it, and how established download managers do it
-- Value: what a person gains
-```
-
-| Severity | Meaning                                                                                |
-| -------- | -------------------------------------------------------------------------------------- |
-| P0       | Data loss, file corruption or a security hole                                          |
-| P1       | Broken feature, crash, hang or failed recovery                                         |
-| P2       | Wrong implementation, or inefficiency with a measurable cost                           |
-| P3       | Duplicate or dead code, no-op code, fake tests, or a design fault with a concrete cost |
-
-### Cross-module flows
-
-After the chunks, review what no single chunk can see. Each flow is one unit with its own file, `cross/<flow>.md`, finding IDs `X<flow>-n` and the same size limit as a chunk; split a flow that is too large.
-
-- **Full paths:** a request from its entry point through to the file on disk, for normal downloads, media downloads and app updates.
-- **Feature behaviour:** trace each feature in `FEATURES.md` from its button or command to the code that does the work, and confirm it works.
-- **Failure and recovery:** crash and resume, shutdown, concurrency, database migrations.
-- **Security:** bridge and pipe input, path handling, update signatures, add-on unpacking.
-- **Repeated logic** across crates, starting from the `jscpd` results.
-- **Second review:** resume and disk writes again, each by a new worker looking only at how they fail, because a single pass misses things.
-
-### UI
-
-UI code is reviewed in its chunks like any other code, including for bugs. How the UI looks and behaves needs the running app.
-
-List every window and flow in `ui.md`, including those that appear only in certain states: the download pop-up, failure notifications, dialogs, empty, running and error states, in both themes. Mark each done as it is analysed, in small batches. Study each screenshot for broken layout, wrong states, unclear wording and UI or UX improvements. Broken behaviour is a finding `U-n`; an improvement is a suggestion `U-Sn`.
-
-Driving the app without taking the person's mouse or keyboard:
-
-- **Start:** `cargo build -p wirecatch-desktop --profile ui`, then run `target/ui/wirecatch-app.exe` with `WIRECATCH_DATA_DIR` set to a scratch folder.
-- **See and click:** capture windows with `PrintWindow` (flag 2), and send input with `PostMessage` (`WM_MOUSEMOVE`, `WM_LBUTTONDOWN` and `WM_LBUTTONUP`, `WM_CHAR`, `WM_KEYDOWN`) at the capture's coordinates.
-- **Downloads from a browser:** the app's pipe is `\\.\pipe\wirecatch-app-dev-*`, taking a 4-byte little-endian length and JSON. It must be opened at the Identification impersonation level: .NET `NamedPipeClientStream` can, Node cannot. Send a hello first, then `add_download`.
-- **The bridge:** a plain `wirecatch-bridge`, even a debug build, reaches the person's installed app and opens windows there. To reach the dev app, build it with `--features test-overrides` and set `WIRECATCH_BRIDGE_TEST_ENDPOINT` to the dev pipe, whose key is in `%LOCALAPPDATA%\Wirecatch Dev\endpoint-key`.
-- **Local links:** links to the person's own network are refused, so a local test server also needs a local `page_url`.
-- **Files:** downloads go to the real Downloads folder. Use a unique name and delete them afterwards.
-- **Update banner:** it needs a temporary seed of `Stage::Available` in `app_update::start`. Build that in a temporary worktree, or record it as untested.
-- **Stopping:** stop test processes by command line or path, never by start time.
-
-## Stage 2: Validate
-
-Validate in batches of related findings, not one agent per finding. Related findings share code, so one read covers them all, which costs less and shows connections a single-finding check cannot.
-
-1. **Read all the findings together.** Read only the findings and suggestions in `chunks/`, `cross/`, `ui.md` and `fault-tests.md`. They are small next to the code, so this is cheap.
-2. **Find related causes.** Issues in different modules may share one main cause. Group them by cause, then by shared flow or area. A finding with no relation joins a batch for its area. A batch's code must fit one reader, within the chunk size limit. Write the groups to `GROUPS.md` and add a `## Progress` row per batch.
-3. **Validate batch by batch.** Each batch goes to one worker that found none of its findings. It reads the code the batch shares, tries to disprove each finding on its own merits, and writes a verdict for each in `verdicts/<batch>.md` (one file per batch, so validators running together never edit the same file): `- <id>: confirmed | disproved | downgraded to Pn, <reason>`. It records whether the group really shares a cause, splits it if not, and reports other places the same cause appears.
-4. **Check new findings too.** A place reported in step 3 is a new finding `B<batch>-n`. The next batch's worker, or a small final batch, validates it, never the agent that reported it.
-5. **Prove the serious ones.** P0 and P1 findings need a failing test or a reproduction in `proofs/` where one is possible.
-
-Disproved findings do not reach the audit log.
-
-## Stage 3: Organize
-
-Turn the valid findings into one exact fix order. This is a stage of its own because a good order saves a lot of work, and it is cheap: it reads `GROUPS.md`, `proofs/` and little code.
-
-1. **Make fix items.** One item is one change: findings of one cause, or findings too closely coupled to fix apart, become a single item.
-2. **Assess each item:** highest severity, findings it resolves, effort (small, medium or large), what it blocks, what blocks it, and what it touches.
-3. **Put them in order,** applying these rules in turn:
-   1. An item comes after whatever blocks it, whatever its severity.
-   2. A P0 comes before everything else it does not depend on.
-   3. A change that reshapes shared code comes before the fixes inside that code, so nothing is fixed twice. Merging duplicates comes before fixing a bug in them.
-   4. Next comes value: higher severity first, then more findings resolved, then more items unblocked.
-   5. Effort settles what remains: among items of similar value, the smaller goes first. An easy fix does not jump above a more severe one, except where it clears the way.
-4. **Add a check where it pays.** Where a lint or gate check could catch that kind of bug automatically, name it on the item, so the kind cannot come back.
-5. **Write `AUDIT-LOG.md`:**
-   - the fix order as a numbered table: number, item, finding IDs, severity, effort, why it sits here in one line, proof, status
-   - under each item, its findings: ID, verdict, one line on the failure, and the file holding the full text
-   - the suggestions, apart from the fix order; include one only if it clearly helps the person using the app, not because another app differs
-   - the chunks found clean, the files read, and what could not be tested, stated as untested rather than as passing
-6. **Group the items into `WORK-LIST.md`.** Group by judgement from what each item really touches, not by a script or by item number.
-   - A pull request has one clear scope and one title in `type(scope): what it does` form, at most 50 characters counting type and scope: one idea, no "and", everyday words, nothing personal, no audit IDs.
-   - Each P0 and P1 item is its own pull request, unless two are truly one change; say why if they are merged.
-   - P2 and P3 items group only when they touch the same code or the same behaviour, so a fix is cheaper together. P3 test, dead-code and wording cleanups may group by area. Unrelated items never group just to cut the count, a large risky item never sits with unrelated small cleanups, and a group stays a size one reviewer can review.
-   - A pull request comes after any that holds a blocker of its items: P0 and P1 first in the log's order, then by the log's order of the group's highest item. Where a whole pull request sits noticeably away from the log's order, say why in a few words.
-   - The file starts with how to use it, a table of every pull request, and the lanes that touch separate code and can run side by side. Each pull request then has a section: branch, items with severity, effort, why they belong together, real dependencies, what it touches, proofs to start from, checks sized to the change, and status.
-7. **Show the order and wait.** The person may move items. Record the approval. Suggestions get no severity and no place in the order until the person accepts one, one by one.
-8. **Finish.** Add the fix items to `docs/ROADMAP.md`, update any docs the audit affects, and run `node scripts/gate.mjs text docs commits`; CI runs the other checks on the pull request.
-
-## After the audit: fixing
-
-Fixes work from `WORK-LIST.md`: take the first open pull request whose dependencies are merged, make its branch from main and start from its proof.
-
-- **Status** of an item is `open`, `fixed` or `won't fix (reason)`. In the pull request that finishes an item, mark it in `AUDIT-LOG.md` and in `docs/ROADMAP.md`, and mark the pull request `merged` in `WORK-LIST.md`. Items fixed together are marked together.
-- **An item fixed only in part stays open,** with what is left written under it and in `WORK-LIST.md`. A fault found while fixing, and not fixed in that pull request, becomes a new item.
-- **Merging several pull requests at once:** compile them combined with main first, since two that each pass alone can still break main together.
-- **Before starting a pull request,** check that each of its items still applies, since an earlier fix may have resolved or changed it. If one does not, mark it in the log rather than fixing it.
-- **No new audit starts** until every item is fixed or marked won't fix.
+# Wirecatch code audit
+
+Start here for the whole repository. The deliverable from each review is a decision about a real behaviour: a small fix with evidence, a justified simplification, or a record of why nothing should change. This is not a list of suspected bugs.
+
+**Planning baseline:** `main` at `ac77068bdbb654506dfb60887928bf4a568bc3d1`. The full tree, the 25 crate manifests, the root and workspace package manifests, application entry points, representative implementations, tests and build workflows were inspected for this map. This was a source survey, not a test run, performance measurement or line-by-line audit. None of the new chunks starts as complete. Keep [older runs](runs/) and the [older Rust ordering](rust-audit-order.md) as history, not as the work queue. Do not revive, accept or reject an old finding without evidence from the current code.
+
+## Where a change travels
+
+- **Browser to file:** `extension/src/entrypoints/background.ts` registers capture; the hub decides browser vs app; the native client, bridge and IPC carry versioned frames to the server. The server calls the manager. The manager chooses placement and schedules the engine, which negotiates the response and writes the file. This crosses processes: Cargo imports alone miss several links.
+- **State across a restart:** `core/src/manager/settle.rs` chooses and saves a destination after the first server answer; the engine owns part files and resume state; records and store own saved application state; manager restore rebuilds it. A clean UI does not prove that the right file resumes.
+- **Media:** the extension can report a page or stream; core chooses a job; media and streams select tracks or run tools. Media formats are shared with saved records. Core owns placement and the job shown to the user; the worker process and browser do not.
+- **What the user sees:** desktop is a Rust GPUI app, not the Svelte app. It uses core and shell as well as lower-level types. Shell starts the manager and wires up native windows, notifications and OS integration. The extension is WXT/Svelte and consumes the protocol, product, units and UI packages.
+- **What actually ships:** `config/product.toml` feeds generated identity; Rust protocol types feed TypeScript types and validators. `scripts/gate.mjs`, CI, package builders and the release workflow serve different purposes. A green Rust unit test does not check the extension package or installer.
+
+Paths below are relative to the repo; Rust crate names abbreviate `crates/<name>`. Consult the actual Cargo, JS and feature manifests before changing a boundary. Production dependencies, dev/test fixtures and runtime message edges are different. In particular, `test-support` uses protocol, consumers use it in tests, and the e2e harness runs a real bridge and manager with a **scripted** extension. It is not the browser UI test.
+
+## Work queue
+
+**Start with W01.** A round trip through the generated contract is narrow enough to finish and gives later browser/IPC work a stable compatibility check. IDs below are the recommended order to land work. “After” means a review prerequisite, not every compile dependency. A dash means the chunk can be assessed independently on the existing baseline. A slash in the scope separates related areas, not separate deliverables.
+
+For every row, follow one normal path and the failure or interruption that matters most. The proof column names what to examine or demonstrate, not a claim that any case currently fails. Use the adjacent tests first. If a row requires two unrelated fixes or cannot fit one review, split it **before editing**, naming each new owner and proof. W08a, W08b and W08c are already separate assignments, not three tasks for one worker. One worker owns a chunk; one PR owns one cohesive problem.
+
+| ID | After | Primary ownership and boundary | Evidence to leave |
+|---|---|---|---|
+| W01 | - | **Browser wire compatibility.** Protocol frame, version, wire and exported types; released v1 surface; `packages/protocol/scripts` and generated surface. Follow hello, a request and its result. Domain values belong to their behaviour rows. | Compare released and current shapes; regenerate in a clean tree; check representative TS validation and Rust wire tests together. |
+| W02 | - | **Product identity and workspace wiring.** Product config/templates, `scripts/product`, Rust/TS product outputs, workspace membership, shared toolchain and lockfile policy. | Trace one browser-host name and one installer name from source to consumers. Generation produces no unexplained diff. |
+| W03 | W01, W02 | **Local connection and reconnect.** IPC endpoints and frame I/O, bridge startup/relay, server connection lifecycle, extension native client/port/version handling. Installation and registration belong to W26. | Trace matching response IDs through a normal capture and a disconnect/reconnect; verify cleanup and endpoint ownership on supported platforms. |
+| W04 | W01 | **Saved record compatibility.** Records incl. persisted media formats; SQLite store, writes, recovery and samples. Keep persisted shapes separate from UI preferences. | Load existing samples; round-trip a record and a queued write. Trace shutdown/reopen and what the caller sees if a write cannot persist. |
+| W05 | - | **File destination and safe finalization.** Engine naming, target, storage, file work, writing and final rename; files helpers. Include only the narrow manager name/settle/relocate call sites for the same contract. | Temp-folder tests: distinct contents with colliding names, interrupted/failed finalization, and a retry that cannot overwrite unrelated contents. Compare Windows/Unix semantics. |
+| W06 | W05 | **Direct transfer ownership.** Engine download, task/worker, segment selection, checkpoint, persisted engine state and abandon paths. Own progress values at the engine boundary; manager state comes later. | Direct transfer with one and multiple ranges; interrupt and resume, compare bytes and final artifact count. Measure hot-path changes with the repo's local benchmark. |
+| W07 | W06 | **Transport and pacing.** Engine request/fetch/receive/transport, HTTP family, FTP, proxy/SOCKS, retry/limits, guard and public options. Separate an optional transport if it needs a different fixture or cannot be validated on the same runner. | Use the CLI/local protocol fixtures; verify a known response, retry budget, cancellation, and what “unsupported” means when a feature is disabled. No public download targets. |
+| W08a | W01 | **Pure queue policy.** `crates/queues` owns scheduling windows, queue limits and matching a download to a queue. Read the manager caller; changing when it invokes the policy belongs to W10. | At a schedule boundary, show which of two waiting downloads is eligible under a queue limit. Check the decision before and after the boundary using a fixed clock. |
+| W08b | W01 | **Site and cookie decisions.** `crates/sites`, protocol host helpers and the hand-written TS host/video-site mirrors and shared cases. This is host classification and scope, not queue selection or browser session cleanup. | Compare decisions on the same synthetic parent-domain and subdomain fixtures in Rust and TS; trace one classification to a browser caller. |
+| W08c | W01, W04 | **Settings persistence.** `crates/settings` file, defaults, path/proxy values and their protocol/extension preference representations. Queue and site rules are consumed here, not re-audited. | Import, change and export a representative preference; reopen and compare the intended value and effective default. Use the current queue/site contracts unless one changes. |
+| W09 | W04, W05, W06 | **Manager restart and download lifecycle.** Manager state/startup/restore, downloads/run, placement, terminal outcomes and deletion; store is a consumer contract, not a second store review. | Existing manager restart, lifecycle and fault fixtures: pause or interrupt, reopen, resume and finish once on the same path. A missing record/file must have a defined outcome. |
+| W10 | W07, W08a, W08c, W09; W08b for suffix refresh | **Applying policy to active work.** Manager scheduling, queues, batches, preferences, proxy, options, speed, ticker and suffix-list refresh. | A rule or limit changes while two jobs compete; show the transition, persistence and bounded work per progress update. Do not rewrite the pure queue or site rules here. |
+| W11 | W01, W03, W08b; W08c if the preference contract changes | **Browser capture decisions.** Extension background capture/register, browser adapters, hub capture/duplicates/recovery, cookies, site access, private-session boundaries, manager capture/arrival/handover. | Trace a supported capture and a deliberately browser-kept download. Confirm only one owner finishes each; inspect private-state cleanup using synthetic inputs. |
+| W12 | W03, W11 | **Page reads and browser-mediated retrieval.** Protocol page reads, extension page reads, manager page readings/browser/sign-in and session hooks, server handling for this feature. | A response returns to the initiating request/connection; cancellation or tab closure clears waiting state. Use local fixtures; no real sessions or cookies. |
+| W13 | W01, W02 | **Errors, logs and diagnostics.** Messages, Rust logging, protocol secret classifications, extension diagnostic export and hand-written TS counterparts. Own explanations and redaction, not underlying retry policy. | Compare one failure from source to user-facing text; check shared synthetic redaction fixtures in both languages and private-session export behaviour. |
+| W14 | W05, W07 | **Stream description and output choice.** HLS/DASH parsing, stream model/selection/plan, track IDs, codec/container decisions and media choice. W04 owns serialized format compatibility. | Local manifest with separate video/audio and a single-track case; confirm selected IDs, file extension and tool requirement. For parser performance use existing size/work fixtures. |
+| W15 | W06, W07, W14 | **Stream execution and child processes.** Stream download/join, crypto, ffmpeg/process lifecycle, working directory. | From a local manifest to one output; cancellation mid-segment or tool exit leaves recoverable state and no orphan. Compare fixtures across OS when process handling changes. |
+| W16 | W02, W05, W07 | **Installing and updating media tools.** Add-ons manifest, archive/signature and manager add-on installation/update. Do not publish or fetch production signing material. | Controlled archive and synthetic/fixture metadata: accepted release, rejected artifact, interrupted replacement; previously usable version stays identifiable. |
+| W17 | W04, W12, W14, W15, W16 | **Page media and manager orchestration.** Media yt-dlp, PhantomJS compatibility shim, ffmpeg/convert/merge and output, manager media/media_run, assets/test doubles. W15 owns common stream execution. | Follow one page choice through job creation, optional tool handling, cancellation/restart and saved result. Use fake media tools. Split tool adapter vs manager transaction if both need changes. |
+| W18 | W01, W11, W12, W17 | **Browser media discovery.** Content entrypoint, extension media detection/registry/lifecycle/button, hub media sender. UI presentation of the chosen item is W20. | Existing browser and Vitest fixtures: one available media choice on page change, a stale choice disappears, and selection reaches the correct manager job. |
+| W19 | W01 | **Browser UI foundations.** Shared `packages/ui` primitives, tokens, motion, live regions and focus; `packages/units` formatting. | Keyboard operation, label/status announcement, disabled reason, reduced motion and representative long value. Check a real consuming surface, not just a component snapshot. |
+| W20 | W03, W11, W18, W19 | **Popup, notices and recovery.** Extension popup/options, preview, notice-frame and hub alert/popup connections; native status shown to the person. | Playwright layout/notices and component tests: focus after item removal, actionable disconnected state, narrow popup and long/localized text. Distinguish Chromium/Firefox behaviour from preview output. |
+| W21 | W03, W09, W10, W13 | **Native application lifetime.** Shell startup, single instance, OS launch/elevation, tray, notifications and quit; desktop lifecycle, closing and backend handoff. | Second launch while manager is opening; closing window vs quitting; observe tray/notice outcome without duplicate work. Exercise available platform-specific paths, name unavailable ones. |
+| W22 | W09, W10, W21 | **Desktop library and navigation.** GPUI main window's list/rows, refresh, sorting/selection, commands, sidebar, drag, palette; shared layout/theme primitives chiefly used here. | Keyboard and mouse select the same download after a progress update or reorder; large-list interaction does not refresh unrelated rows. |
+| W23 | W08a, W08c, W10, W21, W22 | **Desktop settings and queue editing.** Main-window settings, queue editor/rules, backup/proxy dialogs, cancel/leave flows and corresponding field primitives. | Edit, cancel, reopen, apply; prove stale form state does not overwrite a change. Check focus and accessible names for the controls actually changed. |
+| W24 | W09, W17, W21, W22 | **Desktop download interactions.** Add dialog, download windows and media forms, details, file actions and completion affordances. | From add to pause/resume or a media format choice to completion; identify the next action on a failed file operation. Distinguish native desktop evidence from browser screenshots. |
+| W25 | W02, W05, W09, W16, W21 | **Application update lifecycle.** Updates crate, manager app update, shell AppImage/update handoff and desktop status. Media add-on updates are W16. | Use fixture release/installer metadata; select the correct platform artifact, handle cancellation and restart. Do not install a real update or publish a release. |
+| W26 | W02, W03, W20, W21, W25 | **Install, register, package.** Bridge host registration, desktop packaging/build scripts, extension manifests/build/signing, Linux scripts and release assembly. | Trace expected binaries/host manifest through Chromium/Firefox and Windows/Linux packaging. Confirm test overrides are absent in production artifacts; use local package checks or past CI evidence clearly labeled. |
+| W27 | W02, W07, W13, W19, W26 | **Developer and test plumbing.** Test-support fixture lifecycle, workspace gate and lint packages, hooks, CI/audit/outdated workflows, patches/backports, licenses and notices. Domain tests stay with their feature owners. | Match gate groups to the jobs that actually run; trace a generated artifact and a patched dependency from input to check. Confirm flaky or skipped checks from evidence, not suspicion. |
+| W28 | W01-W27, including W08a-c | **Journey close-out.** CLI entry point and fault tests, e2e harness, release-facing docs, and unassigned hand-written sources. | Compare browser capture to a local file, restart/resume, media selection, and UI failure recovery across boundaries. Report residual gaps by platform/feature; reconcile the path ledger against the final tree. |
+
+Rows reserve behaviour, not entire shared files. For example W01 owns frame compatibility in protocol, W12 owns page-read behaviour supported by those frames, and W13 owns redaction; a change to the same enum still needs its other consumers checked. Nested module tests and samples usually follow the behaviour under test. Generated output is verified from its generator, not reviewed as a second implementation. Associate tracked data, platform assets, documentation, test fixtures and programs with their producing or consuming row; do not count third-party snapshot contents as hand-written application code.
+
+## Running a chunk
+
+1. **Freeze the brief.** Record base SHA, one observable outcome, exact owned paths/symbols, consumers to read but not edit, a representative test/fixture, and the exclusions. Compare the current tree to the planning SHA before each batch. Assign new/moved paths to one owner. Record shared files/symbols as reservations. Expand ownership only with lead agreement. If one worker cannot explain the full flow or a change needs two unrelated success criteria, split at the seam; do not scatter unfinished fixes across workers.
+2. **Audit before fixing.** Walk the actual entry point through persistence/UI/OS as appropriate. Separate confirmed behaviour, plausible but unproved concerns, and intentional decisions. For a bug, record observed vs expected, source location and smallest failing test or ordinary-use observation. For performance, record fixture, metric, platform and before/after under the same conditions. For UX, name the user action, what feedback/focus changed and the visible result. For cleanup, show which branch, duplication or obligation disappears without changing behaviour. No speculative guard, dependency, abstraction or new test solely to increase counts. When proof is blocked, say what would settle it; do not claim a pass.
+3. **Reconcile.** One implementer owns the patch and focused checks. A separate reviewer inspects it and the callers. The implementer accepts, narrows or rebuts each comment with evidence; the reviewer rechecks. The lead resolves disagreement or defers an unproved issue with an owner. After agreement, a fresh final reviewer inspects the actual revision for blind spots. Re-review and retest any resulting code changes. The plan itself receives a different pass: one independent plan reviewer and one independent validator reconcile their findings before the lead publishes it.
+4. **Land.** Use [the engineering standard](../ENGINEERING.md), especially sections 7, 9 and 10. One cohesive problem, one commit per PR; fold review fixes into that commit. Run the relevant local lint/tests and applicable platform/feature checks. For example `cargo test -p wirecatch-store --test samples`, `cargo test -p wirecatch-e2e` or `pnpm --filter @wirecatch/extension test` exercises different boundaries. For a transfer hot path, compare `cargo run --release -p wirecatch-engine --example bench_local` before and after. A release tag, production notification, credentials, live download or real customer data are not test fixtures. Before merging code, require all applicable CI jobs to pass on the exact final code-bearing revision, even if branch protection does not require them. Failed, cancelled or unexpectedly skipped jobs are not a pass. If that revision is green and later review changes only inert prose or comments, record its green SHA and compare its full diff to the final head. Skip repeating optional code CI only if that diff cannot change behaviour, tests or build inputs. Doctests, lint or coverage directives, macro-consumed docstrings, generators, config and CI changes do not qualify. If unsure, or if any code changed, require green applicable CI on the new head. For that verified prose-only follow-up or a genuinely docs-only PR, run the repo's `text`, `commits` and `docs` groups on the final head; optional CI need not delay merge. Always satisfy final-head merge protections and squash-merge without bypasses.
+5. **Keep only one chunk landing.** While its PR is in CI, start at most one other ready chunk if prerequisites are on main and neither owned paths, generators/outputs, fixtures nor runtime contracts overlap. For example W02 can collect its identity trace during W01 CI if no shared product/protocol output or manifest is being changed. Otherwise allow read-only reconnaissance only. Rebase the waiting patch after the earlier merge and repeat affected review/checks on the new head. A quota stop leaves at most one extra bounded piece of work, not a dozen half-finished reviews.
+
+## Handoff and completion
+
+Keep one compact ledger under `docs/audit/runs/` for this pass, separate from historical runs. Columns: ID or split ID, state, scope/base SHA, owned paths and withheld shared seams, evidence and unresolved decisions, final review/head SHA, PR and merge SHA, next owner/action. At kickoff populate rows as **unstarted**. States: unstarted, inspecting, in review, waiting for CI, merged, verified/no change, or blocked. Only mark a fix complete after confirming its merge on main. A no-change chunk needs the checked revision, paths, evidence and independent review; do not open an empty PR. Group ledger-only changes rather than manufacturing a product diff. At restart, check main, open PRs and the last CI result before repeating any work.
+
+A completed pass accounts for every hand-written production path, names the tests or fixtures that establish each user-visible contract, and lists rather than hides untested operating systems, optional features or real-browser behaviours. A revised plan or a green CI run alone is not a completed product audit.
