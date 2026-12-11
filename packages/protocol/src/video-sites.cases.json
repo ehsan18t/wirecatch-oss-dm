@@ -61,6 +61,10 @@
       "name": "SoundCloud"
     },
     {
+      "url": "https://soundcloud.com/searchlights/first-track",
+      "name": "SoundCloud"
+    },
+    {
       "url": "https://kick.com/someone/clips/clip_01ABC",
       "name": "Kick"
     },
@@ -354,6 +358,7 @@
     "https://www.youtube.com/results?search_query=x",
     "https://vimeo.com/",
     "https://x.com/home",
+    "https://soundcloud.com/search/sounds?q=piano",
     "https://www.pornhub.com/video/search?search=x",
     "https://vk.com/feed",
     "https://www.zhihu.com/question/123",
