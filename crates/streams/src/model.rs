@@ -66,6 +66,19 @@ struct Listed<'a> {
 }
 
 impl StreamInfo {
+    /// The separate audio track chosen automatically for a video id, or for audio alone when no video is requested.
+    #[must_use]
+    pub fn automatic_audio_id(&self, video: Option<&str>) -> Option<&str> {
+        let Some(video) = video else {
+            return self.auto.audio_alone.as_deref();
+        };
+        self.auto
+            .audio_with
+            .iter()
+            .find(|(v, _)| v == video)
+            .and_then(|(_, a)| a.as_deref())
+    }
+
     /// The extension [`download`](crate::download) will most likely give the
     /// saved file for these choices, with or without ffmpeg, so the caller can
     /// name the output right from the start: `mp4` or `mkv` (`m4a` or `mka` for
@@ -83,16 +96,10 @@ impl StreamInfo {
             Choice::Track(id) => Some(id.as_str()),
             Choice::Auto => self.auto.video.as_deref(),
         };
-        let audio_id = match (audio, video_id) {
-            (Choice::Skip, _) => None,
-            (Choice::Track(id), _) => Some(id.as_str()),
-            (Choice::Auto, Some(video)) => self
-                .auto
-                .audio_with
-                .iter()
-                .find(|(v, _)| v == video)
-                .and_then(|(_, a)| a.as_deref()),
-            (Choice::Auto, None) => self.auto.audio_alone.as_deref(),
+        let audio_id = match audio {
+            Choice::Skip => None,
+            Choice::Track(id) => Some(id.as_str()),
+            Choice::Auto => self.automatic_audio_id(video_id),
         };
         let video = video_id.and_then(|id| self.listed(id));
         let audio = audio_id.and_then(|id| self.listed(id));
