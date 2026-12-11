@@ -15,9 +15,29 @@ test('the package globs are read, quoted or not, as folders of packages or singl
   ]);
 });
 
+test('comments cannot hide later packages or add package entries of their own', () => {
+  const manifest = [
+    'packages: # workspace members',
+    '  # - not-a-package',
+    '  - extension # main app - not-a-package',
+    '# Shared libraries',
+    "  - 'packages/*'",
+    'catalog:',
+    '  tool: 1',
+  ].join('\r\n');
+  assert.deepEqual(workspaceGlobs(manifest, Refused), [
+    { folder: 'extension', nested: false },
+    { folder: 'packages', nested: true },
+  ]);
+});
+
 test('a manifest it cannot read is refused with the error asked for', () => {
   assert.throws(() => workspaceGlobs('other: 1\n', Refused), Refused);
   assert.throws(() => workspaceGlobs('packages:\n  - packages/**\n', Refused), Refused);
+  assert.throws(
+    () => workspaceGlobs('packages:\n  - extension\n  - "unfinished\n', Refused),
+    Refused,
+  );
 });
 
 test('a single package is its own folder, and a nested glob gives each folder in it', () => {
