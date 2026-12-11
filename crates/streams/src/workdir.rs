@@ -176,6 +176,7 @@ impl WorkDir {
             .into_iter()
             .filter(|((track, index), partial)| {
                 partial.size > 0
+                    && partial.source.can_continue()
                     && pieces.get(*track).is_some_and(|n| index < n)
                     && !work.done.contains_key(&(*track, *index))
                     && fs::metadata(work.part_path(*track, *index))

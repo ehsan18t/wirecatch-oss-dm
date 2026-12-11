@@ -672,7 +672,7 @@ impl Position<'_> {
             && self
                 .first
                 .as_ref()
-                .is_some_and(SegmentSource::is_unprovable)
+                .is_some_and(|source| !source.can_continue())
         {
             sink.start_over().await?;
             self.written = 0;
@@ -702,9 +702,11 @@ pub struct SegmentSource {
 }
 
 impl SegmentSource {
-    /// Whether nothing in it could show a later answer to be about another resource.
-    fn is_unprovable(&self) -> bool {
-        self.whole && self.total.is_none() && !self.validators.can_compare()
+    /// Whether a later answer can continue these bytes. A whole response with neither
+    /// a size nor a validator gives a later run nothing to check.
+    #[must_use]
+    pub fn can_continue(&self) -> bool {
+        !self.whole || self.total.is_some() || self.validators.can_compare()
     }
 }
 

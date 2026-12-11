@@ -501,11 +501,18 @@ async fn pause_in_a_segment(
     let mut req = request(server.url("c/index.m3u8"), dir.join("v.ts"));
     req.options.connections = 1;
 
+    pause_after_bytes(&req, (segments[0].len() + CUT_AT) as u64).await?;
+    server.release("c/seg1.ts");
+    Ok((req, segments, dir))
+}
+
+/// Pauses the public download once its held response has delivered `wanted` bytes.
+async fn pause_after_bytes(req: &StreamRequest, wanted: u64) -> TestResult {
     let progress = Arc::new(StreamProgress::default());
     let cancel = CancellationToken::new();
     let task = tokio::spawn(download(req.clone(), progress.clone(), cancel.clone()));
     let deadline = tokio::time::Instant::now() + PATIENCE;
-    while progress.bytes() < (segments[0].len() + CUT_AT) as u64 {
+    while progress.bytes() < wanted {
         assert!(!task.is_finished(), "the download ended early");
         assert!(
             tokio::time::Instant::now() < deadline,
@@ -516,8 +523,7 @@ async fn pause_in_a_segment(
     cancel.cancel();
     let paused = task.await??;
     assert!(matches!(paused, Outcome::Paused { .. }), "{paused:?}");
-    server.release("c/seg1.ts");
-    Ok((req, segments, dir))
+    Ok(())
 }
 
 /// The second segment's requests from `before` on, by the range each asked for.
@@ -593,6 +599,58 @@ async fn a_resumed_segment_uses_one_version_of_the_file() -> TestResult {
         }
         dir.remove()?;
     }
+    Ok(())
+}
+
+/// A whole response without a length or validator cannot continue after a pause.
+#[tokio::test]
+async fn a_segment_that_starts_over_does_not_count_its_old_prefix() -> TestResult {
+    use wirecatch_test_support::http::{Config, TestServer};
+    let origin = TestServer::start(
+        ts_segment(42, 2 * CUT_AT),
+        Config {
+            omit_length: true,
+            ..Config::default()
+        },
+    )
+    .await;
+    let list = FileServer::start().await;
+    list.put_typed(
+        "clip.m3u8",
+        format!(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n{}\n#EXT-X-ENDLIST\n",
+            origin.url("one.ts")
+        ),
+        MPEGURL,
+    );
+    let dir = private_dir("hls-cut-unknown")?;
+    let req = request(list.url("clip.m3u8"), dir.join("clip.ts"));
+    origin.hold_bodies_after(CUT_AT as u64);
+    pause_after_bytes(&req, CUT_AT as u64).await?;
+    origin.release_bodies();
+    origin.wait_until_no_bodies().await;
+
+    let replacement = ts_segment(43, CUT_AT / 2);
+    list.put("replacement.ts", replacement.clone());
+    origin.configure(|config| {
+        config.redirect = Some(("/one.ts".into(), list.url("replacement.ts").to_string()));
+    });
+    let progress = Arc::new(StreamProgress::default());
+    let (path, bytes) = completed(download(req, progress.clone(), CancellationToken::new()).await?);
+    assert_eq!(std::fs::read(path)?, replacement);
+    assert_eq!(
+        progress.bytes(),
+        bytes,
+        "only the bytes in the saved file count"
+    );
+    assert_eq!(
+        list.seen_at("replacement.ts")
+            .iter()
+            .map(wirecatch_test_support::http::Seen::range)
+            .collect::<Vec<_>>(),
+        [None]
+    );
+    dir.remove()?;
     Ok(())
 }
 
