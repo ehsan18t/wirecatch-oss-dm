@@ -838,6 +838,7 @@ impl Manager {
             cleanup: None,
             hold: Hold::Free,
             on_existing: None,
+            replace_granted: false,
             plain_name: None,
             confirmed_name: wanted.confirmed_name,
             next_run: NextRun::Continues,

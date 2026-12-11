@@ -336,6 +336,11 @@ impl Manager {
             (_, Some(Stop::ReadAsVideo)) => answered_page = AnsweredPage::of(entry),
             // Its file is already in the folder: handled below, with the whole state.
             (_, Some(Stop::FileExists | Stop::FileTypeChanged)) => {}
+            (_, Some(Stop::UnconfirmedReplace)) => {
+                entry.row.status = DownloadStatus::Failed;
+                entry.row.error = Some(wirecatch_messages::unconfirmed_replace());
+                entry.replaces = None;
+            }
             // The status stays as it was, so the next start continues it.
             (_, Some(Stop::Shutdown)) => {
                 if entry.row.status == DownloadStatus::Processing {
@@ -506,6 +511,7 @@ pub(super) fn mark_completed(entry: &mut Entry, bytes: u64, now: UnixMillis) {
 
 /// Puts a download in the cancelled state, with nothing kept.
 pub(super) fn mark_cancelled(entry: &mut Entry) {
+    entry.replace_granted = false;
     entry.row.status = DownloadStatus::Cancelled;
     entry.replaces = None;
     entry.row.error = None;
@@ -685,11 +691,12 @@ fn engine_request(
     }
     // Never over a file the person did not choose to replace (D88), which ENG-11's file saved
     // under its name meanwhile would otherwise be.
-    request.if_exists = if entry.on_existing == Some(OnExisting::Replace) {
-        ExistingFile::Replace
-    } else {
-        ExistingFile::Refuse
-    };
+    request.if_exists =
+        if entry.on_existing == Some(OnExisting::Replace) && !entry.has_unconfirmed_replace() {
+            ExistingFile::Replace
+        } else {
+            ExistingFile::Refuse
+        };
     request.data_complete = entry.next_run == NextRun::Finishes;
     request.options = headers::download_options(entry.chosen_by.private_network(), policy.proxy);
     let options = &mut request.options;

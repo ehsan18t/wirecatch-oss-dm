@@ -40,6 +40,10 @@ pub enum NextRun {
 #[serde(default)]
 pub struct Answers {
     pub on_existing: Option<OnExisting>,
+    /// This run was granted Replace; a cancellation withdraws that grant.
+    /// Older records kept the answer even after it was withdrawn.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub replace_granted: bool,
     pub expect: Option<Expectation>,
     /// The name a download cancelled before its name was final left free for others; its next run is judged by it (D96).
     pub plain_name: Option<String>,
