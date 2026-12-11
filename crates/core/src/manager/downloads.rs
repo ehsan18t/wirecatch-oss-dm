@@ -22,7 +22,7 @@ use super::arrival::{CaptureReceipt, Fetch, Kind, NewEntry, Wanted};
 use super::file_exists::give_up_the_name;
 use super::handovers::{Handover, Target};
 use super::placement::{Candidate, QueueRequest};
-use super::run::mark_cancelled;
+use super::run::{mark_cancelled, mark_requeued};
 use super::state::{AfterCancel, Entry, Expectation, Hold, NextRun, Partial, Seen, State, Stop};
 use crate::error::{CoreError, Result};
 use crate::headers::{self, Origin};
@@ -684,9 +684,7 @@ impl Manager {
                 Err(CoreError::WrongState("This download has already finished."))
             }
             DownloadStatus::Paused | DownloadStatus::Failed | DownloadStatus::Cancelled => {
-                // Cancellation left its deletion on record; startup finishes it if needed.
-                entry.row.status = DownloadStatus::Queued;
-                entry.row.error = None;
+                mark_requeued(entry);
                 self.save(&mut state, id);
                 self.reconcile(&mut state);
                 Ok(())
