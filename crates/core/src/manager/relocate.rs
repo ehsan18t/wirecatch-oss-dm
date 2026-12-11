@@ -224,10 +224,12 @@ impl Manager {
             .await?;
         let (completed, sidecars) = {
             let mut state = self.lock();
-            let completed = state
+            let entry = state
                 .downloads
                 .get(&id)
-                .is_some_and(|e| e.row.status == DownloadStatus::Completed);
+                .ok_or(CoreError::DownloadNotFound(id))?;
+            let completed = entry.row.status == DownloadStatus::Completed;
+            let owns_files = completed || entry.owns_partial();
             let sidecars = if completed {
                 sidecars_of_file(&state, old_path)
             } else {
@@ -243,6 +245,10 @@ impl Manager {
                 return Err(CoreError::WrongState(
                     "Another download just took that name in the new folder. Try again.",
                 ));
+            }
+            if !owns_files {
+                // The new path is reserved, but nothing at the old guess belongs to this download.
+                return Ok(new_path);
             }
             (completed, sidecars)
         };

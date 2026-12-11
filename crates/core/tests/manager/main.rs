@@ -16,6 +16,7 @@ mod media_support;
 mod protocol;
 mod proxy;
 mod queues;
+mod relocate;
 mod restart;
 mod rules;
 mod schedule;
