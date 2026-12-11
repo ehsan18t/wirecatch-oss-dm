@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { browserProfile, PROFILE_KEY } from '../src/lib/browser-profile';
 import { PageReads, type PageReadDeps } from '../src/lib/page-reads';
 import { ADDRESS_WAIT_MS, ReachedAddresses } from '../src/lib/page-read-addresses';
+import { flush } from './fakes';
 
 const ID = pageReadId(7);
 const ADDRESS = '93.184.215.14';
@@ -90,6 +91,29 @@ describe('page reads (D282)', () => {
     await done;
     const answered = sent.find((call) => call.method === 'page_read_answered');
     expect(answered?.params).not.toHaveProperty('address');
+  });
+
+  it('can cancel a reused id after the previous connection finishes waiting for its address', async () => {
+    const reached = new ReachedAddresses(ORIGIN, () => 0);
+    const { pageReads, asked, sent } = reads(() => Promise.resolve(new Response(null)), {
+      addressOf: (url, since) => reached.of(url, since),
+    });
+    const first = read('HEAD');
+    const next = { ...first, url: `${first.url}/next` };
+    const seen = (url: string): void =>
+      reached.seen({ url, tabId: -1, initiator: ORIGIN, ip: ADDRESS });
+    pageReads.follow({ type: 'page_read_requested', data: first });
+    await flush();
+    pageReads.disconnected();
+    pageReads.follow({ type: 'page_read_requested', data: next });
+    seen(first.url);
+    await flush();
+    pageReads.follow({ type: 'page_read_cancelled', data: { id: next.id } });
+    seen(next.url);
+    await flush();
+
+    expect(asked.map(({ signal }) => signal?.aborted)).toEqual([true, true]);
+    expect(sent).toEqual([]);
   });
 
   it('stops every read when the connection to the app goes, and sends nothing for them', async () => {
