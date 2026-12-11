@@ -58,10 +58,10 @@ async fn changing_a_folder_without_owned_files_leaves_another_transfers_checkpoi
             .set_download_folder(row.id, &chosen.to_string_lossy())
             .await?;
         mover.restart().await?;
-        let moved = mover.row(row.id);
-        assert_eq!(Path::new(&moved.path), chosen.join(name));
-        assert_eq!(moved.status, row.status);
-        assert!(partial_files(&moved.path).iter().all(|file| !file.exists()));
+        let saved = mover.row(row.id);
+        assert_eq!(Path::new(&saved.path), chosen.join(name));
+        assert_eq!(saved.status, row.status);
+        assert!(partial_files(&saved.path).iter().all(|file| !file.exists()));
         assert_eq!((std::fs::read(&part)?, std::fs::read(&state)?), original);
     }
     assert!(old.seen_at("next/report.bin").is_empty());
