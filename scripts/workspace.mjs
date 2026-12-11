@@ -4,21 +4,26 @@ import { join } from 'node:path';
 
 /** The `packages` globs in `manifest`, each a folder of packages (`folder/*`, `nested`) or one package (`folder`). A list it cannot read throws a `Failure`. */
 export function workspaceGlobs(manifest, Failure) {
-  const list = /^packages:[ \t]*\r?\n((?:(?:[ \t]*\r?\n)*[ \t]+-[ \t]+(?:\S.*)?\r?\n)+)/m.exec(
-    manifest,
-  );
-  if (!list) throw new Failure('pnpm-workspace.yaml has no `packages` list.');
-  const globs = [...list[1].matchAll(/-\s+["']?([^"'\s]+)["']?/g)].map((m) => m[1]);
-  return globs.map((glob) => {
-    const nested = glob.endsWith('/*');
-    const folder = nested ? glob.slice(0, -2) : glob;
-    if (!/^[\w.-]+$/.test(folder)) {
+  const globs = [];
+  let inPackages = false;
+  for (const line of manifest.split(/\r?\n/)) {
+    if (!inPackages) {
+      inPackages = /^packages:(?:[ \t]+#.*)?$/.test(line.trimEnd());
+      continue;
+    }
+    const entry = line.trim();
+    if (!entry || entry.startsWith('#')) continue;
+    if (/^\S/.test(line) && !entry.startsWith('-')) break;
+    const match = /^-[ \t]+(["']?)([\w.-]+)(\/\*)?\1(?:[ \t]+#.*)?$/.exec(entry);
+    if (!match) {
       throw new Failure(
-        `The workspace glob ${glob} is neither folder/* nor a folder; teach workspaceGlobs in scripts/workspace.mjs to read it.`,
+        `The workspace entry ${entry} is neither folder/* nor a folder; teach workspaceGlobs in scripts/workspace.mjs to read it.`,
       );
     }
-    return { folder, nested };
-  });
+    globs.push({ folder: match[2], nested: match[3] !== undefined });
+  }
+  if (globs.length === 0) throw new Failure('pnpm-workspace.yaml has no `packages` list.');
+  return globs;
 }
 
 /** The folders under `root` the globs can make packages of: every folder in a nested one, and each single one. */
