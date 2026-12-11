@@ -441,7 +441,7 @@ pub(super) fn swap_in(
                     dir,
                     &mut record,
                     id,
-                    format!("{id} could not be put in place ({e})"),
+                    &format!("{id} could not be put in place ({e})"),
                     &restore,
                 ));
             }
@@ -476,7 +476,7 @@ pub(super) fn swap_in(
                     }
                 });
                 if let Err(restore) = restored {
-                    return Err(lost_part(dir, &mut record, id, reason, &restore));
+                    return Err(lost_part(dir, &mut record, id, &reason, &restore));
                 }
                 wirecatch_files::discard::dir(&stage);
                 return Err(format!("{reason}.").into());
@@ -502,7 +502,7 @@ fn lost_part(
     dir: &Path,
     record: &mut Record,
     id: ComponentId,
-    reason: String,
+    reason: &str,
     restore: &std::io::Error,
 ) -> InstallFailure {
     warn!(part = id.as_str(), error = %restore, "could not restore the media add-on part");

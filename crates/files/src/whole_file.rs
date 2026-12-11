@@ -214,13 +214,40 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_flush_error_does_not_undo_the_published_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        replace(dir.path(), "kept", b"old").unwrap();
+        let permissions = dir.path().metadata().unwrap().permissions();
+        // Write and traverse allow the rename, but not opening the directory to flush it.
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o300)).unwrap();
+        let can_open = File::open(dir.path()).is_ok(); // A privileged test runner can still open it.
+        let result = replace_with_status(dir.path(), "kept", b"new");
+        std::fs::set_permissions(dir.path(), permissions).unwrap();
+        if can_open {
+            result.unwrap();
+        } else {
+            assert!(
+                matches!(result, Err(ReplaceError::Replaced(_))),
+                "{result:?}"
+            );
+        }
+        assert_eq!(std::fs::read(dir.path().join("kept")).unwrap(), b"new");
+    }
+
     #[test]
     fn a_failed_replace_leaves_the_file_as_it_was() {
         let dir = private_dir("whole-file-fail").unwrap();
         replace(dir.path(), "kept", b"old").unwrap();
         // The file a new copy is written to first cannot be made.
         std::fs::create_dir(dir.path().join("kept.tmp")).unwrap();
-        replace(dir.path(), "kept", b"new").unwrap_err();
+        assert!(matches!(
+            replace_with_status(dir.path(), "kept", b"new"),
+            Err(ReplaceError::Unchanged(_))
+        ));
         assert_eq!(std::fs::read(dir.path().join("kept")).unwrap(), b"old");
     }
 }
