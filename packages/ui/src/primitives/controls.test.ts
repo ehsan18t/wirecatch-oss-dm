@@ -198,7 +198,7 @@ describe('MultiSelect', () => {
     { value: 'es', label: 'Spanish' },
   ];
 
-  it('searches a long list and ticks with Enter, the search keeping the focus', async () => {
+  it('keeps the search ready after ticking a language with Enter or the pointer', async () => {
     const onchange = vi.fn();
     render(MultiSelect, { values: [], options: languages, label: 'Subtitles', onchange });
     const field = screen.getByRole('button', { name: 'Subtitles' });
@@ -212,8 +212,10 @@ describe('MultiSelect', () => {
     ]);
     await userEvent.keyboard('{Enter}');
     expect(onchange).toHaveBeenLastCalledWith(['pt']);
-    // An option is found by words it does not show, too.
     await userEvent.clear(search);
+    await userEvent.click(screen.getByRole('option', { name: 'Spanish' }));
+    expect(onchange).toHaveBeenLastCalledWith(['es']);
+    // Type straight after the click; an option is also found by words it does not show.
     await userEvent.keyboard('bengali');
     expect(screen.getAllByRole('option').map((o) => o.textContent.trim())).toEqual(['Bangla']);
   });
