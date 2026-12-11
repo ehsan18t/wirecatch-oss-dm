@@ -219,6 +219,14 @@ impl Partial {
     }
 }
 
+/// The destination choice (D88) and whether this run was granted Replace.
+#[derive(Clone, Copy, Default)]
+pub(super) struct DestinationAnswer {
+    pub choice: Option<OnExisting>,
+    /// See [`Answers::replace_granted`].
+    pub replace_granted: bool,
+}
+
 /// One download.
 pub(super) struct Entry {
     pub row: DownloadSummary,
@@ -255,9 +263,7 @@ pub(super) struct Entry {
     /// other download, including direct media files.
     pub media_job: Option<MediaJob>,
     /// What the person chose for the file already in its folder (D88), for its next run, also after a restart.
-    pub on_existing: Option<OnExisting>,
-    /// See [`Answers::replace_granted`].
-    pub replace_granted: bool,
+    pub destination: DestinationAnswer,
     /// See [`Answers::plain_name`]. The row keeps showing it; only the path differs.
     pub plain_name: Option<String>,
     /// See [`Answers::confirmed_name`].
@@ -883,8 +889,8 @@ impl Entry {
             }),
             stranded: self.stranded.clone(),
             answers: Answers {
-                on_existing: self.on_existing,
-                replace_granted: self.replace_granted,
+                on_existing: self.destination.choice,
+                replace_granted: self.destination.replace_granted,
                 expect: self.expect.clone(),
                 plain_name: self.plain_name.clone(),
                 confirmed_name: self.confirmed_name.clone(),
@@ -909,8 +915,8 @@ impl Entry {
         self.naming.settled
             && !self.naming.writing
             && self.media_job.is_none()
-            && self.on_existing == Some(OnExisting::Replace)
-            && !self.replace_granted
+            && self.destination.choice == Some(OnExisting::Replace)
+            && !self.destination.replace_granted
     }
 
     /// What a removal or cancellation must finish deleting, even after a restart.
@@ -997,8 +1003,7 @@ pub(super) fn idle_entry(url: &str, chosen_by: ChosenBy) -> Entry {
         through_proxy: None,
         cleanup: None,
         hold: Hold::Free,
-        on_existing: None,
-        replace_granted: false,
+        destination: DestinationAnswer::default(),
         plain_name: None,
         next_run: NextRun::Continues,
         confirmed_name: None,
@@ -1047,8 +1052,7 @@ mod tests {
             through_proxy: None,
             cleanup: None,
             hold: Hold::Free,
-            on_existing: None,
-            replace_granted: false,
+            destination: DestinationAnswer::default(),
             plain_name: None,
             next_run: NextRun::Continues,
             confirmed_name: None,

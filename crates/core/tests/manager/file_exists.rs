@@ -571,9 +571,8 @@ async fn a_replace_still_waiting_is_not_completed_by_a_restart() -> TestResult {
     Ok(())
 }
 
-/// Resume all closes the question (D88.3), and a late answer never touches a finished row.
 /// This disposable row was saved with the answer but not the later evidence
-/// that the answer still applied; older releases wrote that exact shape.
+/// that the answer still applied; older builds wrote that exact shape.
 fn use_old_replace_answer(h: &Harness, id: wirecatch_protocol::DownloadId) -> TestResult {
     let db = h
         .root
@@ -635,6 +634,7 @@ async fn an_old_replace_preserves_what_arrived_while_its_queue_waited() -> TestR
     Ok(())
 }
 
+/// Resume all closes the question (D88.3), and a late answer never touches a finished row.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resume_all_closes_the_question() -> TestResult {
     let server = server().await;

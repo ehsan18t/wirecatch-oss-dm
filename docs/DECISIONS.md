@@ -1972,6 +1972,6 @@ Decided on 2026-11-29. It amends D15.
 
 ### D296. An older unconfirmed replacement preserves the existing file
 
-This narrows D88.4 only for a saved direct download that had settled on its name but had not begun writing. Older releases could save a withdrawn Replace choice exactly like a still-current one. The download rechecks the destination when it actually starts, not only when the app opens.
+This narrows D88.4 only for a saved direct download that had settled on its name but had not begun writing. Older builds could save a withdrawn Replace choice exactly like a still-current one. The download rechecks the destination when it actually starts, not only when the app opens.
 
 If a finished file is already there, the row shows Needs attention. Try again saves a separate copy without changing that file or any saved progress. If only a checkpoint occupies the name, the download takes a free name without touching the checkpoint. A free destination is used normally. New Replace decisions record their grant, even across restart, and cancellation withdraws it. Resuming a download that already owns its partial file is unchanged.

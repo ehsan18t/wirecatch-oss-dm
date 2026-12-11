@@ -346,8 +346,10 @@ fn restore_entry(
         through_proxy: None,
         cleanup: None,
         hold: Hold::Free,
-        on_existing: stored.answers.on_existing,
-        replace_granted: stored.answers.replace_granted,
+        destination: super::state::DestinationAnswer {
+            choice: stored.answers.on_existing,
+            replace_granted: stored.answers.replace_granted,
+        },
         plain_name: stored.answers.plain_name,
         confirmed_name: stored.answers.confirmed_name,
         next_run: stored.answers.next_run,

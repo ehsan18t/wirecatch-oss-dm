@@ -159,7 +159,7 @@ impl Manager {
                 })
             },
             file_work: FileWork::new(),
-            taken: Taken::of(entry.on_existing, state.settings.when_file_exists),
+            taken: Taken::of(entry.destination.choice, state.settings.when_file_exists),
             browser: self.browser_route(state, &entry.origin, &url),
         };
         self.launch(

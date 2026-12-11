@@ -341,7 +341,7 @@ pub fn stopped_unexpectedly(worked: Worked) -> UserError {
 #[must_use]
 pub fn unconfirmed_replace() -> UserError {
     fix(
-        "The saved Replace choice could not be confirmed. Try again to save a separate copy without changing the existing file or any saved progress.",
+        "The saved Replace choice could not be confirmed. Try again to save a separate copy without changing any existing file or saved progress.",
         FixAction::Retry,
     )
 }

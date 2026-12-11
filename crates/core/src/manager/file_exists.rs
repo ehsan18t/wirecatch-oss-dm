@@ -110,7 +110,7 @@ impl Manager {
             let then = state.settings.when_file_exists;
             let taken_by_another = state.claimed.held_by_another(path, id);
             if then == WhenFileExists::KeepBoth
-                || entry.on_existing == Some(OnExisting::KeepBoth)
+                || entry.destination.choice == Some(OnExisting::KeepBoth)
                 || taken_by_another
             {
                 return None;
@@ -259,8 +259,8 @@ impl Manager {
 /// Download `id` goes back in line and takes the next free name when the server answers.
 fn keep_both(state: &mut State, id: DownloadId) {
     if let Some(entry) = state.downloads.get_mut(&id) {
-        entry.on_existing = Some(OnExisting::KeepBoth);
-        entry.replace_granted = false;
+        entry.destination.choice = Some(OnExisting::KeepBoth);
+        entry.destination.replace_granted = false;
         entry.row.status = DownloadStatus::Queued;
     }
 }
@@ -296,8 +296,8 @@ fn replace_at(state: &mut State, id: DownloadId, path: &Path) {
     let Some(entry) = state.downloads.get_mut(&id) else {
         return;
     };
-    entry.on_existing = Some(OnExisting::Replace);
-    entry.replace_granted = entry.media_job.is_none();
+    entry.destination.choice = Some(OnExisting::Replace);
+    entry.destination.replace_granted = entry.media_job.is_none();
     entry.row.status = DownloadStatus::Queued;
     // A media download's work folder is named after its path, and holds the file that waits: moving the path would leave both behind. Placing that file replaces the one found.
     if entry.media_job.is_some() {

@@ -208,9 +208,8 @@ impl Manager {
     pub(super) fn fail_to_start(&self, state: &mut State, id: DownloadId, error: UserError) {
         if let Some(entry) = state.downloads.get_mut(&id) {
             Details::new("prepare", "download").write(entry);
-            entry.row.status = DownloadStatus::Failed;
-            entry.row.error = Some(super::sign_in::explain(&entry.origin, error));
-            entry.replaces = None;
+            let error = super::sign_in::explain(&entry.origin, error);
+            mark_failed(entry, error);
         }
         self.save(state, id);
     }
@@ -337,9 +336,7 @@ impl Manager {
             // Its file is already in the folder: handled below, with the whole state.
             (_, Some(Stop::FileExists | Stop::FileTypeChanged)) => {}
             (_, Some(Stop::UnconfirmedReplace)) => {
-                entry.row.status = DownloadStatus::Failed;
-                entry.row.error = Some(wirecatch_messages::unconfirmed_replace());
-                entry.replaces = None;
+                mark_failed(entry, wirecatch_messages::unconfirmed_replace());
             }
             // The status stays as it was, so the next start continues it.
             (_, Some(Stop::Shutdown)) => {
@@ -353,15 +350,12 @@ impl Manager {
                 mark_requeued(entry);
             }
             (Ended::Failed(error) | Ended::NotConverted(error), None) => {
-                entry.row.status = DownloadStatus::Failed;
-                entry.row.error = Some(super::sign_in::explain(&entry.origin, error));
-                entry.replaces = None;
+                let error = super::sign_in::explain(&entry.origin, error);
+                mark_failed(entry, error);
             }
             (Ended::Vanished, None) => {
                 Details::new("run", "task").write(entry);
-                entry.row.status = DownloadStatus::Failed;
-                entry.row.error = Some(wirecatch_messages::stopped_unexpectedly(worked));
-                entry.replaces = None;
+                mark_failed(entry, wirecatch_messages::stopped_unexpectedly(worked));
             }
         }
         if !finished {
@@ -509,9 +503,15 @@ pub(super) fn mark_completed(entry: &mut Entry, bytes: u64, now: UnixMillis) {
     entry.origin = Origin::default();
 }
 
+fn mark_failed(entry: &mut Entry, error: UserError) {
+    entry.row.status = DownloadStatus::Failed;
+    entry.row.error = Some(error);
+    entry.replaces = None;
+}
+
 /// Puts a download in the cancelled state, with nothing kept.
 pub(super) fn mark_cancelled(entry: &mut Entry) {
-    entry.replace_granted = false;
+    entry.destination.replace_granted = false;
     entry.row.status = DownloadStatus::Cancelled;
     entry.replaces = None;
     entry.row.error = None;
@@ -525,7 +525,7 @@ pub(super) fn mark_requeued(entry: &mut Entry) {
         && entry.naming.settled
         && entry.media_job.is_none()
     {
-        entry.on_existing = Some(OnExisting::KeepBoth);
+        entry.destination.choice = Some(OnExisting::KeepBoth);
     }
     entry.row.status = DownloadStatus::Queued;
     entry.row.error = None;
@@ -691,12 +691,13 @@ fn engine_request(
     }
     // Never over a file the person did not choose to replace (D88), which ENG-11's file saved
     // under its name meanwhile would otherwise be.
-    request.if_exists =
-        if entry.on_existing == Some(OnExisting::Replace) && !entry.has_unconfirmed_replace() {
-            ExistingFile::Replace
-        } else {
-            ExistingFile::Refuse
-        };
+    request.if_exists = if entry.destination.choice == Some(OnExisting::Replace)
+        && !entry.has_unconfirmed_replace()
+    {
+        ExistingFile::Replace
+    } else {
+        ExistingFile::Refuse
+    };
     request.data_complete = entry.next_run == NextRun::Finishes;
     request.options = headers::download_options(entry.chosen_by.private_network(), policy.proxy);
     let options = &mut request.options;

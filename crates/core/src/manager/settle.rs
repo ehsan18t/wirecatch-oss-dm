@@ -121,7 +121,7 @@ impl Manager {
             let path = entry.path().to_path_buf();
             let writing = entry.naming.writing;
             let unconfirmed = entry.has_unconfirmed_replace();
-            let keep_both = (entry.on_existing != Some(OnExisting::Replace) || unconfirmed)
+            let keep_both = (entry.destination.choice != Some(OnExisting::Replace) || unconfirmed)
                 .then_some(entry.row.category);
             if let Some(expect) = &entry.expect {
                 check_expectation(expect, remote)?;
@@ -193,7 +193,7 @@ impl Manager {
         let mut state = self.lock();
         current_run(&state, id, run_id)?;
         let entry = state.downloads.get_mut(&id).ok_or(REMOVED)?;
-        entry.on_existing = Some(OnExisting::KeepBoth);
+        entry.destination.choice = Some(OnExisting::KeepBoth);
         if vacant {
             return Ok(());
         }
