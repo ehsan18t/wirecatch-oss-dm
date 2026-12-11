@@ -1046,12 +1046,8 @@ async fn manager_with_owned_part() -> (Manager, tempfile::TempDir, DownloadId, P
     (manager, dir, id, part)
 }
 
-/// A new download never takes a name whose old files are still being deleted.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_removal_keeps_the_path_until_its_files_are_deleted() {
-    let (manager, _dir, id, _) = manager_with_owned_part().await;
-    let path = PathBuf::from(&manager.lock().downloads[&id].row.path);
-
+/// Holds deletions at the disk until the sender is dropped.
+fn hold_deletions(manager: &Manager) -> (Arc<Notify>, std::sync::mpsc::Sender<()>) {
     let entered = Arc::new(Notify::new());
     let (release, held) = std::sync::mpsc::channel::<()>();
     let held = std::sync::Mutex::new(held);
@@ -1063,6 +1059,16 @@ async fn a_removal_keeps_the_path_until_its_files_are_deleted() {
             "ends when the sender is dropped"
         );
     }));
+    (entered, release)
+}
+
+/// A new download never takes a name whose old files are still being deleted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_removal_keeps_the_path_until_its_files_are_deleted() {
+    let (manager, _dir, id, _) = manager_with_owned_part().await;
+    let path = PathBuf::from(&manager.lock().downloads[&id].row.path);
+
+    let (entered, release) = hold_deletions(&manager);
     let removing = {
         let manager = manager.clone();
         tokio::spawn(async move { manager.remove(&[id], RemoveFiles::Keep).await })
@@ -1084,17 +1090,7 @@ async fn a_removal_keeps_the_path_until_its_files_are_deleted() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_waits_for_a_removal_to_delete_its_files() {
     let (manager, _dir, id, part) = manager_with_owned_part().await;
-    let entered = Arc::new(Notify::new());
-    let (release, held) = std::sync::mpsc::channel::<()>();
-    let held = std::sync::Mutex::new(held);
-    let told = entered.clone();
-    manager.use_before_deleting(Arc::new(move || {
-        told.notify_one();
-        assert!(
-            held.lock().unwrap().recv().is_err(),
-            "ends when the sender is dropped"
-        );
-    }));
+    let (entered, release) = hold_deletions(&manager);
     let removing = {
         let manager = manager.clone();
         tokio::spawn(async move { manager.remove(&[id], RemoveFiles::Keep).await })
@@ -1119,20 +1115,50 @@ async fn shutdown_waits_for_a_removal_to_delete_its_files() {
     removing.await.unwrap().unwrap();
 }
 
+/// Removing a cancelled row must not give its path to a later download before
+/// the cancellation's deletion has finished using it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removal_waits_for_the_cancelled_downloads_cleanup_before_releasing_its_name() {
+    let (manager, dir, id, part) = manager_with_owned_part().await;
+    let path = manager.lock().downloads[&id].path().to_path_buf();
+    let (entered, release) = hold_deletions(&manager);
+    manager.cancel(id).unwrap();
+    tokio::time::timeout(PATIENCE, entered.notified())
+        .await
+        .expect("the cancellation never reached its files");
+    // Removal itself is free to finish; only the earlier cancellation stays held.
+    manager.use_before_deleting(Arc::new(|| {}));
+
+    let mut removing = {
+        let manager = manager.clone();
+        tokio::spawn(async move { manager.remove(&[id], RemoveFiles::Keep).await })
+    };
+    wait_until("the row to be hidden", || manager.get_download(id).is_err()).await;
+    assert!(
+        tokio::time::timeout(QUIET, &mut removing).await.is_err(),
+        "removal released the path while the cancellation could still delete it"
+    );
+    assert!(manager.lock().claimed.contains(&path));
+    assert!(deletions_on_disk(&manager, dir.path()).contains("f.bin"));
+
+    drop(release);
+    tokio::time::timeout(PATIENCE, removing)
+        .await
+        .expect("the removal stayed blocked after deletion")
+        .unwrap()
+        .unwrap();
+    assert!(!part.exists());
+    assert_eq!(deletions_on_disk(&manager, dir.path()), "[]");
+    let mut request = add_request("https://example.com/f.bin");
+    request.start = false;
+    let next = manager.add_download(request).await.unwrap();
+    assert_eq!(manager.lock().downloads[&next].path(), path);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_waits_for_a_cancelled_downloads_files() {
     let (manager, _dir, id, part) = manager_with_owned_part().await;
-    let entered = Arc::new(Notify::new());
-    let (release, held) = std::sync::mpsc::channel::<()>();
-    let held = std::sync::Mutex::new(held);
-    let told = entered.clone();
-    manager.use_before_deleting(Arc::new(move || {
-        told.notify_one();
-        assert!(
-            held.lock().unwrap().recv().is_err(),
-            "ends when the sender is dropped"
-        );
-    }));
+    let (entered, release) = hold_deletions(&manager);
     manager.cancel(id).unwrap();
     tokio::time::timeout(PATIENCE, entered.notified())
         .await

@@ -298,11 +298,11 @@ impl Manager {
         self.inner.store.delete_downloads(begun);
     }
 
-    /// Stops the runs of downloads being removed and waits for those and for their moves.
+    /// Stops downloads being removed and waits for their runs, moves and cancellation cleanups.
     async fn wait_until_stopped(&self, ids: &[DownloadId]) {
         // The engine must close its files before they can be deleted, and a move to
-        // another folder must finish so the right files are deleted. Each wait for a
-        // run is bounded by the stop timeout; a move takes as long as the disk.
+        // another folder must finish so the right files are deleted. A cancellation
+        // still deleting at this path must finish before removal gives up the name.
         loop {
             let mut waits = Vec::new();
             {
@@ -313,6 +313,11 @@ impl Manager {
                         continue;
                     };
                     waits.extend(entry.hold.move_under_way());
+                    if let Some(cleanup) = &entry.cleanup
+                        && !cleanup.is_cancelled()
+                    {
+                        waits.push(cleanup.clone());
+                    }
                     if let Some(run) = &entry.run {
                         waits.push(run.exited.clone());
                         self.stop_run(entry, Stop::Remove);
