@@ -1,6 +1,7 @@
 // Refuses the product's name written in a Rust string: a rename or the development channel would leave it behind (D175).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { productNamePattern } from '../../packages/eslint-config/rules/no-product-name.js';
 import { filesMatching, GateError, ROOT } from './process.mjs';
 import { codeOnly, stringLiterals } from './rust-attributes.mjs';
 import { declaredTestModules, isTestFile, testItems } from './test-code.mjs';
@@ -11,10 +12,17 @@ const EXEMPT_CRATES = /^crates\/(?:e2e|product|test-support)\//;
 /** Ids that stay: `assets/theme.json` names its themes with these. */
 const THEME_IDS = 'crates/desktop/src/theme.rs';
 
+/** The generator writes a single unescaped display name, which rustfmt may put on the next line. */
+export function generatedProductName(source) {
+  const found = /^pub const PRODUCT_NAME: &str =\s*"([^"\r\n]+)";$/m.exec(source);
+  if (!found) throw new GateError(`${PRODUCT_SOURCE} no longer names PRODUCT_NAME.`);
+  return found[1];
+}
+
 /** The lines of `text` with `name` as a word in a string a person's build holds. */
 export function namesInStrings(text, name) {
   const tests = testItems(codeOnly(text));
-  const word = new RegExp(String.raw`\b${name}\b`);
+  const word = productNamePattern(name);
   return stringLiterals(text)
     .filter(([start]) => tests.every(([from, to]) => start < from || start >= to))
     .filter(([start, end]) => word.test(text.slice(start, end)))
@@ -22,13 +30,10 @@ export function namesInStrings(text, name) {
 }
 
 function productNameInStrings() {
-  const found = /\bPRODUCT_NAME: &str = "(\w+)"/.exec(
-    readFileSync(join(ROOT, PRODUCT_SOURCE), 'utf8'),
-  );
-  if (!found) throw new GateError(`${PRODUCT_SOURCE} no longer names PRODUCT_NAME.`);
-  const name = found[1];
+  const name = generatedProductName(readFileSync(join(ROOT, PRODUCT_SOURCE), 'utf8'));
   const testModules = declaredTestModules();
-  const hits = filesMatching(String.raw`\b${name}\b`, ['crates/*.rs'])
+  // A literal prefilter only: the string check owns word boundaries. Identity values cannot contain backslashes.
+  const hits = filesMatching(String.raw`\Q${name}\E`, ['crates/*.rs'])
     .filter((file) => !EXEMPT_CRATES.test(file) && file !== THEME_IDS)
     .filter((file) => !isTestFile(file, testModules))
     .flatMap((file) =>

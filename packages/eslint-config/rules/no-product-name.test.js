@@ -34,6 +34,21 @@ scripts.run('no-product-name', noProductName, {
 
 const svelte = new RuleTester({ languageOptions: { parser: svelteParser } });
 
+scripts.run('a display name is literal text, not a pattern', noProductName, {
+  valid: [
+    { code: 'const label = "Open AcmeXPro";', options: [{ name: 'Acme.Pro' }] },
+    { code: 'const label = "Wirecatch Project";', options: [{ name: 'Wirecatch Pro' }] },
+  ],
+  invalid: [
+    { code: 'const label = "Open Acme.Pro!";', options: [{ name: 'Acme.Pro' }], errors },
+    {
+      code: 'const label = "Wirecatch Pro stopped";',
+      options: [{ name: 'Wirecatch Pro' }],
+      errors,
+    },
+  ],
+});
+
 svelte.run('no-product-name in Svelte', noProductName, {
   valid: [
     { code: '<!-- Acme --><p>{name} stopped</p>', filename: 'a.svelte', options },
