@@ -503,7 +503,7 @@ async fn guessed_and_cancelled_rows_do_not_delete_another_transfers_checkpoint()
         "the owner's cancellation must clean its files"
     );
 
-    let h = Harness::new().await?;
+    let mut h = Harness::new().await?;
     let other = pause_report(&h, &later, &folder).await?;
     assert_eq!(other.path, earlier.path);
     let kept = checkpoint("after the later transfer paused");
@@ -515,6 +515,26 @@ async fn guessed_and_cancelled_rows_do_not_delete_another_transfers_checkpoint()
         kept,
         "retrying before a new run has nothing to delete"
     );
+
+    owner.reopen().await?;
+    first.release_bodies();
+    owner.manager.set_queue_paused(earlier.queue, false)?;
+    let retried = owner
+        .wait_status(earlier.id, DownloadStatus::Completed)
+        .await;
+    assert_eq!(
+        std::path::Path::new(&retried.path),
+        folder.join("report (1).bin")
+    );
+    assert_eq!(std::fs::read(retried.path)?, first.data);
+    assert_eq!(checkpoint("after the retry completed"), kept);
+
+    h.restart().await?;
+    later.release_bodies();
+    h.manager.resume(other.id)?;
+    let resumed = h.wait_status(other.id, DownloadStatus::Completed).await;
+    assert_eq!(resumed.path, other.path);
+    assert_eq!(std::fs::read(resumed.path)?, later.data);
     Ok(())
 }
 

@@ -112,7 +112,7 @@ impl Manager {
         run_id: u64,
         remote: &ServerAnswer,
     ) -> Result<Option<PathBuf>, String> {
-        let path = {
+        let (path, category) = {
             let mut state = self.lock();
             let entry = current_run(&state, id, run_id)?;
             if !entry.naming.settled {
@@ -120,6 +120,7 @@ impl Manager {
             }
             let path = entry.path().to_path_buf();
             let writing = entry.naming.writing;
+            let category = entry.row.category;
             if let Some(expect) = &entry.expect {
                 check_expectation(expect, remote)?;
                 if let Some(entry) = state.downloads.get_mut(&id) {
@@ -131,7 +132,7 @@ impl Manager {
                 self.take_over_after_answer(&mut state, id);
                 return Ok(Some(path));
             }
-            path
+            (path, category)
         };
         // Before the record: with it, no part file means the file there is this download's, also after a crash or a failed run. The engine starts over from an empty one.
         let [part, _] = naming::partial_files(&path);
@@ -140,11 +141,26 @@ impl Manager {
             .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|()| {
                 wirecatch_engine::naming::created_hidden(
-                    std::fs::OpenOptions::new().create(true).append(true),
+                    std::fs::OpenOptions::new().create_new(true).write(true),
                 )
                 .open(&part)
                 .map(drop)
             });
+        // A settled name is not ownership of a part left after this download was cancelled.
+        if made
+            .as_ref()
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::AlreadyExists)
+        {
+            let place = Place {
+                dir: path.parent().map_or_default(Path::to_path_buf),
+                name: naming::file_name_of(&path),
+                category,
+                provisional: path,
+            };
+            return self
+                .claim_path(id, run_id, place, &naming::is_free_on_disk)
+                .map(Some);
+        }
         let mut guard = self.lock();
         let state = &mut *guard;
         current_run(state, id, run_id)?;
@@ -228,16 +244,25 @@ impl Manager {
         if self.read_as_video(id, run_id, remote)? {
             return Err(READ_AS_VIDEO.into());
         }
+        let place = self.place_for_answer(id, run_id, remote)?;
+        let first = naming::candidate(&place.dir, &place.name, 0);
+        self.stop_for_duplicate(id, run_id, remote, &first, place.category)?;
+        self.claim_path(id, run_id, place, free_on_disk)
+    }
+
+    fn claim_path(
+        &self,
+        id: DownloadId,
+        run_id: u64,
+        place: Place,
+        free_on_disk: &dyn Fn(&Path) -> bool,
+    ) -> Result<PathBuf, String> {
         let Place {
             dir,
             name,
             category,
             provisional,
-        } = self.place_for_answer(id, run_id, remote)?;
-
-        let first = naming::candidate(&dir, &name, 0);
-        self.stop_for_duplicate(id, run_id, remote, &first, category)?;
-
+        } = place;
         // The disk is checked without the lock, which a folder that is slow to
         // answer (an unreachable network share) would otherwise keep from every
         // command. Each name is claimed before its check, so no other download can
