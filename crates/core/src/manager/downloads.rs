@@ -278,7 +278,9 @@ impl Manager {
             if let Ok(entry) = state.entry_mut(*id) {
                 entry.hold.begin_remove();
                 begun.push(*id);
-                if entry.row.status != DownloadStatus::Completed || entry.files.moving.is_some() {
+                if (entry.row.status != DownloadStatus::Completed && entry.owns_partial())
+                    || entry.files.moving.is_some()
+                {
                     let deletion = entry.pending_deletion();
                     state.pending_deletions.insert(*id, deletion);
                 }
@@ -358,7 +360,7 @@ impl Manager {
                             entry.files.sidecars.clone(),
                         ));
                     }
-                } else {
+                } else if entry.owns_partial() {
                     // An unfinished download has no file of its own at its final
                     // path yet; whatever is there belongs to someone else.
                     // A move may have changed the path since the removal began.
@@ -681,12 +683,7 @@ impl Manager {
                 Err(CoreError::WrongState("This download has already finished."))
             }
             DownloadStatus::Paused | DownloadStatus::Failed | DownloadStatus::Cancelled => {
-                // The partial files of a cancelled download were deleted when it was
-                // cancelled; delete again if that happened before a restart.
-                if entry.row.status == DownloadStatus::Cancelled && entry.cleanup.is_none() {
-                    self.discard_partial(&mut state, id);
-                }
-                let entry = state.entry_mut(id)?;
+                // Cancellation left its deletion on record; startup finishes it if needed.
                 entry.row.status = DownloadStatus::Queued;
                 entry.row.error = None;
                 self.save(&mut state, id);

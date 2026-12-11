@@ -891,12 +891,14 @@ impl Entry {
         }
     }
 
-    /// What an unfinished download keeps next to its final path.
-    pub fn partial(&self) -> Partial {
-        Partial::of(&self.pending_deletion())
+    /// A plain transfer owns nothing at its guessed name until it starts writing.
+    /// Media can have a work folder before placing its final file; a failed move
+    /// can also have left partials at its recorded paths.
+    pub fn owns_partial(&self) -> bool {
+        self.naming.writing || self.media_job.is_some() || self.stranded.is_some()
     }
 
-    /// The record of what [`partial`](Self::partial) names.
+    /// What a removal or cancellation must finish deleting, even after a restart.
     pub fn pending_deletion(&self) -> PendingDeletion {
         PendingDeletion {
             path: self.path().to_path_buf(),

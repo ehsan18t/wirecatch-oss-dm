@@ -779,12 +779,18 @@ async fn an_added_link_that_answers_with_a_web_page_is_read_for_its_video() -> T
         &page_info(&server, &mp4_data(1024), &mp4_data(1024)),
     )?;
     server.put_typed(
-        "clip/9",
+        "clip/page.html",
         "<html><video></video></html>",
         "text/html; charset=utf-8",
     );
+    let folder = h.root.path().join("files");
+    std::fs::create_dir_all(&folder)?;
+    let (previous_part, _) = wirecatch_engine::naming::part_paths(&folder.join("page.html"));
+    std::fs::write(&previous_part, b"an earlier transfer")?;
+    let mut request = added(&server.url("clip/page.html"));
+    request.folder = Some(folder.to_string_lossy().into_owned());
     let mut ui = h.manager.subscribe();
-    h.manager.add_download(added(&server.url("clip/9"))).await?;
+    h.manager.add_download(request).await?;
     let choice = choice_requested(&mut ui).await;
     assert_eq!(choice.title, "Cats: the movie");
     // The plain download gave way to the question.
@@ -792,6 +798,7 @@ async fn an_added_link_that_answers_with_a_web_page_is_read_for_its_video() -> T
         h.manager.list_downloads().is_empty().then_some(())
     })
     .await;
+    assert_eq!(std::fs::read(previous_part)?, b"an earlier transfer");
     Ok(())
 }
 

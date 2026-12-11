@@ -1023,14 +1023,33 @@ async fn a_found_duplicate_does_not_override_a_stop_the_person_chose() {
     }
 }
 
+/// A paused transfer whose fake server answered and whose engine wrote a part file.
+async fn manager_with_owned_part() -> (Manager, tempfile::TempDir, DownloadId, PathBuf) {
+    let (manager, dir) =
+        manager_with(obedient, Duration::from_secs(1), DEFAULT_CAPTURE_TIMEOUT).await;
+    let id = manager
+        .add_download(add_request("https://example.com/f.bin"))
+        .await
+        .unwrap();
+    let run = manager.lock().downloads[&id].run.as_ref().unwrap().id;
+    let path = manager
+        .settle_path_checking(id, run, &answer("f.bin"), &naming::is_free_on_disk)
+        .unwrap();
+    let [part, _] = naming::partial_files(&path);
+    std::fs::create_dir_all(part.parent().unwrap()).unwrap();
+    std::fs::write(&part, b"kept").unwrap();
+    manager.pause(id).unwrap();
+    wait_until("the owned transfer to pause", || {
+        manager.get_download(id).unwrap().status == DownloadStatus::Paused
+    })
+    .await;
+    (manager, dir, id, part)
+}
+
 /// A new download never takes a name whose old files are still being deleted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_removal_keeps_the_path_until_its_files_are_deleted() {
-    let (manager, _dir) =
-        manager_with(obedient, Duration::from_secs(5), DEFAULT_CAPTURE_TIMEOUT).await;
-    let mut request = add_request("https://example.com/big.iso");
-    request.start = false;
-    let id = manager.add_download(request).await.unwrap();
+    let (manager, _dir, id, _) = manager_with_owned_part().await;
     let path = PathBuf::from(&manager.lock().downloads[&id].row.path);
 
     let entered = Arc::new(Notify::new());
@@ -1064,14 +1083,7 @@ async fn a_removal_keeps_the_path_until_its_files_are_deleted() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_waits_for_a_removal_to_delete_its_files() {
-    let (manager, _dir) = manager_with(deaf, Duration::from_secs(1), DEFAULT_CAPTURE_TIMEOUT).await;
-    let id = manager
-        .add_download(add_request("https://example.com/f.bin"))
-        .await
-        .unwrap();
-    let [part, _] = naming::partial_files(manager.lock().downloads[&id].path());
-    std::fs::create_dir_all(part.parent().unwrap()).unwrap();
-    std::fs::write(&part, b"kept").unwrap();
+    let (manager, _dir, id, part) = manager_with_owned_part().await;
     let entered = Arc::new(Notify::new());
     let (release, held) = std::sync::mpsc::channel::<()>();
     let held = std::sync::Mutex::new(held);
@@ -1109,17 +1121,7 @@ async fn shutdown_waits_for_a_removal_to_delete_its_files() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_waits_for_a_cancelled_downloads_files() {
-    let (manager, _dir) = manager_with(deaf, Duration::from_secs(1), DEFAULT_CAPTURE_TIMEOUT).await;
-    let id = manager
-        .add_download(AddRequest {
-            start: false,
-            ..add_request("https://example.com/f.bin")
-        })
-        .await
-        .unwrap();
-    let [part, _] = naming::partial_files(manager.lock().downloads[&id].path());
-    std::fs::create_dir_all(part.parent().unwrap()).unwrap();
-    std::fs::write(&part, b"kept").unwrap();
+    let (manager, _dir, id, part) = manager_with_owned_part().await;
     let entered = Arc::new(Notify::new());
     let (release, held) = std::sync::mpsc::channel::<()>();
     let held = std::sync::Mutex::new(held);
@@ -1154,14 +1156,7 @@ async fn shutdown_waits_for_a_cancelled_downloads_files() {
 /// The record stays on disk until the files are gone, and goes when they are.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancels_delete_is_on_record_until_its_files_are_gone() {
-    let (manager, dir) = manager_with(deaf, Duration::from_secs(1), DEFAULT_CAPTURE_TIMEOUT).await;
-    let id = manager
-        .add_download(AddRequest {
-            start: false,
-            ..add_request("https://example.com/f.bin")
-        })
-        .await
-        .unwrap();
+    let (manager, dir, id, _) = manager_with_owned_part().await;
     let database = dir.path().join("data").join(wirecatch_store::DATABASE_FILE);
     let on_record = move || -> String {
         rusqlite::Connection::open(&database)
@@ -1378,7 +1373,10 @@ async fn a_move_that_starts_after_a_removal_began_records_its_target() {
         .add_download(add_request("https://example.com/big.iso"))
         .await
         .unwrap();
-    let old_path = PathBuf::from(&manager.lock().downloads[&id].row.path);
+    let run = manager.lock().downloads[&id].run.as_ref().unwrap().id;
+    let old_path = manager
+        .settle_path_checking(id, run, &answer("big.iso"), &naming::is_free_on_disk)
+        .unwrap();
     std::fs::create_dir_all(old_path.parent().unwrap()).unwrap();
     let [part, _] = naming::partial_files(&old_path);
     std::fs::write(&part, b"partial").unwrap();
@@ -1419,11 +1417,7 @@ async fn a_move_that_starts_after_a_removal_began_records_its_target() {
 /// The record stays on disk until the files are gone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_removal_is_on_record_until_its_files_are_gone() {
-    let (manager, dir) = manager_with(deaf, Duration::from_secs(1), DEFAULT_CAPTURE_TIMEOUT).await;
-    let id = manager
-        .add_download(add_request("https://example.com/f.bin"))
-        .await
-        .unwrap();
+    let (manager, dir, id, _) = manager_with_owned_part().await;
     let path = manager.lock().downloads[&id].path().to_path_buf();
     let database = dir.path().join("data").join(wirecatch_store::DATABASE_FILE);
     let on_record = move || -> String {

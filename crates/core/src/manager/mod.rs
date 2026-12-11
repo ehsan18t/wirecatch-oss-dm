@@ -772,11 +772,11 @@ impl Manager {
         if entry.row.private {
             // A private download lives in memory only (D280); its partial files are listed by
             // path alone, so the next start deletes what a crash left of them.
-            let deletion = (!completed).then(|| entry.pending_deletion());
-            match deletion {
-                Some(deletion) => state.pending_deletions.insert(id, deletion),
-                None => state.pending_deletions.remove(&id),
-            };
+            if completed {
+                state.pending_deletions.remove(&id);
+            } else if entry.owns_partial() {
+                state.pending_deletions.insert(id, entry.pending_deletion());
+            }
             self.save_pending_deletions(state);
         } else {
             self.inner.store.save_downloads(vec![entry.stored()]);

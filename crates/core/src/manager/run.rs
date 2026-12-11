@@ -22,7 +22,7 @@ use super::failure_log::{Details, MediaFailure};
 use super::file_exists::give_up_the_name;
 use super::policy::RunPolicy;
 use super::settle::path_resolver;
-use super::state::{Entry, Found, Gauge, NextRun, OnExisting, Run, State, Stop};
+use super::state::{Entry, Found, Gauge, NextRun, OnExisting, Partial, Run, State, Stop};
 use super::{Inner, Manager};
 use crate::headers;
 use crate::headers::Origin;
@@ -412,11 +412,16 @@ impl Manager {
         let Some(entry) = state.downloads.get_mut(&id) else {
             return;
         };
-        let partial = entry.partial();
+        if !entry.owns_partial() {
+            return;
+        }
+        let deletion = entry.pending_deletion();
+        let partial = Partial::of(&deletion);
+        // The deletion record owns these files now, not the cancelled or restarting row.
+        entry.naming.writing = false;
         let span = super::private_sessions::private_span(entry.row.private);
         let deleted = CancellationToken::new();
         entry.cleanup = Some(deleted.clone());
-        let deletion = entry.pending_deletion();
         state.pending_deletions.insert(id, deletion);
         self.save_pending_deletions(state);
         let manager = self.clone();
@@ -503,7 +508,6 @@ pub(super) fn mark_completed(entry: &mut Entry, bytes: u64, now: UnixMillis) {
 pub(super) fn mark_cancelled(entry: &mut Entry) {
     entry.row.status = DownloadStatus::Cancelled;
     entry.replaces = None;
-    entry.naming.writing = false;
     entry.row.error = None;
     entry.row.done = 0;
 }

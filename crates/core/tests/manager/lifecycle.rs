@@ -8,7 +8,7 @@ use wirecatch_core::{CoreError, LinkFrom, RemoveFiles};
 use wirecatch_files::discard::test_trash::took;
 use wirecatch_protocol::DownloadId;
 use wirecatch_protocol::app::{
-    AppSettingsPatch, DownloadStatus, FixAction, QueueSettings, UiEvent,
+    AppSettingsPatch, DownloadStatus, DownloadSummary, FixAction, QueueSettings, UiEvent,
 };
 use wirecatch_protocol::extension::BrowserRoute;
 use wirecatch_protocol::wire::ErrorCode;
@@ -436,18 +436,98 @@ async fn sync_methods_work_from_a_thread_outside_the_runtime() -> TestResult {
     Ok(())
 }
 
+/// A real earlier transfer, stopped after it has saved bytes and its resume record.
+async fn pause_report(
+    h: &Harness,
+    server: &TestServer,
+    folder: &std::path::Path,
+) -> TestResult<DownloadSummary> {
+    let row = h
+        .add_with(server.url("report.bin"), |r| {
+            r.folder = Some(folder.to_string_lossy().into_owned());
+        })
+        .await?;
+    h.wait_for(row.id, "some report bytes", |r| r.done > 0)
+        .await;
+    h.manager.pause(row.id)?;
+    Ok(h.wait_status(row.id, DownloadStatus::Paused).await)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guessed_and_cancelled_rows_do_not_delete_another_transfers_checkpoint() -> TestResult {
+    let mut owner = Harness::new().await?;
+    let folder = owner.root.path().join("shared-files");
+    let first = held_server(512 * KIB, 64 * KIB).await?;
+    let earlier = pause_report(&owner, &first, &folder).await?;
+    let [part, state] = partial_files(&earlier.path);
+    let checkpoint = |phase: &str| {
+        let read = |path: &std::path::Path| {
+            std::fs::read(path).unwrap_or_else(|e| panic!("{phase}: {}: {e}", path.display()))
+        };
+        (read(&part), read(&state))
+    };
+    let original = checkpoint("after the owner paused");
+    let later = held_server(768 * KIB, 64 * KIB).await?;
+
+    for cancel in [false, true] {
+        let h = Harness::new().await?;
+        let other = h
+            .add_with(later.url("report.bin"), |r| {
+                r.folder = Some(folder.to_string_lossy().into_owned());
+                r.start = false;
+            })
+            .await?;
+        assert_eq!(other.path, earlier.path);
+        if cancel {
+            h.manager.cancel(other.id)?;
+        } else {
+            h.manager.remove(&[other.id], RemoveFiles::Keep).await?;
+        }
+        h.shutdown().await;
+        assert_eq!(
+            checkpoint(if cancel {
+                "after cancel"
+            } else {
+                "after remove"
+            }),
+            original
+        );
+    }
+    assert!(later.stats.seen().is_empty());
+
+    owner.manager.set_queue_paused(earlier.queue, true)?;
+    owner.manager.cancel(earlier.id)?;
+    owner.shutdown().await;
+    assert!(
+        !part.exists() && !state.exists(),
+        "the owner's cancellation must clean its files"
+    );
+
+    let h = Harness::new().await?;
+    let other = pause_report(&h, &later, &folder).await?;
+    assert_eq!(other.path, earlier.path);
+    let kept = checkpoint("after the later transfer paused");
+    owner.reopen().await?;
+    owner.manager.retry(earlier.id)?;
+    owner.shutdown().await;
+    assert_eq!(
+        checkpoint("after the cancelled row was queued again"),
+        kept,
+        "retrying before a new run has nothing to delete"
+    );
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn removing_an_unfinished_download_never_deletes_someone_elses_file() -> TestResult {
     let h = Harness::new().await?;
-    let row = h
-        .add_with("https://example.com/report.pdf", |r| r.start = false)
-        .await?;
+    let server = held_server(512 * KIB, 64 * KIB).await?;
+    let row = pause_report(&h, &server, &h.root.path().join("files")).await?;
     // The user saved a file of the same name there meanwhile.
     let path = std::path::Path::new(&row.path);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, b"not ours").unwrap();
+    std::fs::write(path, b"not ours")?;
     let [part, _] = partial_files(&row.path);
-    std::fs::write(&part, b"ours").unwrap();
+    assert!(part.is_file());
 
     h.manager
         .remove(&[row.id], RemoveFiles::Delete)
@@ -461,11 +541,11 @@ async fn removing_an_unfinished_download_never_deletes_someone_elses_file() -> T
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn removing_an_unfinished_download_leaves_a_folder_named_like_its_part_file() -> TestResult {
     let h = Harness::new().await?;
-    let row = h
-        .add_with("https://example.com/report.pdf", |r| r.start = false)
-        .await?;
+    let server = held_server(512 * KIB, 64 * KIB).await?;
+    let row = pause_report(&h, &server, &h.root.path().join("files")).await?;
     let [part, _] = partial_files(&row.path);
-    std::fs::create_dir_all(&part)?;
+    std::fs::remove_file(&part)?;
+    std::fs::create_dir(&part)?;
     std::fs::write(part.join("thesis.docx"), b"their work")?;
 
     h.manager.remove(&[row.id], RemoveFiles::Delete).await?;
