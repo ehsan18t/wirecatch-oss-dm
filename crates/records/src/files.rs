@@ -25,7 +25,7 @@ pub struct MoveUnderWay {
 pub struct PendingDeletion {
     /// The download's path, which the partial files are beside.
     pub path: PathBuf,
-    /// A video or audio download, which also has work folders.
+    /// A media job owns its work folders instead of direct-download sidecars.
     pub media: bool,
     /// The download's path once moved, while a move runs or a failed one left files there (D171, D179).
     #[serde(default)]

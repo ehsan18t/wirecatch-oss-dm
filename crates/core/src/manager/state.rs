@@ -170,10 +170,11 @@ impl QueueSlot {
     }
 }
 
-/// What an unfinished download keeps beside its path. Only its media work folders are deleted as folders: a folder under any other name is someone's.
-pub(super) struct Partial {
-    files: [PathBuf; 3],
-    folders: Vec<PathBuf>,
+/// A direct download keeps engine sidecars beside its destination. A media job
+/// stages its output in work folders and does not own those direct sidecars.
+pub(super) enum Partial {
+    Direct([PathBuf; 3]),
+    Media([PathBuf; 2]),
 }
 
 impl Partial {
@@ -194,27 +195,29 @@ impl Partial {
 
     /// What a download at `path` keeps beside it.
     pub fn at(path: &Path, media: bool) -> Self {
-        let folders = if media {
-            vec![
+        if media {
+            Self::Media([
                 wirecatch_media::work_dir(path),
                 wirecatch_media::stream_dir(path),
-            ]
+            ])
         } else {
-            Vec::new()
-        };
-        Self {
-            files: crate::naming::partial_files_and_temp(path),
-            folders,
+            Self::Direct(crate::naming::partial_files_and_temp(path))
         }
     }
 
     /// Deletes all of it, ignoring what is already gone. Blocks on the disk.
     pub fn delete(&self) {
-        for file in &self.files {
-            wirecatch_files::discard::file(file);
-        }
-        for folder in &self.folders {
-            wirecatch_files::discard::dir(folder);
+        match self {
+            Self::Direct(files) => {
+                for file in files {
+                    wirecatch_files::discard::file(file);
+                }
+            }
+            Self::Media(folders) => {
+                for folder in folders {
+                    wirecatch_files::discard::dir(folder);
+                }
+            }
         }
     }
 }
