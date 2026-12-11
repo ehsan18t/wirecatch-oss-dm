@@ -266,7 +266,7 @@ export class NativeClient {
   async request(call: Call, timeoutMs: number): Promise<Reply> {
     const deadline = this.#now() + timeoutMs;
     if (this.#status.state !== 'connected') {
-      await this.#waitUntilConnected(timeoutMs);
+      await this.waitUntilConnected(timeoutMs);
     }
     return this.#send(call, Math.max(0, deadline - this.#now()));
   }
@@ -275,7 +275,9 @@ export class NativeClient {
     return this.#port !== null && this.#status.state !== 'connected';
   }
 
-  #waitUntilConnected(timeoutMs: number): Promise<void> {
+  /** Waits for a live connection without posting a request. */
+  waitUntilConnected(timeoutMs = this.helloTimeoutMs): Promise<void> {
+    if (this.#status.state === 'connected') return Promise.resolve();
     if (this.#stopped) {
       return Promise.reject(new RequestError('disconnected', CONNECTION_CLOSED));
     }

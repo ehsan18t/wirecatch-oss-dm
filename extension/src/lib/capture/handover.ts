@@ -10,7 +10,7 @@ import type {
   WithdrawOutcome,
 } from '@wirecatch/protocol';
 import type { CookieStore, DownloadCookies } from '../cookies';
-import { RequestError, type RequestErrorKind } from '../native/client';
+import { RequestError, type NativeClient, type RequestErrorKind } from '../native/client';
 import { fallback, log } from '../diag/log';
 import { messageOf } from '../errors';
 import { nonEmpty } from '../text';
@@ -102,6 +102,8 @@ export async function submit(download: NewDownload, deps: SubmitDeps): Promise<S
 }
 
 export interface HandoverDeps extends SubmitDeps {
+  /** Reconnect before judging the copy, rather than queueing its offer behind a new hello. */
+  connection: Pick<NativeClient, 'status' | 'waitUntilConnected'>;
   downloads: DownloadControl;
   /**
    * The values to judge by after pausing: the app's live ones (connecting within `timeoutMs`
@@ -129,6 +131,8 @@ export interface HandoverDeps extends SubmitDeps {
 export type KeptReason =
   /** The browser would not pause it (usually because it already finished). */
   | 'pause_failed'
+  /** The browser download finished, stopped, disappeared or was resumed before the offer. */
+  | 'browser_moved'
   /** The app could not be reached. */
   | 'app_unreachable'
   /** The settings say to leave it in the browser. */
@@ -188,8 +192,8 @@ export interface HandoverInput {
  * 2. Check the settings again (the app's, fetched first when not known) and ask the app with
  *    `check_download`, which carries no cookies, whether it takes the download; one deadline from
  *    the browser's event bounds both (D280).
- * 3. Read the cookies for the sites the app named, and send `add_download` under the handover id the caller chose and saved before pausing; if
- *    no answer comes back, withdraw it (see `submit`).
+ * 3. Read the cookies for the sites the app named. If the browser still holds its copy paused,
+ *    or cannot say, send `add_download` under the saved handover id; withdraw it if no answer comes back.
  * 4. Only when the app has it (started, queued or awaiting confirmation): cancel and erase the browser copy,
  *    if it is still paused (see `removeBrowserCopy`).
  *    Only `started` means the app has reached the server and data is flowing. `queued` and
@@ -245,6 +249,19 @@ export async function handOver(input: HandoverInput, deps: HandoverDeps): Promis
     browser_route: { ...browserRoute(input), private_session: asked.privateSession },
     ...(await deps.cookies(candidate.url, input.cookieStore, asked.request, asked.plan)),
   });
+  const moved = await movedBeforeOffer(deps, downloadId);
+  if (moved !== null) {
+    return {
+      kind: 'kept',
+      handoverId: null,
+      reason: 'browser_moved',
+      detail: null,
+      browserCopy: moved,
+      uncertain: false,
+    };
+  }
+  // If the connection dropped during the final browser read, do not queue a stale offer behind another hello.
+  if (deps.connection.status.state !== 'connected') return keep(null, 'app_unreachable', null);
   const result = await submit(download, deps);
   if (!result.taken) {
     return keep(handoverId, KEPT_REASONS[result.reason], result.detail, result.uncertain);
@@ -252,6 +269,26 @@ export async function handOver(input: HandoverInput, deps: HandoverDeps): Promis
 
   const browserCopy = await removeBrowserCopy(deps.downloads, downloadId);
   return { kind: 'handed_over', handoverId, action: result.action, browserCopy };
+}
+
+/** The check did not take ownership. Only abandon the offer if the browser is known to have moved on. */
+async function movedBeforeOffer(
+  { downloads, connection }: HandoverDeps,
+  id: number,
+): Promise<'gone' | 'resumed' | null> {
+  const moved = movedCopy(await readBrowserCopy(downloads, id));
+  if (moved !== null || connection.status.state === 'connected') return moved;
+  // Nothing has been offered while hello waits. The person can still cancel or resume the browser copy.
+  await connection
+    .waitUntilConnected()
+    .catch(fallback('capture', 'Could not reconnect before offering a download', undefined));
+  return movedCopy(await readBrowserCopy(downloads, id));
+}
+
+function movedCopy(copy: DownloadState | null | 'unreadable'): 'gone' | 'resumed' | null {
+  if (copy === 'unreadable') return null;
+  if (copy?.state !== 'in_progress') return 'gone';
+  return copy.paused ? null : 'resumed';
 }
 
 /** A browser download is a top-level navigation started by the page it came from. */

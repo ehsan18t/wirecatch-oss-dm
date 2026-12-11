@@ -453,6 +453,26 @@ async fn pause_report(
     Ok(h.wait_status(row.id, DownloadStatus::Paused).await)
 }
 
+/// Current versions save the keep-both choice on Retry; older versions could already have
+/// queued the same row without recording a replacement decision.
+fn use_old_queued_retry_record(h: &Harness, id: DownloadId) -> TestResult {
+    let db = h
+        .root
+        .path()
+        .join("data")
+        .join(wirecatch_store::DATABASE_FILE);
+    let updated = rusqlite::Connection::open(db)?.execute(
+        "UPDATE downloads SET answers = json_set(answers, '$.on_existing', NULL)
+         WHERE id = ?1 AND json_extract(answers, '$.on_existing') = 'keep_both'",
+        [id.0],
+    )?;
+    assert_eq!(
+        updated, 1,
+        "Retry must save that it no longer owns the old name"
+    );
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guessed_and_cancelled_rows_do_not_delete_another_transfers_checkpoint() -> TestResult {
     let mut owner = Harness::new().await?;
@@ -503,7 +523,7 @@ async fn guessed_and_cancelled_rows_do_not_delete_another_transfers_checkpoint()
         "the owner's cancellation must clean its files"
     );
 
-    let h = Harness::new().await?;
+    let mut h = Harness::new().await?;
     let other = pause_report(&h, &later, &folder).await?;
     assert_eq!(other.path, earlier.path);
     let kept = checkpoint("after the later transfer paused");
@@ -515,6 +535,27 @@ async fn guessed_and_cancelled_rows_do_not_delete_another_transfers_checkpoint()
         kept,
         "retrying before a new run has nothing to delete"
     );
+
+    use_old_queued_retry_record(&owner, earlier.id)?;
+    owner.reopen().await?;
+    first.release_bodies();
+    owner.manager.set_queue_paused(earlier.queue, false)?;
+    let retried = owner
+        .wait_status(earlier.id, DownloadStatus::Completed)
+        .await;
+    assert_eq!(
+        std::path::Path::new(&retried.path),
+        folder.join("report (1).bin")
+    );
+    assert_eq!(std::fs::read(retried.path)?, first.data);
+    assert_eq!(checkpoint("after the retry completed"), kept);
+
+    h.restart().await?;
+    later.release_bodies();
+    h.manager.resume(other.id)?;
+    let resumed = h.wait_status(other.id, DownloadStatus::Completed).await;
+    assert_eq!(resumed.path, other.path);
+    assert_eq!(std::fs::read(resumed.path)?, later.data);
     Ok(())
 }
 
