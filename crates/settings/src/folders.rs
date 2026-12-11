@@ -359,7 +359,7 @@ fn protected_folders(home: &Path, env: impl Fn(&str) -> Option<PathBuf>) -> Vec<
 }
 
 /// Whether `path` is on a network share (`\\server\share`), on Windows.
-fn is_network(path: &Path) -> bool {
+pub(super) fn is_network(path: &Path) -> bool {
     matches!(
         path.components().next(),
         Some(Component::Prefix(prefix))
