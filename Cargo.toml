@@ -47,7 +47,7 @@ ts-rs = { version = "12", features = ["serde-compat"] }
 anyhow = "1"
 bytes = "1"
 clap = { version = "4", features = ["derive"] }
-futures-util = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 getrandom = { version = "0.4", features = ["std"] }
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 http = "1.1.0"
