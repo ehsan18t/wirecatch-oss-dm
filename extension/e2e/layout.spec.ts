@@ -183,6 +183,14 @@ test('loads the page and its font without the browser opening a socket', async (
   await open(page, 'state=connected', DEJAVU);
 });
 
+test('keeps the subtitle search ready after clicking a language', async ({ page }) => {
+  await page.goto('/?state=long&open');
+  await page.getByRole('button', { name: 'Subtitle languages', exact: true }).click();
+  await page.getByRole('option', { name: 'English (en)' }).click();
+  await page.keyboard.type('bengali');
+  await expect(page.getByRole('listbox').getByRole('option')).toHaveText(['Bangla (bn)']);
+});
+
 for (const font of FONTS) {
   test.describe(`in ${font.name}`, () => {
     test.describe('the popup with long text', () => {
