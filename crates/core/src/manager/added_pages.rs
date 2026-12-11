@@ -107,22 +107,12 @@ impl Manager {
         if state.closed {
             return;
         }
-        let Some(entry) = state.remove_entry(id) else {
+        // The response stopped the plain download before it opened a part file.
+        if state.remove_entry(id).is_none() {
             return;
-        };
+        }
         self.emit(UiEvent::DownloadsRemoved(vec![id]));
         self.inner.rows_changed.notify_one();
-        let partial = entry.partial();
-        let manager = self.clone();
-        self.spawn(async move {
-            let deleted = manager.blocking(move || {
-                partial.delete();
-                Ok(())
-            });
-            if let Err(e) = deleted.await {
-                warn!(error = %e, "could not delete what a page's download left behind");
-            }
-        });
         let source = MediaSource::page(page.fetch);
         let held = Held {
             handovers: Vec::new(),
