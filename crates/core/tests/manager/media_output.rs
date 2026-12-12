@@ -553,6 +553,57 @@ async fn new_format_ids_still_save_the_audio_as_chosen() -> TestResult {
     Ok(())
 }
 
+/// AV1 in MP4 with AAC belongs in MKV when the video is saved as it comes, whichever tool joins it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_format_ids_keep_the_original_in_a_container_that_fits() -> TestResult {
+    for delegated in [false, true] {
+        let server = FileServer::start().await;
+        let mut h = ready(&server).await?;
+        let choice = choice_for(&h, &server, 12).await?;
+        let hd = choice
+            .options
+            .iter()
+            .find(|o| o.quality == "1080p")
+            .unwrap();
+        assert_eq!(hd.label, "1080p, MP4");
+        let id = h
+            .manager
+            .choose_media(
+                choice.id,
+                MediaSelection {
+                    later: true,
+                    ..select(&hd.id)
+                },
+            )
+            .await?;
+        h.restart().await?;
+        let mut listing: serde_json::Value = serde_json::from_str(&page_info(&server))?;
+        let video = listing["formats"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|f| f["format_id"] == "137")
+            .unwrap();
+        video["format_id"] = "new-av1".into();
+        video["vcodec"] = "av01.0.08M.08".into();
+        if delegated {
+            video["protocol"] = "http_dash_segments".into();
+        }
+        tell_tool(&h, "info.json", &listing.to_string())?;
+        h.manager.resume(id)?;
+        let saved = h.wait_status(id, DownloadStatus::Completed).await;
+        if delegated {
+            let call = ytdlp_calls(&h)?.pop().ok_or("yt-dlp did not run")?;
+            let args = crate::media_support::args(&call)?;
+            assert!(has_pair(&args, "--merge-output-format", "mkv"), "{args:?}");
+        } else {
+            assert_eq!(extension(&saved.file_name), Some("mkv"));
+            assert!(has_pair(&ffmpeg_args(&saved.path)?, "-c", "copy"));
+        }
+    }
+    Ok(())
+}
+
 /// Two seconds of VP9 video and of Opus audio, each in a WebM file, made with
 /// the real `ffmpeg` in `dir`.
 fn sample_streams(ffmpeg: &Path, dir: &Path) -> TestResult<(Vec<u8>, Vec<u8>)> {

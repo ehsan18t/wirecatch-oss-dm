@@ -147,7 +147,7 @@ async fn download_formats(
         Some(now) => (
             now.video.as_ref(),
             now.audio.as_ref(),
-            now.output.as_deref(),
+            Some(now.output.as_ref()),
         ),
         None => (
             page.video.as_ref(),
@@ -209,7 +209,7 @@ async fn download_formats(
     {
         return Ok(MediaDone::Paused);
     }
-    downloaded.renewed_output = renewed.and_then(|now| now.output);
+    downloaded.renewed_output = renewed.map(|now| now.output);
     downloaded
         .write(work)
         .await
