@@ -134,6 +134,15 @@ function accessKitBackportTest() {
   ];
 }
 
+/** A hang or setup failure still stops the run, without hiding earlier test failures. */
+export function deferTestFailure(failures, error) {
+  if (options.failFast || !(error instanceof TestCommandFailed)) {
+    if (failures.length > 0) console.error(failures.join('\n'));
+    throw error;
+  }
+  failures.push(error.message);
+}
+
 async function test() {
   const commands = [testArguments(options)];
   if (process.platform === 'win32' && options.desktop) {
@@ -149,11 +158,10 @@ async function test() {
     try {
       await runWithTestLimit('cargo', args, { env });
     } catch (error) {
-      if (options.failFast || !(error instanceof TestCommandFailed)) throw error;
-      failures.push(error.message);
+      deferTestFailure(failures, error);
     }
   }
-  if (failures.length > 0) throw new GateError(failures.join('\n'));
+  if (failures.length > 0) throw new TestCommandFailed(failures.join('\n'));
 }
 
 /** The published engine still builds with the oldest Rust its manifest promises. */
@@ -212,7 +220,15 @@ export const RUST_CHECKS = {
   test,
   // The engine with its off-by-default http3 feature, which no other check compiles into a test.
   'test-http3': () =>
-    runWithTestLimit('cargo', ['test', '-p', ENGINE_CRATE, '--locked', '--features', 'http3']),
+    runWithTestLimit('cargo', [
+      'test',
+      '-p',
+      ENGINE_CRATE,
+      '--locked',
+      '--features',
+      'http3',
+      ...(options.failFast ? [] : ['--no-fail-fast']),
+    ]),
   // With every feature, as docs.rs builds them (`package.metadata.docs.rs` in the engine's Cargo.toml).
   'engine-docs': () =>
     run('cargo', ['doc', '-p', ENGINE_CRATE, '--no-deps', '--locked', '--all-features'], {

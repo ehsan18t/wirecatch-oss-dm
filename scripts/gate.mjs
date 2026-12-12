@@ -28,7 +28,13 @@ import { clippyLinux } from './gate/linux.mjs';
 import { GateError, options } from './gate/process.mjs';
 import { NOTICES_CHECKS } from './gate/notices.mjs';
 import { PATH_TEXT_CHECKS } from './gate/path-text.mjs';
-import { DESKTOP_CRATE, installTools, RUST_CHECKS, toolSpecs } from './gate/rust.mjs';
+import {
+  deferTestFailure,
+  DESKTOP_CRATE,
+  installTools,
+  RUST_CHECKS,
+  toolSpecs,
+} from './gate/rust.mjs';
 import { PRODUCT_NAME_CHECKS } from './gate/product-name.mjs';
 import { TASK_SPAN_CHECKS } from './gate/task-span.mjs';
 import { TEST_TIMING_CHECKS } from './gate/test-timing.mjs';
@@ -158,11 +164,22 @@ async function main(rawArgs) {
     (name) => !skipped.has(name),
   );
   if (skipped.size > 0) console.log(`Leaving out ${[...skipped].join(', ')} (--skip).`);
+  await runChecks(checks);
+}
+
+async function runChecks(checks) {
+  const failures = [];
   for (const name of checks) {
+    if (failures.length > 0 && !GROUPS['rust-test'].includes(name)) continue;
     console.log(`\n=== ${name}`);
     // Checks that need a package from `pnpm install` (the ESLint API, the product generator) are async and load it when they run: CI runs the Rust and supply-chain groups without installing them.
-    await CHECKS[name]();
+    try {
+      await CHECKS[name]();
+    } catch (error) {
+      deferTestFailure(failures, error);
+    }
   }
+  if (failures.length > 0) throw new GateError(failures.join('\n'));
   console.log(`\nGate passed: ${checks.join(', ')}`);
 }
 
