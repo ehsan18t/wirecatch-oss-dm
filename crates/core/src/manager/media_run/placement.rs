@@ -135,17 +135,6 @@ fn place_subtitles(
     placed
 }
 
-pub(super) fn link_digest(url: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut hex = String::with_capacity(64);
-    for byte in Sha256::digest(url.as_bytes()) {
-        for nibble in [byte >> 4, byte & 0xf] {
-            hex.extend(char::from_digit(u32::from(nibble), 16));
-        }
-    }
-    hex
-}
-
 pub(super) fn remember_placing(
     work: &Path,
     url: &str,
@@ -153,7 +142,7 @@ pub(super) fn remember_placing(
     sidecars: &[(PathBuf, String)],
 ) -> std::io::Result<()> {
     let name = |path: &Path| crate::naming::file_name_of(path);
-    let mut lines = vec![link_digest(url), name(file)];
+    let mut lines = vec![workdir::link_digest(url), name(file)];
     lines.extend(
         sidecars
             .iter()
@@ -230,7 +219,7 @@ pub(super) async fn waiting_to_place(
         .await
         .ok()?;
     let mut lines = listed.lines();
-    if lines.next()? != link_digest(url.as_str()) {
+    if lines.next()? != workdir::link_digest(url.as_str()) {
         return None;
     }
     let inside = |name: &str| {

@@ -9,8 +9,6 @@ use wirecatch_media::output::{ImageFormat, OutputJob, SubtitleFormat, SubtitlePi
 use wirecatch_sites::cookie_scope::site_of;
 use wirecatch_sites::public_suffix::SuffixList;
 
-use super::placement::link_digest;
-
 pub(super) const COVER: &str = "cover.image";
 pub(super) const METADATA: &str = "metadata.txt";
 /// Written before a file is placed, so a next run after a failure, an answer about a taken name or a crash places it without downloading it again:
@@ -46,6 +44,17 @@ pub(super) fn joined(ext: &str) -> String {
 
 /// The digest of the link the folder's contents came from (a token in a link stays out of the folder).
 const LINK: &str = "link.digest";
+
+pub(super) fn link_digest(url: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hex = String::with_capacity(64);
+    for byte in Sha256::digest(url.as_bytes()) {
+        for nibble in [byte >> 4, byte & 0xf] {
+            hex.extend(char::from_digit(u32::from(nibble), 16));
+        }
+    }
+    hex
+}
 
 /// Removes `work`, if it is there.
 async fn clear(work: &Path) -> std::io::Result<()> {
