@@ -68,11 +68,17 @@ impl Backend {
         }
     }
 
-    /// A backend whose manager never opens, for forms that only read `now`.
+    /// A test backend with the usual workers and no manager open yet.
     #[cfg(test)]
     pub fn unopened() -> Self {
+        Self::unopened_on(Self::runtime().expect("a test runtime"))
+    }
+
+    /// A test backend on the supplied runtime, without starting the manager.
+    #[cfg(test)]
+    pub fn unopened_on(runtime: tokio::runtime::Runtime) -> Self {
         Self {
-            runtime: Self::runtime().expect("a test runtime"),
+            runtime,
             core: Arc::new(Core::preparing(config)),
             library_subscribed: Arc::default(),
             serving: None,
@@ -324,7 +330,7 @@ mod tests {
 
         let asked = Rc::new(RefCell::new(Vec::new()));
         let seen = Rc::clone(&asked);
-        let _library = cx.update(|cx| {
+        let library = cx.update(|cx| {
             cx.set_global(Backend {
                 runtime,
                 core: Arc::clone(&core),
@@ -339,7 +345,7 @@ mod tests {
                 _ => panic!("unexpected request"),
             })
             .detach();
-            library
+            library.downgrade()
         });
         // Send both commands before GPUI has processed the first snapshot.
         cx.update(|cx| {
@@ -350,10 +356,17 @@ mod tests {
             });
         });
         cx.run_until_parked();
-        cx.update(|cx| {
+        // Release the windows' library and wake its listener here, before the database
+        // thread can wake it by dropping the last sender.
+        let backend = cx.update(|cx| {
             let backend = cx.remove_global::<Backend>();
-            backend.runtime.block_on(quit::stop(&core));
+            cx.clear_globals();
+            backend
         });
+        assert!(library.upgrade().is_none());
+        manager.request_window();
+        cx.run_until_parked();
+        backend.runtime.block_on(quit::stop(&core));
         assert_eq!(*asked.borrow(), ["https://example.test/file", "window"]);
     }
 }

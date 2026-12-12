@@ -715,6 +715,47 @@ describe('MediaWatcher', () => {
     expect(registry.itemsOn(4, 'https://example.com/watch?v=1')).toEqual([]);
   });
 
+  it('keeps restored media on the first fragment update, without adopting earlier requests', async () => {
+    const page = 'https://example.com/watch?v=1';
+    const before = setup();
+    await before.watcher.onUrlChange(4, page);
+    await before.watcher.onResponse(hlsResponse());
+
+    const registry = new MediaRegistry();
+    const ready = Promise.resolve().then(() =>
+      registry.restore(before.registry.save(), new Map([[4, page]])),
+    );
+    const watcher = new MediaWatcher(registry, {
+      ready,
+      isPrivateTab: () => Promise.resolve(false),
+      privateWindowsOn: () => Promise.resolve(false),
+    });
+    watcher.onRequest({ tabId: 4, requestId: 'unknown' });
+    const update = watcher.onUrlChange(4, `${page}#chapter`);
+    watcher.onRequest({ tabId: 4, requestId: 'current' });
+    await update;
+    await watcher.onResponse(
+      response({ requestId: 'unknown', url: 'https://cdn.example.com/old.mpd' }),
+    );
+    const current = 'https://cdn.example.com/current.mpd';
+    await watcher.onResponse(response({ requestId: 'current', url: current }));
+    expect(registry.items(4).map((item) => item.url)).toEqual([hlsResponse().url, current]);
+  });
+
+  it('keeps a request from a known page when the first address update repeats it', async () => {
+    const { registry, watcher } = setup();
+    const page = 'https://example.com/watch?v=1';
+    watcher.onRequest({ tabId: 4, requestId: 'unknown' });
+    registry.restore(null, new Map([[4, page]]));
+    watcher.onRequest({ tabId: 4, requestId: 'current' });
+    await watcher.onUrlChange(4, page);
+    await watcher.onResponse(
+      response({ requestId: 'unknown', url: 'https://cdn.example.com/old.mpd' }),
+    );
+    await watcher.onResponse(hlsResponse({ requestId: 'current' }));
+    expect(registry.items(4).map((item) => item.url)).toEqual([hlsResponse().url]);
+  });
+
   it('ignores old playlists arriving before and after the new page starts playing', async () => {
     const { registry, watcher } = setup();
     await watcher.onUrlChange(4, 'https://example.com/watch?v=1');

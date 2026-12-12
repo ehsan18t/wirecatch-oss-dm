@@ -188,6 +188,11 @@ export class MediaRegistry {
     return () => this.#listeners.delete(listener);
   }
 
+  /** The address recorded for this tab by navigation or restore, without its fragment. */
+  page(tabId: number): string | undefined {
+    return this.#pages.get(tabId);
+  }
+
   items(tabId: number): readonly MediaItem[] {
     return this.#tabs.get(tabId) ?? [];
   }

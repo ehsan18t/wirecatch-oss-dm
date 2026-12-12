@@ -61,9 +61,13 @@ export function mediaAt(
   return hit;
 }
 
+// Only for use on the page: two different players' sources can both be null in a message.
+export function elementSource(el: HTMLMediaElement): string {
+  return nonEmpty(el.currentSrc) ?? nonEmpty(el.src) ?? el.querySelector('source')?.src ?? '';
+}
+
 export function elementInfo(el: HTMLMediaElement): ElementInfo {
-  // The browser reports a missing address as an empty string.
-  const src = nonEmpty(el.currentSrc) ?? nonEmpty(el.src) ?? el.querySelector('source')?.src ?? '';
+  const src = elementSource(el);
   // `blob:`, `data:` and `mediasource:` addresses mean nothing outside the page: not sent.
   return { src: isWebSrc(src) ? src : null, audio: el.tagName === 'AUDIO' };
 }

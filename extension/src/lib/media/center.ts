@@ -153,13 +153,18 @@ export function currentFrameUrl(sender: ContentSender, location: string | null):
   return recorded;
 }
 
+interface Subscription {
+  push: (view: MediaView) => void;
+  latest: symbol;
+}
+
 /**
  * The background side of media: answers the media button, keeps open popups'
  * lists current, and sends what the person picked to the app.
  */
 export class MediaCenter {
   readonly #deps: MediaCenterDeps;
-  readonly #watchers = new Map<number, Set<(view: MediaView) => void>>();
+  readonly #watchers = new Map<number, Set<Subscription>>();
   #saveTimer: ReturnType<typeof setTimeout> | null = null;
   /** Settles once the saved lists are back; questions about a tab wait for it. */
   #ready: Promise<void> = Promise.resolve();
@@ -168,11 +173,7 @@ export class MediaCenter {
     this.#deps = deps;
     deps.registry.onChange((tabId) => {
       this.#scheduleSave();
-      const watchers = this.#watchers.get(tabId);
-      if (watchers === undefined || watchers.size === 0) return;
-      void this.view(tabId).then((view) => {
-        for (const push of watchers) push(view);
-      });
+      void this.refresh(tabId);
     });
   }
 
@@ -305,18 +306,34 @@ export class MediaCenter {
 
   /** Sends the tab's list now and after every change, until the returned function is called. */
   watch(tabId: number, push: (view: MediaView) => void): () => void {
-    let set = this.#watchers.get(tabId);
-    if (set === undefined) {
-      set = new Set();
-      this.#watchers.set(tabId, set);
-    }
-    set.add(push);
-    void this.view(tabId).then(push);
+    const watchers = this.#watchers.get(tabId) ?? new Set<Subscription>();
+    this.#watchers.set(tabId, watchers);
+    const initial = Symbol('initial list');
+    const subscription = { push, latest: initial };
+    watchers.add(subscription);
+    void this.view(tabId).then((view) => {
+      if (watchers.has(subscription) && subscription.latest === initial) push(view);
+    });
     return () => {
-      const current = this.#watchers.get(tabId);
-      current?.delete(push);
-      if (current?.size === 0) this.#watchers.delete(tabId);
+      if (watchers.delete(subscription) && watchers.size === 0) this.#watchers.delete(tabId);
     };
+  }
+
+  /** A page change can change the popup's page entry even when the media list is empty. */
+  async refresh(tabId: number, navigation?: Promise<void>): Promise<void> {
+    const watchers = this.#watchers.get(tabId);
+    if (watchers === undefined) return navigation;
+    const latest = Symbol('list update');
+    for (const watcher of watchers) watcher.latest = latest;
+    if (navigation !== undefined) {
+      // Clearing the previous page's media may already have triggered a newer refresh.
+      await navigation;
+      if ([...watchers].every((watcher) => !(watcher.latest === latest))) return;
+    }
+    const view = await this.view(tabId);
+    for (const watcher of watchers) {
+      if (watcher.latest === latest) watcher.push(view);
+    }
   }
 
   /**
