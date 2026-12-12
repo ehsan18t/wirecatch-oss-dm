@@ -222,6 +222,14 @@ impl Partial {
     }
 }
 
+/// The destination choice (D88) and whether this run was granted Replace.
+#[derive(Clone, Copy, Default)]
+pub(super) struct DestinationAnswer {
+    pub choice: Option<OnExisting>,
+    /// See [`Answers::replace_granted`].
+    pub replace_granted: bool,
+}
+
 /// One download.
 pub(super) struct Entry {
     pub row: DownloadSummary,
@@ -258,7 +266,7 @@ pub(super) struct Entry {
     /// other download, including direct media files.
     pub media_job: Option<MediaJob>,
     /// What the person chose for the file already in its folder (D88), for its next run, also after a restart.
-    pub on_existing: Option<OnExisting>,
+    pub destination: DestinationAnswer,
     /// See [`Answers::plain_name`]. The row keeps showing it; only the path differs.
     pub plain_name: Option<String>,
     /// See [`Answers::confirmed_name`].
@@ -393,6 +401,8 @@ pub(super) enum Stop {
     FileExists,
     /// The server's name changes the file type of the confirmed name (D166): it is [`Run::server_name`].
     FileTypeChanged,
+    /// A saved Replace could not be confirmed and an existing destination must be preserved.
+    UnconfirmedReplace,
 }
 
 /// What a download that is being cancelled does once it has stopped.
@@ -882,7 +892,8 @@ impl Entry {
             }),
             stranded: self.stranded.clone(),
             answers: Answers {
-                on_existing: self.on_existing,
+                on_existing: self.destination.choice,
+                replace_granted: self.destination.replace_granted,
                 expect: self.expect.clone(),
                 plain_name: self.plain_name.clone(),
                 confirmed_name: self.confirmed_name.clone(),
@@ -899,6 +910,16 @@ impl Entry {
     /// can also have left partials at its recorded paths.
     pub fn owns_partial(&self) -> bool {
         self.naming.writing || self.media_job.is_some() || self.stranded.is_some()
+    }
+
+    /// A saved direct transfer did not begin writing, and the older writer
+    /// could have kept a Replace answer that cancellation had withdrawn.
+    pub fn has_unconfirmed_replace(&self) -> bool {
+        self.naming.settled
+            && !self.naming.writing
+            && self.media_job.is_none()
+            && self.destination.choice == Some(OnExisting::Replace)
+            && !self.destination.replace_granted
     }
 
     /// What a removal or cancellation must finish deleting, even after a restart.
@@ -985,7 +1006,7 @@ pub(super) fn idle_entry(url: &str, chosen_by: ChosenBy) -> Entry {
         through_proxy: None,
         cleanup: None,
         hold: Hold::Free,
-        on_existing: None,
+        destination: DestinationAnswer::default(),
         plain_name: None,
         next_run: NextRun::Continues,
         confirmed_name: None,
@@ -1034,7 +1055,7 @@ mod tests {
             through_proxy: None,
             cleanup: None,
             hold: Hold::Free,
-            on_existing: None,
+            destination: DestinationAnswer::default(),
             plain_name: None,
             next_run: NextRun::Continues,
             confirmed_name: None,

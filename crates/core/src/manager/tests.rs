@@ -448,7 +448,11 @@ async fn a_path_another_download_took_is_not_replaced_kept_or_asked_about() {
         manager.on_found(state, late, &found);
         let entry = &state.downloads[&late];
         assert_eq!(entry.path(), late_path, "{then:?}");
-        assert_eq!(entry.on_existing, Some(OnExisting::KeepBoth), "{then:?}");
+        assert_eq!(
+            entry.destination.choice,
+            Some(OnExisting::KeepBoth),
+            "{then:?}"
+        );
         assert_eq!(entry.row.status, DownloadStatus::Queued, "{then:?}");
         assert_eq!(state.claimed.holder(&path), Some(holder), "{then:?}");
         assert!(state.file_exists.is_empty(), "{then:?}");
@@ -1650,13 +1654,19 @@ async fn a_replace_that_failed_at_its_start_is_not_completed_by_a_restart() {
         let mut state = manager.lock();
         let entry = state.downloads.get_mut(&id).unwrap();
         entry.naming.settled = true;
-        entry.on_existing = Some(super::state::OnExisting::Replace);
+        entry.destination.choice = Some(super::state::OnExisting::Replace);
+        entry.destination.replace_granted = true;
     }
     manager.resume(id).unwrap();
     wait_until("the run's failure", || {
         manager.lock().downloads[&id].row.status == DownloadStatus::Failed
     })
     .await;
+    let error = manager.lock().downloads[&id].row.error.clone().unwrap();
+    assert!(
+        error.message.ends_with("refused the part file"),
+        "{error:?}"
+    );
     manager.shutdown().await;
     drop(manager);
 

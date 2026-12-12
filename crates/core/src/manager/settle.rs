@@ -112,7 +112,7 @@ impl Manager {
         run_id: u64,
         remote: &ServerAnswer,
     ) -> Result<Option<PathBuf>, String> {
-        let (path, keep_both) = {
+        let (path, keep_both, unconfirmed) = {
             let mut state = self.lock();
             let entry = current_run(&state, id, run_id)?;
             if !entry.naming.settled {
@@ -120,10 +120,9 @@ impl Manager {
             }
             let path = entry.path().to_path_buf();
             let writing = entry.naming.writing;
-            // Older queued retries did not record KeepBoth. Only a recorded Replace
-            // allows a non-writing download to take an occupied settled path.
-            let keep_both =
-                (entry.on_existing != Some(OnExisting::Replace)).then_some(entry.row.category);
+            let unconfirmed = entry.has_unconfirmed_replace();
+            let keep_both = (entry.destination.choice != Some(OnExisting::Replace) || unconfirmed)
+                .then_some(entry.row.category);
             if let Some(expect) = &entry.expect {
                 check_expectation(expect, remote)?;
                 if let Some(entry) = state.downloads.get_mut(&id) {
@@ -135,8 +134,11 @@ impl Manager {
                 self.take_over_after_answer(&mut state, id);
                 return Ok(Some(path));
             }
-            (path, keep_both)
+            (path, keep_both, unconfirmed)
         };
+        if unconfirmed {
+            self.retire_unconfirmed_replace(id, run_id, &path)?;
+        }
         if let Some(category) = keep_both {
             let place = Place {
                 dir: path.parent().map_or_default(Path::to_path_buf),
@@ -177,6 +179,26 @@ impl Manager {
             Err(error) => warn!(id = id.0, %error, "could not create a download's part file"),
         }
         Ok(Some(path))
+    }
+
+    /// Rechecks at acquisition, not at startup: a paused queue can wait while
+    /// something else takes the old filename. A sidecar alone is not a final file to replace.
+    fn retire_unconfirmed_replace(
+        &self,
+        id: DownloadId,
+        run_id: u64,
+        path: &Path,
+    ) -> Result<(), String> {
+        let vacant = matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+        let mut state = self.lock();
+        current_run(&state, id, run_id)?;
+        let entry = state.downloads.get_mut(&id).ok_or(REMOVED)?;
+        entry.destination.choice = Some(OnExisting::KeepBoth);
+        if vacant {
+            return Ok(());
+        }
+        entry.stop(Stop::UnconfirmedReplace);
+        Err(wirecatch_messages::unconfirmed_replace().message)
     }
 
     /// [`settle_path`](Self::settle_path), asking `free_on_disk` whether a path is
