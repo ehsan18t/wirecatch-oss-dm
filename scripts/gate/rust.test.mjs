@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -57,4 +58,42 @@ test('--no-fail-fast reaches cargo', () => {
 
 test('the bridge variable is read from the crate that names it', () => {
   assert.match(bridgeVariable(), /^WIRECATCH_\w+$/);
+});
+
+test('--no-fail-fast runs HTTP/3 after a workspace failure without passing the gate', () => {
+  // Keep the gate and its test runner real. Only Cargo is a stand-in.
+  const preload = `
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+
+const spawn = childProcess.spawn;
+childProcess.spawnSync = (command, args) => {
+  if (command !== 'cargo' || args[0] !== 'metadata') throw new Error('Expected cargo metadata');
+  const bridge = { name: 'wirecatch-bridge', targets: [{ name: 'bridge', kind: ['bin'] }] };
+  return { status: 0, stdout: JSON.stringify({ target_directory: '.', packages: [bridge] }) };
+};
+childProcess.spawn = (command, args, options) => {
+  if (command !== 'cargo' || args[0] !== 'test') throw new Error('Expected cargo test');
+  const script = args.includes('--workspace') ? 'process.exit(7)' : 'console.log("ran", ...process.argv.slice(1))';
+  return spawn(process.execPath, ['-e', script, '--', ...args], options);
+};
+syncBuiltinESMExports();
+`;
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--import',
+      `data:text/javascript,${encodeURIComponent(preload)}`,
+      join(ROOT, 'scripts', 'gate.mjs'),
+      'rust-test',
+      '--no-desktop',
+      '--no-fail-fast',
+      'fmt',
+    ],
+    { encoding: 'utf8', timeout: 30_000 },
+  );
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /--workspace.*failed with status 7/);
+  assert.match(result.stdout, /^ran test .*--features http3.*--no-fail-fast/m);
+  assert.doesNotMatch(result.stdout, /=== fmt/);
 });
