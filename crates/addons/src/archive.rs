@@ -16,10 +16,10 @@ use std::path::{Component, Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use super::manifest::{AddonComponent, ArchiveKind, Sha256Digest};
-use wirecatch_engine::units::{GIB, MIB_USIZE};
 
 /// Largest single file accepted from an archive (Deno is about 100 MB).
-const MAX_FILE: u64 = GIB;
+const MAX_FILE: u64 = 1024 * 1024 * 1024;
+const HASH_BUFFER: usize = 1024 * 1024;
 
 /// Opens a downloaded release file for checking and unpacking. On Windows no
 /// other program may write to, replace or delete it while it is open, so the
@@ -51,7 +51,7 @@ pub fn sha256_file(path: &Path) -> io::Result<Sha256Digest> {
 pub fn sha256_of(file: &mut File) -> io::Result<Sha256Digest> {
     file.seek(SeekFrom::Start(0))?;
     let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; MIB_USIZE];
+    let mut buf = vec![0u8; HASH_BUFFER];
     loop {
         let n = file.read(&mut buf)?;
         if n == 0 {
@@ -536,7 +536,7 @@ mod tests {
 
     fn release_file() -> ReleaseFile {
         ReleaseFile::new(
-            wirecatch_engine::Url::parse("https://example.com/tool").unwrap(),
+            url::Url::parse("https://example.com/tool").unwrap(),
             Sha256Digest::from_bytes([0; 32]),
             1,
         )

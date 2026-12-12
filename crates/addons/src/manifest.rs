@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 
 use serde::{Deserialize, Serialize};
-use wirecatch_engine::Url;
+use url::Url;
 use wirecatch_product::ADDON_FILES_URL;
 
 pub use super::signature::{Fingerprint, PinnedKey};
