@@ -122,14 +122,30 @@ const isSaved = object({ v: literal(1), tabs: arrayOf(isUnknown) });
 const isSavedTab = tuple(isNumber, arrayOf(isUnknown), isUnknown);
 
 // Repeat requests refresh activity without moving the popup entry. On ties keep the later entry.
-export function latestStream(items: readonly MediaItem[], frameId?: number): MediaItem | undefined {
+export function latestStream(
+  items: readonly MediaItem[],
+  frameId?: number,
+  kind?: 'hls' | 'dash',
+): MediaItem | undefined {
   let latest: MediaItem | undefined;
   for (const item of items) {
     if (frameId !== undefined && item.frameId !== frameId) continue;
-    if (item.kind !== 'hls' && item.kind !== 'dash') continue;
+    if (item.kind === 'direct' || (kind !== undefined && item.kind !== kind)) continue;
     if (latest === undefined || item.lastActive >= latest.lastActive) latest = item;
   }
   return latest;
+}
+
+// After switching back and forth, more than one master may still be in the window.
+function activeHlsStream(
+  items: readonly MediaItem[],
+  frameId: number,
+  now: number,
+): MediaItem | undefined {
+  const stream = latestStream(items, frameId, 'hls');
+  return stream !== undefined && now - stream.lastActive <= HLS_STREAM_WINDOW_MS
+    ? stream
+    : undefined;
 }
 
 function fromSaved(item: SavedItem): MediaItem {
@@ -197,10 +213,7 @@ export class MediaRegistry {
     const index = list.findIndex((i) => i.key === key);
     if (index !== -1) return this.#seenAgain(tabId, index, detection, now);
     if (detection.kind === 'hls') {
-      const stream = list.find(
-        (i) =>
-          i.kind === 'hls' && i.frameId === frameId && now - i.lastActive <= HLS_STREAM_WINDOW_MS,
-      );
+      const stream = activeHlsStream(list, frameId, now);
       if (stream !== undefined) {
         if (detection.sentCookies !== undefined) stream.sentCookies = detection.sentCookies;
         return this.#refresh(tabId, stream, now);

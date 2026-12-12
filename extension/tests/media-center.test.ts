@@ -30,6 +30,7 @@ import {
 import { chooseTarget, describeTarget, type ButtonContext } from '../src/lib/media/choose';
 import type { Detection } from '../src/lib/media/detect';
 import {
+  HLS_STREAM_WINDOW_MS,
   MediaRegistry,
   type MediaItem,
   type SavedMedia,
@@ -124,6 +125,24 @@ describe('chooseTarget (what the media button sends)', () => {
       const list = restored.items(1);
       expect(chooseTarget(list, context())?.url).toBe(HLS.url);
       expect(list.map((item) => item.url)).toEqual([HLS.url, DASH.url]);
+    }
+  });
+
+  it('keeps a variant with the most recently active HLS stream in its frame', () => {
+    const other = { ...HLS, url: 'https://cdn.example.com/other/master.m3u8' };
+    for (const gap of [0, 1]) {
+      let now = 0;
+      const registry = new MediaRegistry({ now: () => now });
+      registry.add(1, HLS);
+      now += HLS_STREAM_WINDOW_MS + 1;
+      registry.add(1, other);
+      now++;
+      registry.add(1, HLS);
+      now += gap;
+      registry.add(1, other);
+      now++;
+      registry.add(1, { ...HLS, url: 'https://cdn.example.com/other/720p.m3u8' });
+      expect(chooseTarget(registry.items(1), context())?.url).toBe(other.url);
     }
   });
 
