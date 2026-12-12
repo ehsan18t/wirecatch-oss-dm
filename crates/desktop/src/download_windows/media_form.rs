@@ -25,12 +25,12 @@ use wirecatch_protocol::{DownloadId, QuestionId, QueueId};
 use wirecatch_shell::activity::format_bytes;
 use wirecatch_shell::{api, host};
 
+use super::destination::{ProposedFolder, destination_queue, earlier_chip, queue_badge_picker};
 use super::media_output::{
     OutputChoice, conversion_note, fit_for, format_label, holds_subtitles, kbps_for, quality_notes,
     shown_subtitles, size_for, subtitle_reason, subtitle_toggle, video_length,
 };
 use super::proposed_name::ProposedName;
-use super::view::{ProposedFolder, destination_queue, earlier_chip, queue_badge_picker};
 use crate::backend::Backend;
 use crate::library::Library;
 use crate::text;
@@ -685,6 +685,7 @@ impl MediaForm {
             .gap_2()
             .child(h_flex().flex_1().min_w_0().child(queue_badge_picker(
                 "media-queue",
+                self.library.read(cx),
                 self.choice.queue,
                 &self.choice.queue_reason,
                 self.queue,
@@ -943,20 +944,10 @@ mod tests {
             gpui_kit::component::init(cx);
             cx.set_global(Backend::unopened());
         });
-        let (host, cx) = cx.add_window_view(|window, cx| {
+        cx.add_window_view(|window, cx| {
             let library = cx.new(|_| Library::empty());
-            Undrawn(cx.new(|cx| MediaForm::new(choice, library, window, cx)))
-        });
-        (host.read_with(cx, |host, _| host.0.clone()), cx)
-    }
-
-    /// Holds the form in a window without drawing it: its queue badge needs the app's windows.
-    struct Undrawn(Entity<MediaForm>);
-
-    impl Render for Undrawn {
-        fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
-            div()
-        }
+            MediaForm::new(choice, library, window, cx)
+        })
     }
 
     fn field_text(form: &Entity<MediaForm>, cx: &mut VisualTestContext) -> String {

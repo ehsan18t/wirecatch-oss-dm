@@ -4,6 +4,7 @@
 //! Which windows are open and where they go is `wirecatch_shell::download_windows`; this opens and
 //! closes the GPUI windows it says.
 
+mod destination;
 pub mod finished;
 mod media_form;
 pub mod media_output;
@@ -28,6 +29,9 @@ use wirecatch_shell::download_windows::{
 
 use crate::library::Library;
 use view::DownloadWindow;
+
+/// How strongly a chip or panel is tinted with its colour.
+const TINT: f32 = 0.14;
 
 /// The download windows, kept for the life of the app.
 struct Windows {
