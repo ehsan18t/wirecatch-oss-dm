@@ -46,7 +46,9 @@
 
   async function copyDiagnostics(read: (connection: string) => Promise<string>): Promise<void> {
     try {
-      await navigator.clipboard.writeText(await read(connectionBadge(status).label));
+      await navigator.clipboard.writeText(
+        await read(status === null ? 'Extension restarted' : connectionBadge(status).label),
+      );
       model.feedback = { tone: 'success', text: 'Diagnostics copied.' };
     } catch (error) {
       model.feedback = {
@@ -70,8 +72,10 @@
 
   let mainArea = $state<HTMLElement | null>(null);
   const snapshot = $derived(model.snapshot);
-  const status = $derived(snapshot?.status ?? { state: 'connecting' as const });
-  const problem = $derived(status.state === 'unavailable' ? status.problem : null);
+  const status = $derived(
+    model.restartMessage === null ? (snapshot?.status ?? { state: 'connecting' as const }) : null,
+  );
+  const problem = $derived(status?.state === 'unavailable' ? status.problem : null);
   const groups = $derived(model.groups);
   // The cards that do not fold come before the page's media, the folds after it.
   const firstFold = $derived(groups?.findIndex((g) => g.title !== null) ?? -1);
@@ -92,7 +96,7 @@
   />
 
   <main
-    aria-busy={snapshot === null}
+    aria-busy={snapshot === null && status !== null}
     tabindex="-1"
     class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 pb-3"
     bind:this={mainArea}
@@ -119,7 +123,9 @@
       fallback={() => mainArea}
     />
 
-    {#if groups === null}
+    {#if status === null}
+      <p role="alert" class="px-1 text-ui text-ink">{model.restartMessage}</p>
+    {:else if groups === null}
       <!-- The settings are the app's: while it is not connected, say so instead of showing values it may have changed. -->
       <p class="px-1 text-ui text-ink-muted">{waitingNote(status)}</p>
     {:else}

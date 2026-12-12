@@ -68,10 +68,10 @@ function withEdit(
 }
 
 /** What a request gets when the background script went away before it answered. */
-const RESTARTED: Result = {
+const RESTARTED = {
   ok: false,
   message: 'The extension restarted. Close and reopen this popup.',
-};
+} satisfies Result;
 
 /**
  * The popup's view of the background state. Setting changes show at once (an optimistic
@@ -79,6 +79,8 @@ const RESTARTED: Result = {
  */
 export class PopupModel {
   snapshot = $state<Snapshot | null>(null);
+  /** Only the popup's own port is terminal. The background can reconnect to the app. */
+  restartMessage = $state<string | null>(null);
   feedback = $state<Feedback | null>(null);
   /** The active tab's "Media on this page" list; null until the background sends it. */
   media = $state<MediaView | null>(null);
@@ -112,16 +114,25 @@ export class PopupModel {
   constructor(channel: Channel<PopupRequest, unknown>) {
     this.#channel = channel;
     channel.onMessage.addListener((raw) => {
-      if (isBackgroundMessage(raw)) this.#receive(raw);
+      if (this.restartMessage === null && isBackgroundMessage(raw)) this.#receive(raw);
     });
-    channel.onDisconnect.addListener(() => {
-      this.#requests.settleAll(RESTARTED);
-    });
+    channel.onDisconnect.addListener(() => this.#disconnected());
+  }
+
+  #disconnected(): void {
+    if (this.restartMessage !== null) return;
+    this.restartMessage = RESTARTED.message;
+    this.snapshot = null;
+    this.media = null;
+    this.mediaStatus = {};
+    this.feedback = null;
+    this.#requests.settleAll(RESTARTED);
+    this.#settleWaiting();
   }
 
   /**
    * Resolves once what a page shows first is in: the snapshot, and with `media` the active tab's
-   * media list as well. A page mounts after it, so it opens at its final size.
+   * media list as well, or when the port closes and the page can show how to recover.
    */
   loaded(media: boolean): Promise<void> {
     return new Promise((resolve) => {
@@ -131,8 +142,10 @@ export class PopupModel {
   }
 
   #settleWaiting(): void {
-    if (this.snapshot === null) return;
-    const ready = this.#waiting.filter((w) => !w.media || this.media !== null);
+    if (this.snapshot === null && this.restartMessage === null) return;
+    const ready = this.#waiting.filter(
+      (w) => !w.media || this.media !== null || this.restartMessage !== null,
+    );
     this.#waiting = this.#waiting.filter((w) => !ready.includes(w));
     for (const w of ready) w.resolve();
   }
@@ -158,6 +171,7 @@ export class PopupModel {
   }
 
   #settled(result: Result): boolean {
+    if (this.restartMessage !== null) return false;
     if (result.ok) return true;
     this.feedback = { tone: 'error', text: `That change was not saved. ${result.message}` };
     return false;
@@ -166,6 +180,7 @@ export class PopupModel {
   /** Starts Wirecatch if it is closed and shows its browser settings. */
   async openSettings(): Promise<boolean> {
     const result = await this.#send({ type: 'open_settings' });
+    if (this.restartMessage !== null) return false;
     if (!result.ok) this.feedback = { tone: 'error', text: result.message };
     return result.ok;
   }
@@ -201,6 +216,7 @@ export class PopupModel {
       [key]: { tone: 'busy', text: `Sending to ${PRODUCT_NAME}…` },
     };
     const result = await this.#send({ type: 'download_media', tabId: view.tabId, key });
+    if (this.restartMessage !== null) return;
     this.mediaStatus = {
       ...this.mediaStatus,
       [key]: result.ok
@@ -211,18 +227,20 @@ export class PopupModel {
 
   async #simple(command: PopupCommand, success: string): Promise<void> {
     const result = await this.#send(command);
+    if (this.restartMessage !== null) return;
     this.feedback = result.ok
       ? { tone: 'success', text: success }
       : { tone: 'error', text: result.message };
   }
 
   #send(command: PopupCommand): Promise<Result> {
+    if (this.restartMessage !== null) return Promise.resolve(RESTARTED);
     const { id, result } = this.#requests.start();
     try {
       this.#channel.postMessage({ id, command });
     } catch (error) {
       log.warn('popup', 'Could not reach the background', error);
-      this.#requests.settle(id, RESTARTED);
+      this.#disconnected();
     }
     return result;
   }
