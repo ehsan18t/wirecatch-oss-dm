@@ -243,7 +243,7 @@ async fn reading(
     Ok(info)
 }
 
-/// The formats this attempt downloads: the saved ones while the page lists them, else what it offers now at the row's quality. A page with none of that quality ends the download, since no try can change it.
+/// The exact saved tracks take precedence over a new offer while they still fit the output.
 async fn formats_now(
     job: &Job,
     page: &PageJob,
@@ -251,8 +251,18 @@ async fn formats_now(
     work: &Path,
 ) -> Result<Option<choice::RenewedFormats>, PageError> {
     let listed = info.all_formats();
-    let lists = |id: &FormatId| listed.iter().any(|f| &f.id == id);
-    if [&page.video, &page.audio].into_iter().flatten().all(lists) {
+    let find = |id: &FormatId| listed.iter().find(|f| &f.id == id);
+    let video = page.video.as_ref().and_then(find);
+    let audio = page.audio.as_ref().and_then(find);
+    if video.is_some() == page.video.is_some()
+        && audio.is_some() == page.audio.is_some()
+        && choice::formats_fit(
+            video,
+            audio,
+            page.output.as_ref(),
+            joined_container(page.keep_ext.as_deref(), job),
+        )
+    {
         workdir::claim_for_formats(work, &job.url, None)
             .await
             .map_err(|e| disk(&e, &job.output))?;
@@ -260,7 +270,7 @@ async fn formats_now(
     }
     let now = choice::formats_of_quality(info, &job.quality, page.output.as_ref())?;
     let ids = ytdlp::ids(now.video.as_ref(), now.audio.as_ref());
-    warn!(%ids, "the page no longer lists the saved formats; taking its formats of the same quality");
+    warn!(%ids, "the saved tracks are missing or incompatible; taking tracks of the same quality");
     workdir::claim_for_formats(work, &job.url, Some(&ids))
         .await
         .map_err(|e| disk(&e, &job.output))?;

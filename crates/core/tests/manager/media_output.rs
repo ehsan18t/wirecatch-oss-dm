@@ -489,11 +489,11 @@ async fn a_paused_conversion_starts_again_without_downloading() -> TestResult {
     Ok(())
 }
 
-/// A queued M4A whose format id expires takes the new AAC when there is one, or
+/// A queued M4A whose format id disappears or names Opus takes the new AAC when there is one, or
 /// converts the available Opus. A pause in that pass does not lose the decision.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn new_format_ids_still_save_the_audio_as_chosen() -> TestResult {
-    for available_aac in [false, true] {
+    for (opus_id, available_aac) in [("251", false), ("251", true), ("140", false), ("140", true)] {
         let server = FileServer::start().await;
         let mut h = ready(&server).await?;
         let choice = choice_for(&h, &server, 11).await?;
@@ -520,6 +520,11 @@ async fn new_format_ids_still_save_the_audio_as_chosen() -> TestResult {
         } else {
             formats.retain(|f| f["format_id"] != "140");
         }
+        let opus = formats
+            .iter_mut()
+            .find(|f| f["format_id"] == "251")
+            .unwrap();
+        opus["format_id"] = opus_id.into();
         tell_tool(&h, "info.json", &listing.to_string())?;
         tell_tool(
             &h,
@@ -553,10 +558,42 @@ async fn new_format_ids_still_save_the_audio_as_chosen() -> TestResult {
     Ok(())
 }
 
+/// A higher bit rate alone does not make the saved choice unusable.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_still_compatible_track_survives_a_better_offer() -> TestResult {
+    let server = FileServer::start().await;
+    let mut h = ready(&server).await?;
+    let choice = choice_for(&h, &server, 13).await?;
+    let audio = choice.options.iter().find(|o| o.audio_only).unwrap();
+    let mut pick = selection(&audio.id, OutputFormat::M4a);
+    pick.later = true;
+    let id = h.manager.choose_media(choice.id, pick).await?;
+    h.restart().await?;
+    let mut listing: serde_json::Value = serde_json::from_str(&page_info(&server))?;
+    let formats = listing["formats"].as_array_mut().unwrap();
+    let mut better = formats
+        .iter()
+        .find(|f| f["format_id"] == "140")
+        .unwrap()
+        .clone();
+    server.put("fmt/better.m4a", mp4_data(30 * KIB_USIZE));
+    better["format_id"] = "141".into();
+    better["abr"] = 192.into();
+    better["url"] = server.url("fmt/better.m4a").to_string().into();
+    formats.push(better);
+    tell_tool(&h, "info.json", &listing.to_string())?;
+    h.manager.resume(id)?;
+    let saved = h.wait_status(id, DownloadStatus::Completed).await;
+    assert!(has_pair(&ffmpeg_args(&saved.path)?, "-c:a", "copy"));
+    assert_eq!(server.requests("fmt/a140.m4a"), 1);
+    assert_eq!(server.requests("fmt/better.m4a"), 0);
+    Ok(())
+}
+
 /// AV1 in MP4 with AAC belongs in MKV when the video is saved as it comes, whichever tool joins it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn new_format_ids_keep_the_original_in_a_container_that_fits() -> TestResult {
-    for delegated in [false, true] {
+    for (video_id, delegated) in [("new-av1", false), ("new-av1", true), ("137", false)] {
         let server = FileServer::start().await;
         let mut h = ready(&server).await?;
         let choice = choice_for(&h, &server, 12).await?;
@@ -584,7 +621,7 @@ async fn new_format_ids_keep_the_original_in_a_container_that_fits() -> TestResu
             .iter_mut()
             .find(|f| f["format_id"] == "137")
             .unwrap();
-        video["format_id"] = "new-av1".into();
+        video["format_id"] = video_id.into();
         video["vcodec"] = "av01.0.08M.08".into();
         if delegated {
             video["protocol"] = "http_dash_segments".into();
