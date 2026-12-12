@@ -47,20 +47,37 @@ pub enum Stage {
     },
 }
 
+impl Stage {
+    /// Keep the failure and its retry only if the check confirms the exact same installer.
+    fn offer(self, update: AppUpdate) -> Self {
+        if matches!(&self, Self::InstallFailed { update: failed, .. } if *failed == update) {
+            self
+        } else {
+            Self::Available(update)
+        }
+    }
+
+    fn busy(&self) -> bool {
+        matches!(
+            self,
+            Self::Checking | Self::Downloading { .. } | Self::Installing
+        )
+    }
+}
+
 /// The update's stage, shown in Settings and over the downloads.
 pub struct Updates {
     pub stage: Stage,
     /// The person put the banner aside for this version.
     pub dismissed: Option<String>,
-    /// The choice of pre-release versions changed during a check, whose answer is out of date.
+    /// The choice of pre-release versions changed while a check or install was in progress.
     look_again: bool,
 }
 
 impl Updates {
-    /// The choice of pre-release versions changed. Whether to look now; during a check, the look
-    /// comes when that check ends.
+    /// Whether to look now. Never interrupt an update the person already chose.
     fn choice_changed(&mut self) -> bool {
-        self.look_again = matches!(self.stage, Stage::Checking);
+        self.look_again = self.stage.busy();
         !self.look_again
     }
 }
@@ -137,39 +154,55 @@ fn stage(cx: &App) -> Stage {
 /// Looks for a newer version. A `quiet` check keeps a failure to itself and leaves an update
 /// already found or downloading alone.
 pub fn check(quiet: bool, cx: &mut App) {
-    let busy = matches!(
-        stage(cx),
-        Stage::Checking | Stage::Downloading { .. } | Stage::Installing
-    );
-    let waiting_on_person = matches!(stage(cx), Stage::Available(_) | Stage::InstallFailed { .. });
-    if busy || (quiet && waiting_on_person) {
+    let stage = stage(cx);
+    let waiting_on_person = matches!(stage, Stage::Available(_) | Stage::InstallFailed { .. });
+    if stage.busy() || (quiet && waiting_on_person) {
         return;
     }
     if !set_up() {
         return;
     }
+    start_check(quiet, stage, cx);
+}
+
+fn start_check(quiet: bool, previous: Stage, cx: &mut App) {
     set(Stage::Checking, cx);
     let found = Backend::run(cx, |manager| async move {
         api::check_app_update(&manager).await
     });
     cx.spawn(async move |cx| {
-        let stage = match answered(found.await) {
-            Ok(Some(update)) => Stage::Available(update),
-            Ok(None) => Stage::Current,
-            Err(message) if quiet => {
-                tracing::warn!("the update check failed: {message}");
-                Stage::Unchecked
-            }
-            Err(message) => Stage::Failed(message),
-        };
+        let result = answered(found.await);
         cx.update(|cx| {
-            set(stage, cx);
-            if entity(cx).update(cx, |updates, _| std::mem::take(&mut updates.look_again)) {
-                check(false, cx);
+            if take_recheck(cx) {
+                start_check(false, previous, cx);
+                return;
             }
+            let stage = match result {
+                Ok(Some(update)) => previous.offer(update),
+                Ok(None) => Stage::Current,
+                Err(message) if quiet => {
+                    tracing::warn!("the update check failed: {message}");
+                    Stage::Unchecked
+                }
+                Err(message) => Stage::Failed(message),
+            };
+            set(stage, cx);
         });
     })
     .detach();
+}
+
+fn take_recheck(cx: &mut App) -> bool {
+    entity(cx).update(cx, |updates, _| std::mem::take(&mut updates.look_again))
+}
+
+/// An install stopped without quitting. Recheck a changed choice before offering a retry.
+fn finish(stage: Stage, cx: &mut App) {
+    if take_recheck(cx) {
+        start_check(false, stage, cx);
+    } else {
+        set(stage, cx);
+    }
 }
 
 /// The button that takes `update`, the same wherever it is offered.
@@ -212,13 +245,13 @@ pub fn install(update: &AppUpdate, cx: &mut App) {
         let result = answered(fetched.await);
         drop(shown);
         if cancel.is_cancelled() {
-            cx.update(|cx| set(Stage::Available(update), cx));
+            cx.update(|cx| finish(Stage::Available(update), cx));
             return;
         }
         let path = match result {
             Ok(path) => path,
             Err(message) => {
-                cx.update(|cx| set(Stage::InstallFailed { update, message }, cx));
+                cx.update(|cx| finish(Stage::InstallFailed { update, message }, cx));
                 return;
             }
         };
@@ -233,7 +266,7 @@ pub fn install(update: &AppUpdate, cx: &mut App) {
             Ok(()) => lifecycle::quit(cx),
             Err(e) => {
                 let message = e.to_string();
-                set(Stage::InstallFailed { update, message }, cx);
+                finish(Stage::InstallFailed { update, message }, cx);
             }
         });
     })
@@ -293,6 +326,51 @@ mod tests {
         updates.stage = Stage::Current;
         assert!(updates.choice_changed());
         assert!(!updates.look_again);
+    }
+
+    fn release() -> Result<AppUpdate, Box<dyn std::error::Error>> {
+        Ok(AppUpdate {
+            version: "2.0.0-beta.1".into(),
+            page: "https://example.test/releases".parse()?,
+            download: None,
+        })
+    }
+
+    #[test]
+    fn only_an_unchanged_offer_keeps_the_failure() -> Result<(), Box<dyn std::error::Error>> {
+        let failed = Stage::InstallFailed {
+            update: release()?,
+            message: "Setup stopped".into(),
+        };
+        let same = failed.clone().offer(release()?);
+        assert!(matches!(same, Stage::InstallFailed { message, .. } if message == "Setup stopped"));
+
+        let mut changed = release()?;
+        changed.page = "https://example.test/another".parse()?;
+        let fresh = failed.offer(changed.clone());
+        assert!(matches!(fresh, Stage::Available(update) if update == changed));
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_choice_waits_for_setup() -> Result<(), Box<dyn std::error::Error>> {
+        let cancel = CancellationToken::new();
+        let mut updates = Updates {
+            stage: Stage::Downloading {
+                update: release()?,
+                progress: Arc::default(),
+                cancel: cancel.clone(),
+            },
+            dismissed: None,
+            look_again: false,
+        };
+        assert!(!updates.choice_changed());
+        assert!(updates.look_again);
+        assert!(!cancel.is_cancelled());
+        updates.stage = Stage::Installing;
+        assert!(!updates.choice_changed());
+        assert!(updates.look_again);
+        Ok(())
     }
 
     #[test]

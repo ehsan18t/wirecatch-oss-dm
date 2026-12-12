@@ -62,7 +62,10 @@ export class MediaWatcher {
   /** Whether each tab is private; a tab never changes windows between private and normal. */
   readonly #private = new Map<number, boolean>();
   /** A reload gets a new identity even at the same address. */
-  readonly #pages = new Map<number, { address: string | null; id: symbol }>();
+  readonly #pages = new Map<
+    number,
+    { address: string | null; id: symbol; beforeRestore?: symbol }
+  >();
   /** True once `deps.ready` settled; checked first so later responses do not wait a turn. */
   #restored = false;
   /** The requesting page and, when allowed, the sent header, oldest first. */
@@ -107,7 +110,7 @@ export class MediaWatcher {
     const tables = this.#deps.mediaTables?.();
     const detection = classifyResponse(response, tables ? mediaRules(tables) : undefined);
     if (detection === null || (await this.#leftOut(response, page))) return;
-    if (this.#pages.get(tabId)?.id !== page) return;
+    if (!this.#isCurrent(tabId, page)) return;
     this.#registry.add(
       tabId,
       sent?.cookies === undefined ? detection : { ...detection, sentCookies: sent.cookies },
@@ -124,7 +127,7 @@ export class MediaWatcher {
   }
 
   async #leftOut(response: ObservedResponse, page: symbol): Promise<boolean> {
-    if (this.#pages.get(response.tabId)?.id !== page) return true;
+    if (!this.#isCurrent(response.tabId, page)) return true;
     // Firefox says on each request; Chromium does not, so the tab is asked once.
     const fromPrivate = response.incognito ?? (await this.#isPrivate(response.tabId));
     return fromPrivate && !(await this.#deps.privateWindowsOn());
@@ -140,24 +143,44 @@ export class MediaWatcher {
   async onUrlChange(tabId: number, url: string): Promise<void> {
     if (tabId < 0) return;
     const address = pageKey(url);
-    if (this.#pages.get(tabId)?.address !== address) await this.#newPage(tabId, address);
+    const page = this.#pages.get(tabId);
+    if (page?.address === address) {
+      delete page.beforeRestore;
+      return;
+    }
+    await this.#newPage(tabId, address, page === undefined || page.address === null);
   }
 
   #page(tabId: number): symbol {
-    return this.#pages.get(tabId)?.id ?? this.#startPage(tabId, null);
+    const page = this.#pages.get(tabId);
+    if (page !== undefined && page.address !== null) return page.id;
+    // Requests sent before restore can finish until the first address update.
+    // Only requests sent once the page is known can survive that update.
+    const address = this.#registry.page(tabId);
+    if (address !== undefined) return this.#startPage(tabId, address, page?.id);
+    return page?.id ?? this.#startPage(tabId, null);
   }
 
-  #startPage(tabId: number, address: string | null): symbol {
+  #isCurrent(tabId: number, id: symbol): boolean {
+    const page = this.#pages.get(tabId);
+    return page?.id === id || page?.beforeRestore === id;
+  }
+
+  #startPage(tabId: number, address: string | null, beforeRestore?: symbol): symbol {
     const id = Symbol('page');
-    this.#pages.set(tabId, { address, id });
+    this.#pages.set(tabId, { address, id, beforeRestore });
     return id;
   }
 
   /** Requests can arrive while the saved lists are loading, so mark the new page before waiting. */
-  async #newPage(tabId: number, address: string): Promise<symbol> {
+  async #newPage(tabId: number, address: string, firstUpdate = false): Promise<symbol> {
     const id = this.#startPage(tabId, address);
     await this.#whenReady();
-    if (this.#pages.get(tabId)?.id === id) this.#registry.newPage(tabId, address);
+    // Only the first address report can confirm a restored list. A reload or
+    // a move away and back always starts over, even at the saved address.
+    if (this.#pages.get(tabId)?.id !== id) return id;
+    if (!firstUpdate || this.#registry.page(tabId) !== address)
+      this.#registry.newPage(tabId, address);
     return id;
   }
 
