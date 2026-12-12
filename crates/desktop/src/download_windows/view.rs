@@ -1043,27 +1043,12 @@ pub(super) fn queue_badge_picker(
     };
     let proposed = automatic.map_or("", |queue| queue.settings.name.as_str());
     let (lead, value) = automatic_reason(proposed, reason);
-    let chosen = picked.and_then(|id| library.queue(id));
-    let (shown, tip) = if picked.is_some() && chosen.is_none() {
-        (
-            "Choose queue".to_owned(),
-            "That queue was deleted. Choose another queue.".to_owned(),
-        )
-    } else {
-        let name = chosen.map(|queue| queue.settings.name.as_str());
-        (
-            name.unwrap_or(proposed).to_owned(),
-            picker_tip(proposed, reason, name),
-        )
-    };
+    let (shown, tip, button_icon) = picker_label(library, proposed, reason, picked);
     let queues: Vec<(QueueId, String)> = library
         .queues
         .iter()
         .map(|queue| (queue.id, queue.settings.name.clone()))
         .collect();
-    let button_icon = picked.map_or(Lucide::Zap, |_| {
-        icon::queue_icon(chosen.and_then(|queue| queue.settings.icon.as_deref()))
-    });
     let accent = cx.theme().primary;
     let opener = Button::new(id)
         .ghost()
@@ -1261,6 +1246,34 @@ pub(super) fn automatic_reason(queue: &str, reason: &QueueReason) -> (String, Op
         QueueReason::Picked => (format!("Goes to {queue}, as you picked"), None),
         QueueReason::DefaultQueue => (format!("Goes to {queue}, the default queue"), None),
     }
+}
+
+fn picker_label(
+    library: &Library,
+    proposed: &str,
+    reason: &QueueReason,
+    picked: Option<QueueId>,
+) -> (String, String, Lucide) {
+    let Some(id) = picked else {
+        return (
+            proposed.to_owned(),
+            picker_tip(proposed, reason, None),
+            Lucide::Zap,
+        );
+    };
+    let Some(queue) = library.queue(id) else {
+        return (
+            "Choose queue".to_owned(),
+            "That queue was deleted. Choose another queue.".to_owned(),
+            icon::queue_icon(None),
+        );
+    };
+    let name = &queue.settings.name;
+    (
+        name.clone(),
+        picker_tip(proposed, reason, Some(name)),
+        icon::queue_icon(queue.settings.icon.as_deref()),
+    )
 }
 
 /// The queue picker's tooltip: where the download goes, `picked` by the person or else `proposed`.
