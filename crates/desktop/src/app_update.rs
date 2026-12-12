@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::{App, AppContext as _, Entity, Global};
+use gpui_kit::{App, AppContext as _, Entity, Global, Task};
 use wirecatch_core::{AppUpdate, UpdateDownload};
 use wirecatch_engine::{CancellationToken, Progress};
 use wirecatch_shell::{api, host, updates};
@@ -47,7 +47,26 @@ pub enum Stage {
     },
 }
 
+enum Check {
+    Requested,
+    Quiet,
+    /// Keep the current offer usable while looking for a newer one.
+    Refresh,
+}
+
 impl Stage {
+    fn check(&self, quiet: bool) -> Option<Check> {
+        if self.busy() {
+            None
+        } else if !quiet {
+            Some(Check::Requested)
+        } else if matches!(self, Self::Available(_) | Self::InstallFailed { .. }) {
+            Some(Check::Refresh)
+        } else {
+            Some(Check::Quiet)
+        }
+    }
+
     /// Keep the failure and its retry only if the check confirms the exact same installer.
     fn offer(self, update: AppUpdate) -> Self {
         if matches!(&self, Self::InstallFailed { update: failed, .. } if *failed == update) {
@@ -66,12 +85,16 @@ impl Stage {
 }
 
 /// The update's stage, shown in Settings and over the downloads.
+#[derive(Default)]
 pub struct Updates {
     pub stage: Stage,
     /// The person put the banner aside for this version.
     pub dismissed: Option<String>,
     /// The choice of pre-release versions changed while a check or install was in progress.
     look_again: bool,
+    /// Dropping the task on a stage change prevents an old answer from replacing a chosen update,
+    /// even if a cancellation has put the very same offer back on screen.
+    refresh: Option<Task<()>>,
 }
 
 impl Updates {
@@ -95,11 +118,7 @@ pub const fn set_up() -> bool {
 /// Keeps the update's stage and looks for one in the background, and again when the choice of
 /// pre-release versions changes.
 pub fn start(library: &Entity<Library>, cx: &mut App) {
-    let updates = cx.new(|_| Updates {
-        stage: Stage::Unchecked,
-        dismissed: None,
-        look_again: false,
-    });
+    let updates = cx.new(|_| Updates::default());
     cx.set_global(Global_(updates));
     if !set_up() {
         return;
@@ -142,6 +161,7 @@ pub fn entity(cx: &App) -> Entity<Updates> {
 
 fn set(stage: Stage, cx: &mut App) {
     entity(cx).update(cx, |updates, cx| {
+        updates.refresh = None;
         updates.stage = stage;
         cx.notify();
     });
@@ -151,45 +171,49 @@ fn stage(cx: &App) -> Stage {
     entity(cx).read(cx).stage.clone()
 }
 
-/// Looks for a newer version. A `quiet` check keeps a failure to itself and leaves an update
-/// already found or downloading alone.
+/// Looks for a newer version. Quiet checks never hide an offer or interrupt an installation.
 pub fn check(quiet: bool, cx: &mut App) {
-    let stage = stage(cx);
-    let waiting_on_person = matches!(stage, Stage::Available(_) | Stage::InstallFailed { .. });
-    if stage.busy() || (quiet && waiting_on_person) {
-        return;
-    }
     if !set_up() {
         return;
     }
-    start_check(quiet, stage, cx);
+    let stage = stage(cx);
+    if let Some(check) = stage.check(quiet) {
+        start_check(check, stage, cx);
+    }
 }
 
-fn start_check(quiet: bool, previous: Stage, cx: &mut App) {
-    set(Stage::Checking, cx);
+fn start_check(check: Check, previous: Stage, cx: &mut App) {
+    let refresh = matches!(check, Check::Refresh);
+    if !refresh {
+        set(Stage::Checking, cx);
+    }
     let found = Backend::run(cx, |manager| async move {
         api::check_app_update(&manager).await
     });
-    cx.spawn(async move |cx| {
+    let task = cx.spawn(async move |cx| {
         let result = answered(found.await);
         cx.update(|cx| {
             if take_recheck(cx) {
-                start_check(false, previous, cx);
+                start_check(Check::Requested, previous, cx);
                 return;
             }
             let stage = match result {
                 Ok(Some(update)) => previous.offer(update),
                 Ok(None) => Stage::Current,
-                Err(message) if quiet => {
+                Err(message) if matches!(check, Check::Requested) => Stage::Failed(message),
+                Err(message) => {
                     tracing::warn!("the update check failed: {message}");
-                    Stage::Unchecked
+                    if refresh { previous } else { Stage::Unchecked }
                 }
-                Err(message) => Stage::Failed(message),
             };
             set(stage, cx);
         });
-    })
-    .detach();
+    });
+    if refresh {
+        entity(cx).update(cx, |updates, _| updates.refresh = Some(task));
+    } else {
+        task.detach();
+    }
 }
 
 fn take_recheck(cx: &mut App) -> bool {
@@ -199,7 +223,7 @@ fn take_recheck(cx: &mut App) -> bool {
 /// An install stopped without quitting. Recheck a changed choice before offering a retry.
 fn finish(stage: Stage, cx: &mut App) {
     if take_recheck(cx) {
-        start_check(false, stage, cx);
+        start_check(Check::Requested, stage, cx);
     } else {
         set(stage, cx);
     }
@@ -318,8 +342,7 @@ mod tests {
     fn a_choice_changed_during_a_check_waits_for_it_to_end() {
         let mut updates = Updates {
             stage: Stage::Checking,
-            dismissed: None,
-            look_again: false,
+            ..Updates::default()
         };
         assert!(!updates.choice_changed());
         assert!(updates.look_again);
@@ -334,6 +357,21 @@ mod tests {
             page: "https://example.test/releases".parse()?,
             download: None,
         })
+    }
+
+    #[test]
+    fn daily_checks_refresh_offers_and_retries() -> Result<(), Box<dyn std::error::Error>> {
+        let offer = Stage::Available(release()?);
+        let retry = Stage::InstallFailed {
+            update: release()?,
+            message: "Setup stopped".into(),
+        };
+        for stage in [offer, retry] {
+            assert!(matches!(stage.check(true), Some(Check::Refresh)));
+            assert!(matches!(stage.check(false), Some(Check::Requested)));
+        }
+        assert!(Stage::Installing.check(true).is_none());
+        Ok(())
     }
 
     #[test]
@@ -361,8 +399,7 @@ mod tests {
                 progress: Arc::default(),
                 cancel: cancel.clone(),
             },
-            dismissed: None,
-            look_again: false,
+            ..Updates::default()
         };
         assert!(!updates.choice_changed());
         assert!(updates.look_again);
