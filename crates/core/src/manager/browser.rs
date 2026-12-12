@@ -14,10 +14,10 @@ use wirecatch_protocol::shell::{
     Revision, SetOption, ShellConfig, actions,
 };
 use wirecatch_protocol::wire::Event;
+use wirecatch_settings::options::{option_groups, option_patch, shell_config};
 use wirecatch_sites::cookie_scope::{is_cross_site, site_of};
 
 use super::Manager;
-use super::options::{option_groups, option_patch, shell_config};
 use super::state::State;
 use crate::error::{CoreError, Result};
 
@@ -78,7 +78,7 @@ impl Manager {
     /// [`CoreError::Invalid`] for an unknown option or a value that does not fit it, and the
     /// errors of [`change_settings`](Self::change_settings).
     pub fn set_option(&self, set: SetOption) -> Result<OptionList> {
-        self.change_settings_by(|settings| option_patch(settings, &set.id, set.change))?;
+        self.change_settings_by(|settings| Ok(option_patch(settings, &set.id, set.change)?))?;
         Ok(self.options())
     }
 

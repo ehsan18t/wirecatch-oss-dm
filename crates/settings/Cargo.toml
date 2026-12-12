@@ -20,6 +20,7 @@ wirecatch-sites.workspace = true
 dirs.workspace = true
 # The user name in a proxy address the computer sets (Copy from system, D71).
 percent-encoding.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

@@ -2,6 +2,7 @@
 
 mod error;
 pub mod folders;
+pub mod options;
 pub mod proxy;
 pub mod settings_file;
 
