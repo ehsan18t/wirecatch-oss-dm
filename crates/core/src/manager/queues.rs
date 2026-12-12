@@ -191,9 +191,13 @@ impl Manager {
 
     /// Saves the queues, tells everyone, and re-plans with the new limits.
     pub(super) fn queues_changed(&self, state: &mut State) {
+        self.publish_queue_edits(state);
+        self.reconcile(state);
+    }
+
+    pub(super) fn publish_queue_edits(&self, state: &State) {
         self.publish_queues(state);
         self.inner.queues_changed.notify_one();
-        self.reconcile(state);
     }
 
     /// Saves the queues and tells the UI and every socket client.
@@ -220,6 +224,7 @@ fn ensure_proxy_saved(state: &State, settings: &QueueSettings) -> Result<()> {
 pub(super) fn apply_to_slot(slot: &mut QueueSlot, settings: QueueSettings) {
     let old = &slot.queue.settings;
     if old.schedule != settings.schedule {
+        slot.schedule_changed = true;
         slot.queue.status.running_until_empty = false;
     }
     if old.speed_limit != settings.speed_limit {

@@ -2,7 +2,7 @@
 //! moved by hand, so a window of an hour is crossed in milliseconds.
 
 use jiff::ToSpan as _;
-use wirecatch_protocol::app::{DownloadStatus, Schedule, TimeOfDay, Weekday};
+use wirecatch_protocol::app::{DownloadStatus, QueueSettings, Schedule, TimeOfDay, Weekday};
 use wirecatch_settings::DEFAULT_QUEUE_ID;
 
 use crate::common::{
@@ -136,5 +136,35 @@ async fn a_start_time_without_stop_runs_until_the_queue_is_empty() -> TestResult
     assert_eq!(late.status, DownloadStatus::Queued);
     h.clock.set(monday(2, 0)? + 1.day());
     h.wait_status(late.id, DownloadStatus::Completed).await;
+    Ok(())
+}
+
+/// On one thread the edit runs before the scheduler can observe the clock jump.
+#[tokio::test]
+async fn a_changed_schedule_does_not_claim_a_start_before_the_edit() -> TestResult {
+    let h = Harness::at(monday(1, 0)?).await?;
+    let server = fast_server(16 * KIB).await?;
+    let daily = |hour| Schedule {
+        start: tod(hour, 0),
+        stop: None,
+        days: vec![],
+    };
+    schedule_default_queue(&h, daily(4))?;
+    let mut other = QueueSettings::new("Other");
+    other.schedule = Some(daily(2));
+    let queue = h.manager.create_queue(other)?;
+    let edited = h.add(server.url("edited.bin")).await?;
+    let due = h
+        .add_with(server.url("due.bin"), |r| r.queue = Some(queue.id))
+        .await?;
+
+    h.clock.set(monday(3, 0)?);
+    schedule_default_queue(&h, daily(2))?;
+    assert_eq!(h.row(edited.id).status, DownloadStatus::Queued);
+    assert!(is_running(&h.row(due.id)));
+    h.wait_status(due.id, DownloadStatus::Completed).await;
+
+    h.clock.set(monday(2, 0)? + 1.day());
+    h.wait_status(edited.id, DownloadStatus::Completed).await;
     Ok(())
 }
