@@ -29,7 +29,7 @@ use wirecatch_protocol::app::{
     AddonId, AddonRequestItem, AddonState, AppSettingsPatch, CaptureConfirmation, DownloadStatus,
     DownloadSummary, FileExistsAnswer, FileExistsChoice, FileExistsQuestion, FileTypeChoice,
     FileTypeQuestion, FixAction, MediaChoice, MediaDefaultsPatch, PER_MILLE_DONE, PendingCapture,
-    Question,
+    Question, Queue,
 };
 use wirecatch_protocol::extension::ExtensionSettingsPatch;
 use wirecatch_protocol::rules::QueueReason;
@@ -48,7 +48,7 @@ use crate::main_window::fixes::run_from_download_window;
 use crate::text::{ASK_EACH_VIDEO, REMEMBER_CHOICES};
 use crate::ui::small_title_bar::small_title_bar;
 use crate::ui::speed_graph::run_graph;
-use crate::ui::{Callout, Field, PathText, Role, Sentence, Typed as _, icon, tokens, tooltip};
+use crate::ui::{Callout, Field, PathText, Role, Sentence, Typed as _, icon, tokens};
 use crate::{files, text};
 
 type ChooseQueue = Rc<dyn Fn(Option<QueueId>, &mut App)>;
@@ -559,36 +559,20 @@ impl DownloadWindow {
 
     /// Where the file goes, the whole width; a click picks another folder.
     fn folder_field(&self, capture: &PendingCapture, cx: &mut Context<'_, Self>) -> AnyElement {
-        let library = self.library.read(cx);
-        let queue_folder = self
-            .queue
-            .and_then(|queue| library.queue(queue))
-            .map(|queue| {
-                queue
-                    .settings
-                    .folder
-                    .own_ref()
-                    .map_or_else(|| capture.type_folder.clone(), |folder| folder.0.clone())
-            });
-        let shown = self
-            .folder
-            .clone()
-            .or(queue_folder)
-            .unwrap_or_else(|| capture.folder.clone());
-        let pick = cx.listener(|_, _, _, cx| {
-            let picked = files::choose_folder(cx);
-            cx.spawn(async move |view, cx| {
-                let Some(folder) = picked.await else {
-                    return;
-                };
-                crate::closing::may_have_closed(view.update(cx, |view, cx| {
-                    view.folder = Some(folder);
-                    cx.notify();
-                }));
-            })
-            .detach();
-        });
-        folder_box("capture-folder", &shown, pick, cx)
+        let proposal = ProposedFolder::new(
+            self.library
+                .read(cx)
+                .queue(self.queue.unwrap_or(capture.queue)),
+            Some(&capture.type_folder),
+            &capture.folder,
+            cx,
+        );
+        proposal.field(
+            "capture-folder",
+            self.folder.as_deref(),
+            |view, folder| view.folder = folder,
+            cx,
+        )
     }
 
     /// The queue the file joins, styled like the queue's badge: a bolt while Automatic picks it.
@@ -1118,35 +1102,123 @@ pub(super) fn queue_badge_picker(
     div().min_w_0().child(opener).into_any_element()
 }
 
-/// A folder, the whole width; a click picks another.
-pub(super) fn folder_box(
-    id: &'static str,
-    shown: &str,
-    pick: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
-    let theme = cx.theme();
-    let shown = text::folder(shown);
-    h_flex()
-        .id(id)
-        .w_full()
-        .h(px(32.))
-        .px_3()
-        .gap_2()
-        .border_1()
-        .border_color(theme.input)
-        .rounded(theme.radius)
-        .cursor_pointer()
-        .hover(|field| field.bg(theme.list_hover))
-        .child(div().flex_1().min_w_0().child(PathText::new(shown.clone())))
-        .child(
-            Icon::new(Lucide::Folder)
-                .with_size(tokens::ICON)
-                .text_color(theme.muted_foreground),
-        )
-        .tooltip(tooltip::plain(shown))
-        .on_click(pick)
-        .into_any_element()
+/// Where the file goes if the window sends no folder override (D94.6).
+pub(super) struct ProposedFolder {
+    path: String,
+    reason: String,
+    reset: &'static str,
+}
+
+impl ProposedFolder {
+    pub(super) fn new(
+        queue: Option<&Queue>,
+        by_type: Option<&str>,
+        original: &str,
+        cx: &App,
+    ) -> Self {
+        let Some(by_type) = by_type else {
+            return Self {
+                path: original.to_owned(),
+                reason: "Chosen when adding the link".to_owned(),
+                reset: "Use original",
+            };
+        };
+        let (path, reason) = if let Some(queue) = queue
+            && let Some(folder) = queue.settings.folder.own_ref()
+        {
+            let path = Backend::now(cx)
+                .0
+                .and_then(|manager| manager.folder_here(folder).ok())
+                .map_or_else(|| folder.0.clone(), |path| path.display().to_string());
+            (path, format!("{} queue folder", queue.settings.name))
+        } else if queue.is_none() && original != by_type {
+            (original.to_owned(), "Suggested folder".to_owned())
+        } else {
+            (
+                by_type.to_owned(),
+                "Default folder for this file type".to_owned(),
+            )
+        };
+        Self {
+            path,
+            reason,
+            reset: "Use default",
+        }
+    }
+
+    fn override_for(proposed: &str, picked: String) -> Option<String> {
+        (Path::new(&picked) != Path::new(proposed)).then_some(picked)
+    }
+
+    pub(super) fn field<V: 'static>(
+        self,
+        id: &'static str,
+        custom: Option<&str>,
+        set: fn(&mut V, Option<String>),
+        cx: &mut Context<'_, V>,
+    ) -> AnyElement {
+        let shown = text::folder(custom.unwrap_or(&self.path));
+        let reason = if custom.is_some() {
+            "Custom folder"
+        } else {
+            &self.reason
+        };
+        let reset = self.reset;
+        let picker = Button::new(id)
+            .outline()
+            .w_full()
+            .h(px(32.))
+            .accessibility_label(format!("Change folder: {shown}"))
+            .child(div().flex_1().min_w_0().child(PathText::new(shown.clone())))
+            .child(
+                Icon::new(Lucide::Folder)
+                    .with_size(tokens::ICON)
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .tooltip(shown)
+            .on_click(cx.listener(move |_, _, _, cx| {
+                let folder = files::choose_folder(cx);
+                let proposed = self.path.clone();
+                cx.spawn(async move |view, cx| {
+                    let Some(folder) = folder.await else {
+                        return;
+                    };
+                    crate::closing::may_have_closed(view.update(cx, |view, cx| {
+                        set(view, Self::override_for(&proposed, folder));
+                        cx.notify();
+                    }));
+                })
+                .detach();
+            }));
+        v_flex()
+            .w_full()
+            .gap_1()
+            .child(picker)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_role(Role::Meta, cx)
+                            .child(reason.to_owned()),
+                    )
+                    .when(custom.is_some(), |row| {
+                        row.child(
+                            Button::new("reset-folder")
+                                .xsmall()
+                                .ghost()
+                                .label(reset)
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    set(view, None);
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
 }
 
 /// Why Automatic picks `queue`: the words, and the value to colour after them.
@@ -1676,6 +1748,15 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn picking_the_proposed_folder_keeps_the_next_queues_choice() {
+        assert_eq!(ProposedFolder::override_for("Films", "Films/".into()), None);
+        assert_eq!(
+            ProposedFolder::override_for("Films", "Archive".into()).as_deref(),
+            Some("Archive")
+        );
+    }
 
     #[test]
     fn the_picker_tip_names_the_queue_the_download_goes_to() {
