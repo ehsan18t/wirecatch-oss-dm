@@ -172,9 +172,7 @@ Download the latest release from the [Releases page](https://github.com/ehsan18t
 - **Windows** (x64, ARM64): `.exe`
 - **Linux** (x64, ARM64): `.deb`, `.rpm`, or `.AppImage`
 
-Install the browser extension from the Chrome Web Store or Firefox Add-ons.
-
-To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md). To build the installers, see [crates/desktop/PACKAGING.md](crates/desktop/PACKAGING.md).
+To build Wirecatch from source and load the browser extension, see [CONTRIBUTING.md](CONTRIBUTING.md). For releases, see [building desktop installers](crates/desktop/PACKAGING.md) and [publishing the extension](extension/PUBLISHING.md).
 
 ## Contributing
 

@@ -55,13 +55,14 @@ Firefox builds use the add-on id `extension@wirecatch.app` (`firefox_id`) from `
 
 Release and Beta Firefox only install add-ons signed by Mozilla. Signing on the unlisted channel gives a signed `.xpi` that we host ourselves (for example on the Wirecatch website or GitHub Releases) and that release Firefox installs permanently. It is not shown on addons.mozilla.org.
 
+Before each new submission, increase `version` under `[product]` in `config/product.toml` and run `pnpm product:generate` from the repository root. This updates `extension/package.json`. Do not edit its version by hand. Mozilla refuses a version it has already signed.
+
 1. Create an account on [addons.mozilla.org](https://addons.mozilla.org) (a Mozilla account), then make API credentials under Tools, Manage API Keys (<https://addons.mozilla.org/developers/addon/api/key/>). The JWT issuer is the API key and the JWT secret is the API secret. Keep both in a password manager, never in the repository or in a config file.
 2. Run `pnpm sign:firefox` with the credentials in the environment, for example `WEB_EXT_API_KEY=... WEB_EXT_API_SECRET=... pnpm sign:firefox`. It builds the Firefox package and its sources zip, sends both to addons.mozilla.org on the unlisted channel, and saves the signed `.xpi` in `target/extension/signed`. web-ext reads the credentials from those variables itself, and config file discovery is turned off, so no file can supply them. Automatic signing usually takes a few minutes; Mozilla may still review unlisted versions later.
-3. Raise `version` in `package.json` before each new submission: addons.mozilla.org refuses a version number it has already signed.
 
 The first signing creates the add-on on addons.mozilla.org under `extension@wirecatch.app`, which reserves that id for our account so nobody else can claim it. D21 lists this as an action only the maintainer can take; do it soon, even before the first release.
 
-addons.mozilla.org asks for the source code of bundled add-ons, which is why the sources zip is uploaded. That zip holds only `extension`; the build also needs `packages/product` (generated from `config/product.toml`), `packages/protocol` and the workspace lockfile, so if a reviewer asks how to rebuild, point them to the tagged release in the GitHub repository and the build steps in `CONTRIBUTING.md`.
+The sources zip covers the extension, not the whole workspace. To reproduce the build, reviewers need the full repository at the matching release tag, including `pnpm-lock.yaml`. Follow the [build instructions](../CONTRIBUTING.md) from the repository root.
 
 Self-distributed copies do not update by themselves unless the manifest gets an `update_url`; until then people install each new `.xpi` from our download page.
 
