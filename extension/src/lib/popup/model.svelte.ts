@@ -68,10 +68,10 @@ function withEdit(
 }
 
 /** What a request gets when the background script went away before it answered. */
-const RESTARTED: Result = {
+const RESTARTED = {
   ok: false,
   message: 'The extension restarted. Close and reopen this popup.',
-};
+} satisfies Result;
 
 /**
  * The popup's view of the background state. Setting changes show at once (an optimistic
