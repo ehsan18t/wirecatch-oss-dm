@@ -115,10 +115,7 @@ impl MainWindow {
                             .checked(key == chosen.key)
                             .on_click(move |_, _, cx| {
                                 crate::closing::may_have_closed(main.update(cx, |main, cx| {
-                                    main.sort = sort::Sort {
-                                        key,
-                                        descending: key == main.sort.key && !main.sort.descending,
-                                    };
+                                    main.sort.choose(key, main.frozen.get_mut());
                                     cx.notify();
                                 }));
                             }),
