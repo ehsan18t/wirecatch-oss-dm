@@ -71,8 +71,11 @@ interface Frame {
 export class NoticeCenter {
   readonly #deps: NoticeCenterDeps;
   readonly #frames = new Map<number, Frame>();
+  /** Tabs closed during the latest focus lookup, whose answer may already be out of date. */
+  #checking: Set<number> | null = null;
+  readonly #pending = new Map<NoticeId, BrowserNotice>();
   /** Frames being placed, so notices that arrive together share one. */
-  readonly #placing = new Map<number, Promise<Frame | null>>();
+  readonly #placing = new Map<number, Promise<string | null>>();
   /** Notices given and not gone yet, in order, with when their time is up (null: until closed). */
   readonly #open = new Map<NoticeId, { notice: BrowserNotice; until: number | null }>();
 
@@ -87,39 +90,59 @@ export class NoticeCenter {
     return Promise.resolve();
   }
 
-  /** Gives `notice` to the tab the person is looking at, when this browser can; says nothing otherwise. */
-  async show(notice: BrowserNotice): Promise<void> {
-    const tabId = await this.#deps
-      .focusedTab()
-      .catch(fallback('notices', 'Could not tell which tab the person is looking at', null));
-    if (tabId === null) return;
-    const frame = await this.#frame(tabId);
-    if (frame === null) return;
-    const now = this.#deps.now();
-    this.#open.set(notice.id, {
-      notice,
-      until: notice.stays_ms === null ? null : now + notice.stays_ms,
-    });
-    this.#give(frame, notice, false);
+  /** A notice can be withdrawn even while the browser is finding the tab or placing its frame. */
+  show(notice: BrowserNotice): Promise<void> {
+    this.#pending.set(notice.id, notice);
+    return this.focusChanged();
   }
 
-  /** The person may have turned to another tab: the open notices follow, and other tabs' frames go. A browser no longer in front keeps its frame. */
+  /** Only the latest focus check places notices. Keep the current frame when the browser falls behind. */
   async focusChanged(): Promise<void> {
+    const removed = new Set<number>();
+    this.#checking = removed;
     const tabId = await this.#deps
       .focusedTab()
       .catch(fallback('notices', 'Could not tell which tab the person is looking at', null));
-    if (tabId === null) return;
+    if (this.#checking !== removed) return;
+    this.#checking = null;
+    for (const other of this.#placing.keys()) if (other !== tabId) this.#close(other);
+    if (tabId === null || removed.has(tabId)) {
+      this.#pending.clear();
+      return;
+    }
     for (const other of this.#frames.keys()) if (other !== tabId) this.#close(other);
-    if (this.#frames.has(tabId)) return;
+    const frame = this.#frames.get(tabId);
+    if (frame && frame.last !== null) this.#deliver(frame);
+    else await this.#place(tabId, frame);
+  }
+
+  /** A fresh frame gets the open list once, before any new notices that came during placement. */
+  async #place(tabId: number, frame: Frame | undefined): Promise<void> {
     const now = this.#deps.now();
     const open = [...this.#open.values()].filter(({ until }) => until === null || until > now);
-    if (open.length === 0) return;
-    const frame = await this.#frame(tabId);
-    if (frame === null) return;
+    if (open.length === 0 && this.#pending.size === 0) {
+      this.#close(tabId);
+      return;
+    }
+    const placed = frame ?? (await this.#mount(tabId));
+    if (placed?.last !== null || this.#checking || this.#frames.get(tabId) !== placed) return;
     for (const { notice, until } of open) {
       if (!this.#open.has(notice.id)) continue;
-      this.#give(frame, { ...notice, stays_ms: until === null ? null : until - now }, true);
+      this.#give(placed, { ...notice, stays_ms: until === null ? null : until - now }, true);
     }
+    this.#deliver(placed);
+  }
+
+  #deliver(frame: Frame): void {
+    const now = this.#deps.now();
+    for (const notice of this.#pending.values()) {
+      this.#open.set(notice.id, {
+        notice,
+        until: notice.stays_ms === null ? null : now + notice.stays_ms,
+      });
+      this.#give(frame, notice, false);
+    }
+    this.#pending.clear();
   }
 
   #give(frame: Frame, notice: BrowserNotice, moved: boolean): void {
@@ -129,31 +152,33 @@ export class NoticeCenter {
     else frame.waiting.push({ notice, at: this.#deps.now(), moved });
   }
 
-  #frame(tabId: number): Promise<Frame | null> {
-    const frame = this.#frames.get(tabId);
-    if (frame) return Promise.resolve(frame);
+  /** Register the port's frame even if another focus check is still deciding where the notices go. */
+  async #mount(tabId: number): Promise<Frame | null> {
     let placing = this.#placing.get(tabId);
     if (!placing) {
       placing = this.#deps
         .mount(tabId)
-        .catch(fallback('notices', 'The page could not take the notices frame', null))
-        .then((token) => {
-          this.#placing.delete(tabId);
-          if (token === null) return null;
-          const placed: Frame = { token, port: null, waiting: [], sent: new Set(), last: null };
-          this.#frames.set(tabId, placed);
-          setTimeout(() => {
-            if (this.#frames.get(tabId) === placed && placed.port === null) this.#close(tabId);
-          }, CONNECT_WAIT_MS);
-          return placed;
-        });
+        .catch(fallback('notices', 'The page could not take the notices frame', null));
       this.#placing.set(tabId, placing);
     }
-    return placing;
+    const token = await placing;
+    if (this.#placing.get(tabId) !== placing) return null;
+    this.#placing.delete(tabId);
+    if (token === null) {
+      if (!this.#checking) this.#pending.clear();
+      return null;
+    }
+    const frame: Frame = { token, port: null, waiting: [], sent: new Set(), last: null };
+    this.#frames.set(tabId, frame);
+    setTimeout(() => {
+      if (this.#frames.get(tabId) === frame && frame.port === null) this.#close(tabId);
+    }, CONNECT_WAIT_MS);
+    return frame;
   }
 
   /** The app took notice `id` back: it leaves every page that shows it, and is not moved again. */
   withdraw(id: NoticeId): void {
+    this.#pending.delete(id);
     this.#open.delete(id);
     for (const frame of this.#frames.values()) {
       if (!frame.sent.has(id)) continue;
@@ -233,6 +258,7 @@ export class NoticeCenter {
 
   /** The tab's frame has no notices left, or never connected: it goes. */
   #close(tabId: number): void {
+    if (!this.#placing.delete(tabId) && !this.#frames.has(tabId)) return;
     const frame = this.#frames.get(tabId);
     this.#frames.delete(tabId);
     frame?.port?.disconnect();
@@ -243,6 +269,8 @@ export class NoticeCenter {
 
   /** The tab closed: its frame went with it. */
   tabRemoved(tabId: number): void {
+    this.#checking?.add(tabId);
+    if (this.#placing.delete(tabId) && !this.#checking) this.#pending.clear();
     this.#frames.delete(tabId);
   }
 }
