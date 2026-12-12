@@ -86,7 +86,10 @@ fn footer(form: &Entity<ProxyForm>, cx: &App) -> Div {
         .child(
             Button::new("test-proxy")
                 .label("Test connection")
-                .loading(state.stage == Stage::Testing)
+                .loading(matches!(
+                    state.stage,
+                    Stage::Testing | Stage::TestingOldDraft
+                ))
                 .disabled(state.stage != Stage::Editing)
                 .on_click(move |_, window, cx| test.update(cx, |form, cx| form.test(window, cx))),
         )
@@ -110,6 +113,8 @@ fn footer(form: &Entity<ProxyForm>, cx: &App) -> Div {
 enum Stage {
     Editing,
     Testing,
+    /// Still waiting for the test, but its answer no longer applies.
+    TestingOldDraft,
     Saving,
 }
 
@@ -174,7 +179,9 @@ impl ProxyForm {
             cx,
         );
         let port = cx.new(|cx| {
+            // NumberInput names the spin button; its focused text editor uses the placeholder.
             let mut state = InputState::new(window, cx)
+                .placeholder("Port")
                 .step(1.)
                 .min(1.)
                 .max(f64::from(u16::MAX));
@@ -203,9 +210,7 @@ impl ProxyForm {
                 window,
                 |form: &mut Self, _, event: &InputEvent, window, cx| {
                     if matches!(event, InputEvent::Change) {
-                        form.outcome = None;
-                        form.say_what_happens_to_the_password(window, cx);
-                        cx.notify();
+                        form.edited(window, cx);
                     }
                 },
             )
@@ -307,12 +312,18 @@ impl ProxyForm {
                 return;
             };
             crate::closing::may_have_closed(form.update(cx, |form, cx| {
-                form.stage = Stage::Editing;
-                form.outcome = Some(outcome);
-                cx.notify();
+                form.tested(outcome, cx);
             }));
         })
         .detach();
+    }
+
+    fn tested(&mut self, outcome: Result<ProxyTestResult, String>, cx: &mut Context<'_, Self>) {
+        if self.stage == Stage::Testing {
+            self.outcome = Some(outcome);
+        }
+        self.stage = Stage::Editing;
+        cx.notify();
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -363,6 +374,13 @@ impl ProxyForm {
             });
         }
         self.kind = kind;
+        self.edited(window, cx);
+    }
+
+    fn edited(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.stage == Stage::Testing {
+            self.stage = Stage::TestingOldDraft;
+        }
         self.outcome = None;
         self.say_what_happens_to_the_password(window, cx);
         cx.notify();
@@ -389,9 +407,11 @@ impl Render for ProxyForm {
         let password = h_flex()
             .gap_2()
             .child(
-                div()
-                    .flex_1()
-                    .child(Input::new(&self.password).mask_toggle()),
+                div().flex_1().child(
+                    Input::new(&self.password)
+                        .aria_label("Password")
+                        .mask_toggle(),
+                ),
             )
             .when(has_saved && self.saved_password == Password::Keep, |row| {
                 row.child(
@@ -400,9 +420,7 @@ impl Render for ProxyForm {
                         .label("Remove saved")
                         .on_click(cx.listener(|form, _, window, cx| {
                             form.saved_password = Password::Remove;
-                            form.outcome = None;
-                            form.say_what_happens_to_the_password(window, cx);
-                            cx.notify();
+                            form.edited(window, cx);
                         })),
                 )
             });
@@ -421,7 +439,7 @@ impl Render for ProxyForm {
             .pb_1()
             .text_sm()
             .child(
-                Field::new("Name", Input::new(&self.name))
+                Field::new("Name", Input::new(&self.name).aria_label("Name"))
                     .note("Optional. Without one, the proxy's address is shown."),
             )
             .child(Field::new("Type", kinds))
@@ -429,18 +447,19 @@ impl Render for ProxyForm {
                 h_flex()
                     .gap_3()
                     .items_start()
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(Field::new("Server", Input::new(&self.host))),
-                    )
-                    .child(
-                        div()
-                            .w(px(140.))
-                            .child(Field::new("Port", NumberInput::new(&self.port))),
-                    ),
+                    .child(div().flex_1().child(Field::new(
+                        "Server",
+                        Input::new(&self.host).aria_label("Server"),
+                    )))
+                    .child(div().w(px(140.)).child(Field::new(
+                        "Port",
+                        NumberInput::new(&self.port).accessibility_label("Port"),
+                    ))),
             )
-            .child(Field::new("User name", Input::new(&self.user)))
+            .child(Field::new(
+                "User name",
+                Input::new(&self.user).aria_label("User name"),
+            ))
             .child(
                 Field::new("Password", password)
                     .when(self.saved_password == Password::Remove, |field| {
@@ -684,6 +703,42 @@ pub(super) fn ask_delete(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui_kit::test]
+    fn a_test_result_only_belongs_to_the_unchanged_form(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::Focusable as _;
+
+        let library = cx.update(|cx| {
+            gpui_kit::component::init(cx);
+            cx.new(|_| Library::empty())
+        });
+        let (form, cx) =
+            cx.add_window_view(|window, cx| ProxyForm::new(&library, None, None, window, cx));
+        let server = form.read_with(cx, |form, cx| form.host.focus_handle(cx));
+        cx.update(|window, cx| window.focus(&server, cx));
+        cx.simulate_input("one.example");
+        // Hold the answer until the server changes. No connection is made.
+        form.update(cx, |form, _| form.stage = Stage::Testing);
+        cx.simulate_input(".invalid");
+        cx.run_until_parked();
+        form.update_in(cx, |form, window, cx| {
+            assert_eq!(form.host.read(cx).value(), "one.example.invalid");
+            assert!(form.stage != Stage::Editing);
+            form.tested(Ok(ProxyTestResult::Works), cx);
+            assert!(form.stage == Stage::Editing && form.outcome.is_none());
+
+            form.stage = Stage::Testing;
+            form.set_kind(ProxyKind::Https, window, cx);
+            form.tested(Err("No reply".to_owned()), cx);
+            assert!(form.outcome.is_none());
+        });
+        cx.run_until_parked();
+        form.update(cx, |form, cx| {
+            form.stage = Stage::Testing;
+            form.tested(Ok(ProxyTestResult::Works), cx);
+            assert!(matches!(form.outcome, Some(Ok(ProxyTestResult::Works))));
+        });
+    }
 
     #[test]
     fn the_queues_using_a_proxy_stand_out() {

@@ -22,7 +22,7 @@ mod page_readings;
 pub(crate) mod page_reads;
 mod placement;
 mod policy;
-mod preferences;
+pub(crate) mod preferences;
 pub(crate) mod private_sessions;
 mod proxy;
 mod questions;
