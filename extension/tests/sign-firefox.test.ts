@@ -8,7 +8,12 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CREDENTIAL_VARS, missingCredentials, signArgs } from '../scripts/sign-firefox.mjs';
+import {
+  CREDENTIAL_VARS,
+  missingCredentials,
+  signArgs,
+  sourcesArchive,
+} from '../scripts/sign-firefox.mjs';
 
 const root = resolve(__dirname, '..');
 const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as {
@@ -17,6 +22,19 @@ const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as {
 };
 
 describe('signing the Firefox package', () => {
+  it('selects only sources for the current package regardless of directory order', () => {
+    const addon = { name: '@sample/my-addon', version: '1.2.0-beta.1' };
+    const current = 'samplemy-addon-1.2.0-beta.1-sources.zip';
+    const others = [
+      'samplemy-addon-1.1.0-sources.zip',
+      'samplemy-addon-1.2.0-sources.zip',
+      'other-1.2.0-beta.1-sources.zip',
+    ];
+    expect(sourcesArchive([...others, current], addon)).toBe(current);
+    expect(sourcesArchive([current, ...others], addon)).toBe(current);
+    expect(sourcesArchive(others, addon)).toBeUndefined();
+  });
+
   it('signs on the unlisted channel, with config files ignored and no credentials on the command line', () => {
     const args = signArgs({
       sourceDir: 'out/firefox-mv3',
