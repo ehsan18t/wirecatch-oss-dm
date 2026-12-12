@@ -1,7 +1,7 @@
 import { PRODUCT_NAME } from '@wirecatch/product';
 import { videoSiteFor, type MediaKind } from '@wirecatch/protocol';
 import { fileNameFromUrl } from '../file-types';
-import type { MediaItem } from './registry';
+import { latestStream, type MediaItem } from './registry';
 import { hostOf } from '../url';
 
 /** One thing that can be sent to the app: detected media, or the page itself. */
@@ -107,7 +107,7 @@ export function chooseTarget(
   const frame = context.frameId ?? null;
   const own = frame === null ? [] : items.filter((i) => i.frameId === frame);
   for (const list of [own, items]) {
-    const stream = list.findLast((i) => i.kind === 'hls' || i.kind === 'dash');
+    const stream = latestStream(list);
     if (stream !== undefined) return fromItem(stream);
   }
   for (const list of [own, items]) {
