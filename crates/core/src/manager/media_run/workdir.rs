@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use wirecatch_engine::Url;
-use wirecatch_media::output::{ImageFormat, SubtitleFormat, SubtitlePick};
+use wirecatch_media::output::{ImageFormat, OutputJob, SubtitleFormat, SubtitlePick};
 use wirecatch_sites::cookie_scope::site_of;
 use wirecatch_sites::public_suffix::SuffixList;
 
@@ -125,6 +125,9 @@ pub(super) fn marker(role: &str) -> String {
 pub(super) struct Downloaded {
     /// The video and the separate audio, or the one file.
     pub(super) media: Vec<String>,
+    /// The output that fits these files when the page replaced its originally chosen tracks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) renewed_output: Option<Box<OutputJob>>,
     #[serde(default)]
     pub(super) subtitles: Vec<DownloadedSubtitle>,
     #[serde(default)]

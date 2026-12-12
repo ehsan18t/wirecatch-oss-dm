@@ -14,7 +14,9 @@ use wirecatch_protocol::app::{
 };
 use wirecatch_streams::{AudioTrack, Choice, StreamInfo, VideoTrack};
 
-use super::output::{self, AudioAction, Extras, OutputJob, SubtitlePick, Variant};
+use super::output::{
+    self, AudioAction, Container, Extras, OutputJob, SubtitlePick, Variant, VideoAction,
+};
 use super::ytdlp::{Format, FormatId, Info, ids};
 use super::{Content, MediaJob, Pick, safe_ext};
 
@@ -88,20 +90,100 @@ fn offer(id: String, label: String, height: Option<u32>, size: Option<u64>, plan
     )
 }
 
-/// The video and audio formats `info` offers now as `quality`, for a download whose saved formats the page stopped listing.
+/// Whether the listed tracks still fit the saved output. A page can reuse an id for another codec.
 #[must_use]
+pub fn formats_fit(
+    video: Option<&Format>,
+    audio: Option<&Format>,
+    saved: Option<&OutputJob>,
+    joined: Container,
+) -> bool {
+    let Some(job) = saved else {
+        // A typed extension need not match the source. Override it only for a pair the shared policy requires in MKV.
+        return video.is_none()
+            || audio.is_none()
+            || joined == Container::Mkv
+            || output::kept_ext(video, audio) != Container::Mkv.ext();
+    };
+    if job.original {
+        return job.original_ext == output::kept_ext(video, audio);
+    }
+    (job.video != VideoAction::Copy
+        || video
+            .and_then(output::video_codec)
+            .is_some_and(|c| job.container.holds_video(c)))
+        && (job.audio != AudioAction::Copy
+            || audio
+                .or(video)
+                .and_then(output::audio_codec)
+                .is_some_and(|c| job.container.holds_audio(c)))
+}
+
+/// Replacement tracks for a saved quality and the job that actually fits those tracks.
+pub struct RenewedFormats {
+    pub video: Option<FormatId>,
+    pub audio: Option<FormatId>,
+    pub output: Box<OutputJob>,
+}
+
+/// Re-applies the saved output when the old format ids disappear or name incompatible tracks.
+/// The original uses the current original tracks; an explicit container uses its own variant,
+/// just as it would in the quality window.
+///
+/// # Errors
+///
+/// If the quality or requested output is no longer offered.
 pub fn formats_of_quality(
     info: &Info,
     quality: &str,
-) -> Option<(Option<FormatId>, Option<FormatId>)> {
-    from_page(info)
-        .ok()?
+    saved: Option<&OutputJob>,
+) -> Result<RenewedFormats, UserError> {
+    let (_, plan) = from_page(info)
+        .ok()
+        .and_then(|rows| rows.into_iter().find(|(_, plan)| plan.quality == quality))
+        .ok_or_else(|| crate::describe::quality_gone(quality))?;
+    let variant = plan
+        .variants
         .into_iter()
-        .find(|(_, plan)| plan.quality == quality)
-        .and_then(|(_, plan)| match plan.job {
-            MediaJob::Page { video, audio, .. } => Some((video, audio)),
-            _ => None,
+        .find(|v| match saved {
+            Some(job) if !job.original => {
+                v.fit.format != OutputFormat::Original && v.container == job.container
+            }
+            _ => v.fit.format == OutputFormat::Original,
         })
+        // An embedded selection doesn't say whether to skip subtitles or save separate files if they no longer fit.
+        .filter(|v| v.fit.embeds_subtitles || !saved.is_some_and(OutputJob::embedded_subtitles))
+        .ok_or_else(|| crate::describe::output_gone(quality))?;
+    // A stored audio-only encode may carry the person's chosen bit rate.
+    let audio = match saved
+        .filter(|job| !job.original && !job.container.is_video())
+        .map(|job| job.audio)
+    {
+        Some(action @ AudioAction::Encode { kbps: Some(_), .. }) => action,
+        _ => variant.audio_action,
+    };
+    // Even a plain Original needs the new tracks' container when they are joined after a restart.
+    let output = Box::new(OutputJob {
+        container: variant.container,
+        video: variant.video_action,
+        audio,
+        subtitles: saved.map_or_default(|job| job.subtitles.clone()),
+        subtitle_files: saved.is_some_and(|job| job.subtitle_files),
+        extras: Extras {
+            chapters: saved.is_some_and(|job| job.extras.chapters)
+                && variant.fit.chapters
+                && output::has_chapters(&info.chapters),
+            tags: saved.is_some_and(|job| job.extras.tags),
+        },
+        duration_ms: saved.and_then(|job| job.duration_ms),
+        original_ext: variant.kept_ext,
+        original: variant.fit.format == OutputFormat::Original,
+    });
+    Ok(RenewedFormats {
+        video: variant.video,
+        audio: variant.audio,
+        output,
+    })
 }
 
 /// Why a selection cannot be downloaded: it asks for something that was not offered. Each message says what to choose instead.
@@ -1256,6 +1338,44 @@ mod tests {
         assert!(skipped.subtitles.is_empty() && !skipped.sidecar_subtitles());
         mp3.subtitle_files = true;
         assert!(output(&mp3).sidecar_subtitles());
+    }
+
+    #[test]
+    fn a_relisted_original_keeps_only_extras_its_format_supports() {
+        let offers = youtube_like();
+        let choice = choice_for(&offers);
+        let renew = |plan: &Plan, pick: &MediaSelection, listing: &str| {
+            let MediaJob::Page {
+                output: Some(saved),
+                ..
+            } = plan.resolve(&choice, pick).unwrap().job
+            else {
+                panic!("expected an Original with extras");
+            };
+            formats_of_quality(&info(listing), &plan.quality, Some(&saved)).map(|now| now.output)
+        };
+
+        let (audio, plan) = offers.last().unwrap();
+        let mut pick = selection(&audio.id, OutputFormat::Original);
+        pick.chapters = true;
+        let ogg = r#"{"formats":[{"format_id":"music","ext":"ogg","vcodec":"none","acodec":"vorbis","url":"u"}],
+            "chapters":[{"start_time":0,"end_time":1,"title":"Intro"}]}"#;
+        let kept = renew(plan, &pick, ogg).unwrap();
+        assert_eq!(kept.original_ext, "ogg");
+        assert!(!kept.needs_pass());
+
+        let (video, plan) = &offers[0];
+        let mut pick = selection(&video.id, OutputFormat::Original);
+        pick.subtitles = vec!["sub:en".into()];
+        let mov = r#"{"formats":[{"format_id":"movie","ext":"mov","vcodec":"avc1","acodec":"mp4a","height":2160,"url":"u"}]}"#;
+        assert_eq!(
+            renew(plan, &pick, mov).unwrap_err(),
+            crate::describe::output_gone(&plan.quality)
+        );
+        pick.subtitle_files = true;
+        let kept = renew(plan, &pick, mov).unwrap();
+        assert_eq!(kept.original_ext, "mov");
+        assert!(kept.sidecar_subtitles() && !kept.needs_pass());
     }
 
     #[test]
