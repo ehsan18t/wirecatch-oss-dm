@@ -1164,6 +1164,14 @@ impl ProposedFolder {
             &self.reason
         };
         let reset = self.reset;
+        let clear = cx.listener(move |view, event: &gpui_kit::ClickEvent, window, cx| {
+            if event.is_keyboard() {
+                // Reset disappears. Keep focus on its folder picker.
+                window.focus_prev(cx);
+            }
+            set(view, None);
+            cx.notify();
+        });
         let picker = Button::new(id)
             .outline()
             .w_full()
@@ -1210,10 +1218,7 @@ impl ProposedFolder {
                                 .xsmall()
                                 .ghost()
                                 .label(reset)
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    set(view, None);
-                                    cx.notify();
-                                })),
+                                .on_click(clear),
                         )
                     }),
             )
@@ -1750,7 +1755,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picking_the_proposed_folder_keeps_the_next_queues_choice() {
+    fn only_a_different_folder_is_sent_as_an_override() {
+        assert_eq!(ProposedFolder::override_for("Films", "Films".into()), None);
         assert_eq!(ProposedFolder::override_for("Films", "Films/".into()), None);
         assert_eq!(
             ProposedFolder::override_for("Films", "Archive".into()).as_deref(),
