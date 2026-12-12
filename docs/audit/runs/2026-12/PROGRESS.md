@@ -60,6 +60,7 @@ Active plan: [repository code audit](../../AUDIT-PLAN.md). Start revision: `22e1
 | W23 | Desktop settings and queue editing | Unstarted |  |
 | W24 | Desktop download interactions | Unstarted |  |
 | W25 | Application update lifecycle | Unstarted |  |
+| W25a | Changing the pre-release setting during an update | In review | At `93dc4059`, turning off pre-releases during a download could leave the beta available to install or retry after cancellation or failure. The app lets the chosen update continue and checks the new setting if the download stops or setup declines. Headless tests used held downloads and a simulated handoff. No installer ran. |
 | W26 | Install, register, package | Unstarted |  |
 | W27 | Developer and test plumbing | Unstarted |  |
 | W28 | Journey close-out | Unstarted |  |
