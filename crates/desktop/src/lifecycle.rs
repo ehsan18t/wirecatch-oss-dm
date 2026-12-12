@@ -4,6 +4,7 @@
 //! that arrives meanwhile starts the app again once it has exited.
 
 use gpui_kit::{App, Global};
+use wirecatch_protocol::wire::MAX_OPEN_LINKS;
 use wirecatch_shell::{autostart, quit};
 
 use crate::backend::Backend;
@@ -30,11 +31,12 @@ pub fn start_again_later(asked: &Asked, cx: &mut App) -> bool {
     if !is_quitting(cx) {
         return false;
     }
-    let links = match asked {
-        Asked::Links(links) => links.clone(),
-        Asked::Window | Asked::BrowserSettings | Asked::Reveal(_) => Vec::new(),
-    };
-    cx.global_mut::<Quitting>().again = Some(links);
+    // Every launch asks for a restart. Keep the first command line's worth of links across them.
+    let again = cx.global_mut::<Quitting>().again.get_or_insert_default();
+    if let Asked::Links(links) = asked {
+        let room = MAX_OPEN_LINKS - again.len();
+        again.extend(links.iter().take(room).cloned());
+    }
     true
 }
 
@@ -100,6 +102,38 @@ mod tests {
     use wirecatch_test_support::PATIENCE;
 
     use super::*;
+
+    #[gpui_kit::test]
+    fn a_window_request_during_quit_restarts_without_discarding_links(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            assert!(!start_again_later(&Asked::Window, cx));
+            cx.set_global(Quitting::default());
+            assert!(start_again_later(&Asked::Window, cx));
+            assert_eq!(cx.global::<Quitting>().again, Some(Vec::new()));
+
+            let links = vec!["https://example.com/a".to_owned()];
+            start_again_later(&Asked::Links(links.clone()), cx);
+            start_again_later(&Asked::Window, cx);
+            start_again_later(&Asked::BrowserSettings, cx);
+            assert_eq!(cx.global::<Quitting>().again, Some(links));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn launches_during_quit_keep_the_first_links_in_order(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Quitting::default());
+            let links: Vec<_> = (0..=MAX_OPEN_LINKS)
+                .map(|i| format!("https://example.com/{i}"))
+                .collect();
+            start_again_later(&Asked::Links(links[..1].to_vec()), cx);
+            start_again_later(&Asked::Links(links[1..].to_vec()), cx);
+            assert_eq!(
+                cx.global::<Quitting>().again.as_deref(),
+                Some(&links[..MAX_OPEN_LINKS])
+            );
+        });
+    }
 
     /// Set for the child of the test below, whose quit must end its process.
     const QUITTING_CHILD_VAR: &str = "WIRECATCH_TEST_QUITTING";
