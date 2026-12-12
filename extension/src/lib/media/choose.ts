@@ -107,12 +107,7 @@ export function chooseTarget(
   const frame = context.frameId ?? null;
   const own = frame === null ? [] : items.filter((i) => i.frameId === frame);
   for (const list of [own, items]) {
-    // Repeat requests refresh activity without moving the popup entry. On ties keep the later entry.
-    let stream: MediaItem | undefined;
-    for (const item of list) {
-      if (item.kind !== 'hls' && item.kind !== 'dash') continue;
-      if (stream === undefined || item.lastActive >= stream.lastActive) stream = item;
-    }
+    const stream = latestStream(list);
     if (stream !== undefined) return fromItem(stream);
   }
   for (const list of [own, items]) {
@@ -120,6 +115,16 @@ export function chooseTarget(
     if (file !== undefined) return fromItem(file);
   }
   return pageTarget(context.frameUrl, context.tabUrl, context.videoSites);
+}
+
+// Repeat requests refresh activity without moving the popup entry. On ties keep the later entry.
+function latestStream(items: readonly MediaItem[]): MediaItem | undefined {
+  let latest: MediaItem | undefined;
+  for (const item of items) {
+    if (item.kind !== 'hls' && item.kind !== 'dash') continue;
+    if (latest === undefined || item.lastActive >= latest.lastActive) latest = item;
+  }
+  return latest;
 }
 
 /** Everything the popup can offer for a tab: detected media, then the page on a video site. */
