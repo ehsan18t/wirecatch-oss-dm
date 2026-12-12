@@ -15,11 +15,12 @@ use wirecatch_protocol::app::{
     MAX_CONCURRENT_DOWNLOADS, MAX_CONNECTIONS_PER_DOWNLOAD, PortablePath, Queue, QueueNotify,
     QueueSettings, Schedule, Setting, TimeOfDay, Weekday,
 };
+use wirecatch_protocol::rules::AddDownloads;
 use wirecatch_shell::api;
 
-use super::MainWindow;
 use super::queue_proxy::{self, ProxyForm};
 use super::queue_rules::{self, RulesForm};
+use super::{MainWindow, queue_header};
 use crate::backend::{Backend, said};
 use crate::library::Library;
 use crate::{files, text};
@@ -132,7 +133,7 @@ type Problem = (Section, String);
 pub struct QueueForm {
     library: Entity<Library>,
     main: WeakEntity<MainWindow>,
-    /// The queue as it was when the page opened; `None` for a new one.
+    /// The baseline for unsaved edits, including later sidebar switches. None for a new queue.
     original: Option<Queue>,
     section: Section,
     icon: Entity<IconPicker>,
@@ -241,12 +242,22 @@ impl QueueForm {
         );
         let icon = cx.new(|cx| IconPicker::new(opened.icon.clone(), window, cx));
         let (rules, proxy) = editors(&library, queue, &name, &opened, window, cx);
-        let subscriptions = forget_problem_on_edit(
+        let mut subscriptions = forget_problem_on_edit(
             [&name, &description, &concurrent, &limit, &connections],
             [&start, &stop],
             (&icon, &rules, &proxy),
             cx,
         );
+        if matches!(opened.add_downloads, AddDownloads::Auto(_)) {
+            let mut revision = library.read(cx).revisions.queues;
+            subscriptions.push(cx.observe(&library, move |form, library, cx| {
+                let library = library.read(cx);
+                if revision != library.revisions.queues {
+                    revision = library.revisions.queues;
+                    form.follow_rules_switch(cx);
+                }
+            }));
+        }
         Self {
             library,
             main,
@@ -272,6 +283,22 @@ impl QueueForm {
             original,
             section: Section::General,
             _subscriptions: subscriptions,
+        }
+    }
+
+    /// A sidebar switch is already saved. Follow it without replacing any unsaved rule values.
+    fn follow_rules_switch(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(original) = &mut self.original
+            && let AddDownloads::Auto(before) = &mut original.settings.add_downloads
+            && let Some(on) = self
+                .library
+                .read(cx)
+                .queue(original.id)
+                .and_then(queue_header::rules_on)
+            && before.enabled != on
+        {
+            before.enabled = on;
+            self.rules.update(cx, |form, cx| form.set_on(on, cx));
         }
     }
 
@@ -379,7 +406,13 @@ impl QueueForm {
             None
         };
         settings.notify = self.notify;
-        settings.add_downloads = self.rules.read(cx).add_downloads(cx);
+        let draft = self.rules.read(cx).add_downloads(cx);
+        // An empty automatic queue switched off in the sidebar still has a switch.
+        if !matches!((&settings.add_downloads, &draft), (AddDownloads::Auto(saved), AddDownloads::Manual)
+            if !saved.enabled && !queue_rules::has_rules(saved))
+        {
+            settings.add_downloads = draft;
+        }
         settings.proxy = self.proxy.read(cx).proxy();
         settings.exceptions = self.proxy.read(cx).exceptions(cx);
         Ok(settings)
@@ -416,14 +449,15 @@ impl QueueForm {
                 return;
             }
         };
-        let id = self.original.as_ref().map(|queue| queue.id);
+        let id = self.editing_queue();
+        let opened_rules = self.original.as_ref().and_then(queue_header::rules_on);
         let name = settings.name.clone();
         self.stage = Stage::Saving;
         self.problem = None;
         cx.notify();
         let saved = Backend::run(cx, move |manager| async move {
             match id {
-                Some(id) => api::update_queue(&manager, id, settings).map(|()| id),
+                Some(id) => api::edit_queue(&manager, id, settings, opened_rules).map(|()| id),
                 None => api::create_queue(&manager, settings).map(|queue| queue.id),
             }
         });
@@ -849,6 +883,54 @@ mod tests {
         picker.update(cx, |p, cx| p.pick(None, cx));
         cx.run_until_parked();
         assert!(!form.read_with(cx, QueueForm::has_changes));
+    }
+
+    #[gpui_kit::test]
+    fn the_sidebar_switch_updates_the_editor_without_dirtying_it(cx: &mut TestAppContext) {
+        let id = QueueId(2);
+        let library = cx.update(|cx| {
+            gpui_kit::component::init(cx);
+            cx.new(|_| {
+                let mut library = Library::empty();
+                let mut settings = QueueSettings::new("Music");
+                settings.add_downloads =
+                    AddDownloads::Auto(wirecatch_protocol::rules::QueueRules {
+                        enabled: true,
+                        ..Default::default()
+                    });
+                library.queues.push(Queue {
+                    id,
+                    is_default: false,
+                    settings,
+                    status: Default::default(),
+                });
+                library
+            })
+        });
+        let (form, cx) = cx.add_window_view(|window, cx| {
+            QueueForm::new(
+                library.clone(),
+                Opening::Queue(id),
+                WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        library.update(cx, |library, cx| {
+            if let AddDownloads::Auto(saved) = &mut library.queues[0].settings.add_downloads {
+                saved.enabled = false;
+            }
+            library.revisions.queues += 1;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let rules = form.read_with(cx, |form, cx| {
+            assert!(!form.rules.read(cx).is_on());
+            assert!(!form.has_changes(cx));
+            form.rules.clone()
+        });
+        rules.update(cx, |rules, cx| rules.set_on(true, cx));
+        assert!(form.read_with(cx, QueueForm::has_changes));
     }
 
     #[gpui_kit::test]

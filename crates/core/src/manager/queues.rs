@@ -56,11 +56,45 @@ impl Manager {
 
     /// Replaces queue `id`'s settings; new limits apply to running downloads at once.
     pub fn update_queue(&self, id: QueueId, settings: QueueSettings) -> Result<()> {
-        let settings = wirecatch_settings::validate_queue(settings, &self.inner.folders)?;
+        self.edit_queue(id, settings, None)
+    }
+
+    /// Saves a queue editor's draft. If the switch stayed at its opening value, keep any
+    /// change made in the sidebar, even when its event has not reached the editor yet.
+    pub fn edit_queue(
+        &self,
+        id: QueueId,
+        settings: QueueSettings,
+        opened_rules: Option<bool>,
+    ) -> Result<()> {
+        let mut settings = wirecatch_settings::validate_queue(settings, &self.inner.folders)?;
         let mut state = self.lock_open()?;
         ensure_name_free(&state, &settings.name, Some(id))?;
         ensure_proxy_saved(&state, &settings)?;
-        apply_to_slot(state.slot_mut(id)?, settings);
+        let slot = state.slot_mut(id)?;
+        if let AddDownloads::Auto(draft) = &mut settings.add_downloads
+            && Some(draft.enabled) == opened_rules
+            && let AddDownloads::Auto(saved) = &slot.queue.settings.add_downloads
+        {
+            draft.enabled = saved.enabled;
+        }
+        apply_to_slot(slot, settings);
+        self.queues_changed(&mut state);
+        Ok(())
+    }
+
+    /// Changes just the rules switch. A menu opened before a save must not put back the
+    /// previous settings or restore rules the person removed.
+    pub fn set_queue_rules_enabled(&self, id: QueueId, enabled: bool) -> Result<()> {
+        let mut state = self.lock_open()?;
+        let AddDownloads::Auto(rules) = &mut state.slot_mut(id)?.queue.settings.add_downloads
+        else {
+            return Ok(());
+        };
+        if rules.enabled == enabled {
+            return Ok(());
+        }
+        rules.enabled = enabled;
         self.queues_changed(&mut state);
         Ok(())
     }

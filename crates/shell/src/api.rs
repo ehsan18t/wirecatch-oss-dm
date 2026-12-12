@@ -221,8 +221,17 @@ pub fn create_queue(m: &Manager, settings: QueueSettings) -> CommandResult<Queue
     plain(m.create_queue(settings))
 }
 
-pub fn update_queue(m: &Manager, id: QueueId, settings: QueueSettings) -> CommandResult<()> {
-    plain(m.update_queue(id, settings))
+pub fn edit_queue(
+    m: &Manager,
+    id: QueueId,
+    settings: QueueSettings,
+    opened_rules: Option<bool>,
+) -> CommandResult<()> {
+    plain(m.edit_queue(id, settings, opened_rules))
+}
+
+pub fn set_queue_rules_enabled(m: &Manager, id: QueueId, enabled: bool) -> CommandResult<()> {
+    plain(m.set_queue_rules_enabled(id, enabled))
 }
 
 /// Deletes a queue; its downloads move to the default queue.
