@@ -54,6 +54,7 @@ Active plan: [repository code audit](../../AUDIT-PLAN.md). Start revision: `22e1
 | W19 | Browser UI foundations | Merged | Clicking a subtitle language took focus from the search field. Typing the next language left all 183 choices on screen. The picker now keeps the search ready for typing. Popup DOM checks covered mouse and keyboard selection, outside dismissal, disabled reasons, status announcements, reduced motion and long values. [#595](https://github.com/ehsan18t/wirecatch-oss-dm/pull/595) merged at `975b1d6d`. The [native Edge suite](https://github.com/ehsan18t/wirecatch-oss-dm/actions/runs/48757487356/job/149888625816) passed all 32 tests, including clicking English and then typing “bengali” to leave only Bangla. |
 | W20 | Popup, notices and recovery | Unstarted |  |
 | W21 | Native application lifetime | Unstarted |  |
+| W21b | Keeping links received while quitting | In review | While the app was quitting, a window or settings request erased links from a previous launch. A second set of links replaced the first. The next launch now keeps the first 20 links in arrival order. A window request alone still asks the app to restart. Headless tests check the arguments without starting another copy. |
 | W22 | Desktop library and navigation | Unstarted |  |
 | W23 | Desktop settings and queue editing | Unstarted |  |
 | W24 | Desktop download interactions | Unstarted |  |
