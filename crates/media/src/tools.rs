@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::convert::EncoderCatalog;
-use wirecatch_addons::ToolPaths;
 
 /// The media add-on's programs, as media runs them.
 #[derive(Debug, Clone)]
@@ -21,20 +20,6 @@ pub struct MediaTools {
     encoders: Arc<EncoderCatalog>,
 }
 
-impl From<ToolPaths> for MediaTools {
-    fn from(paths: ToolPaths) -> Self {
-        Self {
-            ytdlp: paths.ytdlp,
-            ffmpeg: paths.ffmpeg,
-            deno: paths.deno,
-            ytdlp_cache: paths.ytdlp_cache,
-            phantomjs: crate::phantomjs::installed(),
-            broken: Arc::default(),
-            encoders: Arc::default(),
-        }
-    }
-}
-
 impl PartialEq for MediaTools {
     fn eq(&self, other: &Self) -> bool {
         (&self.ytdlp, &self.ffmpeg, &self.deno) == (&other.ytdlp, &other.ffmpeg, &other.deno)
@@ -44,6 +29,20 @@ impl PartialEq for MediaTools {
 impl Eq for MediaTools {}
 
 impl MediaTools {
+    /// Starts a fresh encoder catalog and checks for the PhantomJS stand-in on disk.
+    #[must_use]
+    pub fn new(ytdlp: PathBuf, ffmpeg: PathBuf, deno: PathBuf, ytdlp_cache: PathBuf) -> Self {
+        Self {
+            ytdlp,
+            ffmpeg,
+            deno,
+            ytdlp_cache,
+            phantomjs: crate::phantomjs::installed(),
+            broken: Arc::default(),
+            encoders: Arc::default(),
+        }
+    }
+
     pub fn mark_broken(&self) {
         self.broken.store(true, Ordering::Relaxed);
     }
@@ -60,13 +59,12 @@ impl MediaTools {
 
     #[cfg(test)]
     #[must_use]
-    pub fn for_test(ffmpeg: &std::path::Path) -> MediaTools {
-        ToolPaths {
-            ytdlp: PathBuf::from("yt-dlp"),
-            ffmpeg: ffmpeg.to_path_buf(),
-            deno: PathBuf::from("deno"),
-            ytdlp_cache: PathBuf::from("yt-dlp-cache"),
-        }
-        .into()
+    pub fn for_test(ffmpeg: &std::path::Path) -> Self {
+        Self::new(
+            PathBuf::from("yt-dlp"),
+            ffmpeg.to_path_buf(),
+            PathBuf::from("deno"),
+            PathBuf::from("yt-dlp-cache"),
+        )
     }
 }
