@@ -180,14 +180,8 @@ impl MediaForm {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let mut output = OutputChoice::proposed(&choice.start, &choice.subtitles);
+        let output = OutputChoice::proposed(&choice.start, &choice.subtitles);
         let option_id = choice.start.option_id.clone();
-        let fit = choice
-            .options
-            .iter()
-            .find(|option| option.id == option_id)
-            .and_then(|option| fit_for(option, output.format));
-        output.kbps = kbps_for(fit, output.format, output.kbps);
 
         let quality = cx.new(|cx| {
             SelectState::new(SearchableVec::new(Vec::new()), None, window, cx).searchable(true)
@@ -956,15 +950,14 @@ mod tests {
         }
     }
 
-    fn open_form<'a>(
-        title: &str,
-        cx: &'a mut TestAppContext,
-    ) -> (Entity<MediaForm>, &'a mut VisualTestContext) {
+    fn open_form(
+        choice: MediaChoice,
+        cx: &mut TestAppContext,
+    ) -> (Entity<MediaForm>, &mut VisualTestContext) {
         cx.update(|cx| {
             gpui_kit::component::init(cx);
             cx.set_global(Backend::unopened());
         });
-        let choice = video_called(title);
         let (host, cx) = cx.add_window_view(|window, cx| {
             let library = cx.new(|_| Library::empty());
             Undrawn(cx.new(|cx| MediaForm::new(choice, library, window, cx)))
@@ -995,14 +988,14 @@ mod tests {
         });
     }
 
-    /// The name the form sends when Download is pressed.
-    fn name_sent(form: &Entity<MediaForm>, cx: &mut VisualTestContext) -> Option<String> {
+    /// What the form sends when Download is pressed.
+    fn answer_sent(form: &Entity<MediaForm>, cx: &mut VisualTestContext) -> MediaSelection {
         let sent = Rc::new(RefCell::new(None));
         let seen = Rc::clone(&sent);
         let _listening = cx.update(|_, cx| {
             cx.subscribe(form, move |_, answer: &MediaAnswer, _| {
                 if let MediaAnswer::Choose(selection) = answer {
-                    seen.replace(Some(selection.file_name.clone()));
+                    seen.replace(Some(selection.as_ref().clone()));
                 }
             })
         });
@@ -1012,31 +1005,65 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn an_untouched_form_keeps_the_saved_rate_above_the_source(cx: &mut TestAppContext) {
+        let info = serde_json::from_str(
+            r#"{"title":"Song","formats":[
+                {"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a","abr":128,"url":"u"}
+            ]}"#,
+        )
+        .unwrap();
+        let mut choice = video_called("Song");
+        choice.options = wirecatch_media::choice::from_page(&info)
+            .unwrap()
+            .into_iter()
+            .map(|(option, _)| option)
+            .collect();
+        let mut saved = MediaDefaults::default();
+        saved.audio.format = OutputFormat::Mp3;
+        saved.audio.audio_kbps = Some(320);
+        choice.start = saved.start(&choice.options, &[], false).selection;
+
+        let (form, cx) = open_form(choice, cx);
+        form.update_in(cx, MediaForm::refresh);
+        let shown = form.read_with(cx, |form, cx| form.kbps.read(cx).selected_value().copied());
+        let sent = answer_sent(&form, cx);
+        assert_eq!(shown, Some(Some(320)));
+        assert_eq!(
+            (sent.output, sent.audio_kbps),
+            (OutputFormat::Mp3, Some(320))
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_video_opens_with_its_name_to_edit_and_sends_none_untouched(cx: &mut TestAppContext) {
-        let (form, cx) = open_form("Evening news", cx);
+        let (form, cx) = open_form(video_called("Evening news"), cx);
         assert_eq!(field_text(&form, cx), "Evening news");
-        assert_eq!(name_sent(&form, cx), None);
+        assert_eq!(answer_sent(&form, cx).file_name, None);
     }
 
     #[gpui_kit::test]
     fn the_field_holds_what_the_file_would_be_called(cx: &mut TestAppContext) {
-        let (form, cx) = open_form("AC/DC - Thunderstruck", cx);
+        let (form, cx) = open_form(video_called("AC/DC - Thunderstruck"), cx);
         assert_eq!(field_text(&form, cx), "AC-DC - Thunderstruck");
-        assert_eq!(name_sent(&form, cx), None, "the core makes the same name");
+        assert_eq!(
+            answer_sent(&form, cx).file_name,
+            None,
+            "the core makes the same name"
+        );
     }
 
     #[gpui_kit::test]
     fn an_edited_name_is_sent_and_a_cleared_one_goes_back_to_the_proposal(cx: &mut TestAppContext) {
-        let (form, cx) = open_form("Evening news", cx);
+        let (form, cx) = open_form(video_called("Evening news"), cx);
         type_in_field(&form, "Evening news, part 2", cx);
         assert_eq!(
-            name_sent(&form, cx).as_deref(),
+            answer_sent(&form, cx).file_name.as_deref(),
             Some("Evening news, part 2")
         );
         type_in_field(&form, "  ", cx);
-        assert_eq!(name_sent(&form, cx), None);
+        assert_eq!(answer_sent(&form, cx).file_name, None);
         type_in_field(&form, " Evening news ", cx);
-        assert_eq!(name_sent(&form, cx), None);
+        assert_eq!(answer_sent(&form, cx).file_name, None);
     }
 
     fn addon(state: AddonState, usable: bool) -> AddonInfo {

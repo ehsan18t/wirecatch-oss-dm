@@ -831,7 +831,7 @@ fn queue_menu(
 /// Turn rules on or off, for a queue with rules.
 fn rules_item(queue: &Queue) -> Option<PopupMenuItem> {
     let on = queue_header::rules_on(queue)?;
-    let queue = queue.clone();
+    let id = queue.id;
     Some(
         PopupMenuItem::new(if on {
             "Turn rules off"
@@ -839,7 +839,7 @@ fn rules_item(queue: &Queue) -> Option<PopupMenuItem> {
             "Turn rules on"
         })
         .icon(Icon::new(if on { Lucide::ZapOff } else { Lucide::Zap }))
-        .on_click(move |_, window, cx| queue_header::set_rules(&queue, !on, window, cx)),
+        .on_click(move |_, window, cx| queue_header::set_rules(id, !on, window, cx)),
     )
 }
 
