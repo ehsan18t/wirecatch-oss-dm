@@ -1,7 +1,7 @@
 import { noticeId } from '@wirecatch/protocol';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, test } from 'vitest';
 import type { FromNoticesPage } from '../src/lib/notices/messages';
 import { NoticesPage } from '../src/lib/notices/page.svelte';
 import Notices from '../src/ui/notices/Notices.svelte';
@@ -26,7 +26,7 @@ function failures(count: number) {
   return { page, sent };
 }
 
-it('only reports the notices left when the frame has room for them', () => {
+test('only reports the notices left when the frame has room for them', () => {
   const { page, sent } = failures(5);
   page.withdraw(noticeId(5));
   flushSync();
@@ -42,7 +42,7 @@ it('only reports the notices left when the frame has room for them', () => {
   ]);
 });
 
-it('moves focus to a neighbour only when the focused notice is withdrawn', () => {
+test('moves focus to a neighbour only when the focused notice is withdrawn', () => {
   const { page } = failures(3);
   const dismiss = screen.getAllByRole('button', { name: 'Dismiss' });
   const retry = screen.getByRole('button', { name: 'Retry 2' });
@@ -55,7 +55,7 @@ it('moves focus to a neighbour only when the focused notice is withdrawn', () =>
   expect(document.activeElement).toBe(dismiss[2]);
 });
 
-it('moves focus from Clear all to the last remaining notice when the button disappears', () => {
+test('moves focus from Clear all to the last remaining notice when the button disappears', () => {
   const { page } = failures(3);
   const clear = screen.getByRole('button', { name: 'Clear all' });
   const dismiss = screen.getAllByRole('button', { name: 'Dismiss' });

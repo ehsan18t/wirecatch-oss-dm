@@ -74,8 +74,8 @@
 
     const next = stack.slice(index + 1).find(remains) ?? stack.findLast(remains);
     const target = next ? findElement(next, '[data-toast-dismiss]') : returnFocus;
+    if (!next) release();
     if (target?.isConnected) target.focus();
-    else release();
   });
 
   // A region that goes away with its dialog fires no pointerleave or focusout, which would hold every countdown.
