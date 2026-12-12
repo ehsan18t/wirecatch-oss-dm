@@ -234,7 +234,9 @@ fn queues_with_work(state: &State) -> HashSet<QueueId> {
     let asked = state
         .file_exists
         .values()
-        .filter_map(|asked| queue_of(&asked.question.download));
+        .map(|asked| &asked.question.download)
+        .chain(state.file_types.values().map(|question| &question.download))
+        .filter_map(queue_of);
     let pages = state
         .media
         .values()

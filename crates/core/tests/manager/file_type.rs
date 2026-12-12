@@ -3,11 +3,12 @@
 use wirecatch_engine::units::KIB_USIZE;
 use wirecatch_protocol::DownloadId;
 use wirecatch_protocol::app::{
-    CaptureConfirmation, DownloadStatus, DownloadSummary, FileTypeChoice, FileTypeQuestion, UiEvent,
+    CaptureConfirmation, DownloadStatus, DownloadSummary, FileTypeChoice, FileTypeQuestion,
+    Schedule, TimeOfDay, UiEvent,
 };
 use wirecatch_protocol::extension::NewDownload;
 
-use crate::common::{Config, Harness, PATIENCE, TestResult, TestServer, test_data, tune};
+use crate::common::{Config, Harness, PATIENCE, TestResult, TestServer, monday, test_data, tune};
 
 const LEN: usize = 4 * KIB_USIZE;
 
@@ -96,6 +97,39 @@ async fn a_server_cannot_change_the_type_of_a_confirmed_name_unasked() -> TestRe
     assert_eq!(row.file_name, "invoice.pdf");
     assert_eq!(std::fs::read(&row.path)?, test_data(LEN));
     assert_eq!(h.manager.pending_file_types(), vec![]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_type_question_keeps_the_queue_running_until_the_download_finishes() -> TestResult {
+    for start_now in [false, true] {
+        let h = Harness::at(monday(1, 0)?).await?;
+        let mut queue = h.manager.list_queues().remove(0);
+        queue.settings.schedule = Some(Schedule {
+            start: TimeOfDay { hour: 2, minute: 0 },
+            stop: None,
+            days: vec![],
+        });
+        h.manager.update_queue(queue.id, queue.settings)?;
+        let server = server_naming("photo.png").await;
+        let mut events = h.manager.subscribe();
+        let id = confirmed_as_proposed(&h, &server, "photo.jpg").await?;
+        assert_eq!(h.row(id).status, DownloadStatus::Queued);
+        if start_now {
+            h.manager.start_queue_now(queue.id)?;
+        } else {
+            h.clock.set(monday(2, 0)?);
+        }
+
+        let question = asked(&mut events).await?;
+        h.manager
+            .answer_file_type(question.id, FileTypeChoice::KeepConfirmed)?;
+        assert_ne!(h.row(id).status, DownloadStatus::Queued);
+        let done = h.wait_status(id, DownloadStatus::Completed).await;
+        assert_eq!(done.file_name, "photo.jpg");
+        let later = h.add(server.url("later.bin")).await?;
+        assert_eq!(later.status, DownloadStatus::Queued);
+    }
     Ok(())
 }
 
