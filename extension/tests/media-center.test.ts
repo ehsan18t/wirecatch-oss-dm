@@ -105,16 +105,26 @@ describe('chooseTarget (what the media button sends)', () => {
     });
   });
 
-  it('returns to the last active stream without reordering the popup', () => {
-    let now = 1;
-    const registry = new MediaRegistry({ now: () => now });
-    registry.add(1, HLS);
-    registry.add(1, DASH);
-    now++;
-    registry.add(1, HLS);
-    const list = registry.items(1);
-    expect(chooseTarget(list, context())?.url).toBe(HLS.url);
-    expect(list.map((item) => item.url)).toEqual([HLS.url, DASH.url]);
+  it('saves a return to an earlier stream but not each playlist refresh', () => {
+    for (const request of [HLS, { ...HLS, url: 'https://cdn.example.com/v/720p.m3u8' }]) {
+      let now = 1;
+      const registry = new MediaRegistry({ now: () => now });
+      const saves: SavedMedia[] = [];
+      registry.onChange(() => saves.push(structuredClone(registry.save())));
+      registry.add(1, HLS);
+      registry.add(1, DASH);
+      now++;
+      registry.add(1, request);
+      now++;
+      registry.add(1, request);
+
+      expect(saves).toHaveLength(3);
+      const restored = new MediaRegistry();
+      restored.restore(saves.at(-1));
+      const list = restored.items(1);
+      expect(chooseTarget(list, context())?.url).toBe(HLS.url);
+      expect(list.map((item) => item.url)).toEqual([HLS.url, DASH.url]);
+    }
   });
 
   it("prefers media loaded by the element's own frame", () => {

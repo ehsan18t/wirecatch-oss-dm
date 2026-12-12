@@ -1,7 +1,7 @@
 import { PRODUCT_NAME } from '@wirecatch/product';
 import { videoSiteFor, type MediaKind } from '@wirecatch/protocol';
 import { fileNameFromUrl } from '../file-types';
-import type { MediaItem } from './registry';
+import { latestStream, type MediaItem } from './registry';
 import { hostOf } from '../url';
 
 /** One thing that can be sent to the app: detected media, or the page itself. */
@@ -115,16 +115,6 @@ export function chooseTarget(
     if (file !== undefined) return fromItem(file);
   }
   return pageTarget(context.frameUrl, context.tabUrl, context.videoSites);
-}
-
-// Repeat requests refresh activity without moving the popup entry. On ties keep the later entry.
-function latestStream(items: readonly MediaItem[]): MediaItem | undefined {
-  let latest: MediaItem | undefined;
-  for (const item of items) {
-    if (item.kind !== 'hls' && item.kind !== 'dash') continue;
-    if (latest === undefined || item.lastActive >= latest.lastActive) latest = item;
-  }
-  return latest;
 }
 
 /** Everything the popup can offer for a tab: detected media, then the page on a video site. */
