@@ -21,36 +21,61 @@ static LINK: LazyLock<Option<Regex>> = LazyLock::new(|| {
 /// not part of it. One pass over `text`: it may be a paste of any size, and a window reads it on
 /// every redraw, through [`Kept`].
 pub fn extract(text: &str) -> Vec<String> {
-    let Some(link) = LINK.as_ref() else {
-        return Vec::new();
-    };
     let mut seen = HashSet::new();
     let mut found = Vec::new();
-    for piece in between_closing_quotes(text) {
+    visit(text, |_, url| {
+        if seen.insert(url.clone()) {
+            found.push(url);
+        }
+    });
+    found
+}
+
+/// Keep edits made during an add, including unfinished text, but no copy of a submitted link.
+pub fn unsent(text: &str, submitted: &[String]) -> String {
+    let sent: HashSet<_> = submitted.iter().collect();
+    let mut kept = String::new();
+    let mut start = 0;
+    visit(text, |range, url| {
+        if sent.contains(&url) {
+            kept.push_str(&text[start..range.start]);
+            start = range.end;
+        }
+    });
+    kept.push_str(&text[start..]);
+    // Quotation marks and separators around a repeated link are not another draft.
+    if start != 0 && !kept.contains(char::is_alphanumeric) {
+        return String::new();
+    }
+    kept.trim().to_owned()
+}
+
+/// The original extent of each link and the address we would send, including repeats.
+fn visit(text: &str, mut found: impl FnMut(std::ops::Range<usize>, String)) {
+    let Some(link) = LINK.as_ref() else {
+        return;
+    };
+    for (offset, piece) in between_closing_quotes(text) {
         for raw in link.find_iter(piece) {
             if let Ok(url) = Url::parse(without_punctuation(raw.as_str())) {
-                let url = String::from(url);
-                if seen.insert(url.clone()) {
-                    found.push(url);
-                }
+                found(offset + raw.start()..offset + raw.end(), url.into());
             }
         }
     }
-    found
 }
 
 /// `text` cut at each quote that closes around something: a list of quoted links would otherwise
 /// read as one link.
-fn between_closing_quotes(text: &str) -> Vec<&str> {
+fn between_closing_quotes(text: &str) -> Vec<(usize, &str)> {
     let mut pieces = Vec::new();
     let mut start = 0;
     for (at, _) in text.match_indices('\'') {
         if text[at + 1..].starts_with([',', ';', ')', ']']) {
-            pieces.push(&text[start..at]);
+            pieces.push((start, &text[start..at]));
             start = at + 1;
         }
     }
-    pieces.push(&text[start..]);
+    pieces.push((start, &text[start..]));
     pieces
 }
 
@@ -152,6 +177,17 @@ mod tests {
             extract(text),
             ["https://example.com/a.zip", "https://example.com/b.iso"]
         );
+    }
+
+    #[test]
+    fn edits_keep_new_and_unfinished_links_but_not_the_submitted_ones() {
+        let sent = extract("https://example.com/a");
+        let text =
+            "'https://EXAMPLE.com/a','https://example.com/b' https://example.com/a.\nhttps://";
+        let kept = unsent(text, &sent);
+        assert_eq!(extract(&kept), ["https://example.com/b"]);
+        assert!(kept.ends_with("https://"));
+        assert_eq!(unsent("(https://example.com/a).", &sent), "");
     }
 
     #[test]
