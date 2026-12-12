@@ -330,7 +330,7 @@ mod tests {
 
         let asked = Rc::new(RefCell::new(Vec::new()));
         let seen = Rc::clone(&asked);
-        let _library = cx.update(|cx| {
+        let library = cx.update(|cx| {
             cx.set_global(Backend {
                 runtime,
                 core: Arc::clone(&core),
@@ -345,7 +345,7 @@ mod tests {
                 _ => panic!("unexpected request"),
             })
             .detach();
-            library
+            library.downgrade()
         });
         // Send both commands before GPUI has processed the first snapshot.
         cx.update(|cx| {
@@ -356,10 +356,17 @@ mod tests {
             });
         });
         cx.run_until_parked();
-        cx.update(|cx| {
+        // Release the windows' library and wake its listener here, before the database
+        // thread can wake it by dropping the last sender.
+        let backend = cx.update(|cx| {
             let backend = cx.remove_global::<Backend>();
-            backend.runtime.block_on(quit::stop(&core));
+            cx.clear_globals();
+            backend
         });
+        assert!(library.upgrade().is_none());
+        manager.request_window();
+        cx.run_until_parked();
+        backend.runtime.block_on(quit::stop(&core));
         assert_eq!(*asked.borrow(), ["https://example.test/file", "window"]);
     }
 }
