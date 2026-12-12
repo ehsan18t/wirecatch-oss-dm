@@ -11,6 +11,7 @@ use gpui_kit::{
     AnyElement, App, Context, Div, IntoElement, ParentElement as _, Styled as _, Window, div,
     relative,
 };
+use wirecatch_download_list::nudged;
 use wirecatch_protocol::app::{Queue, QueueSettings};
 use wirecatch_protocol::rules::AddDownloads;
 use wirecatch_protocol::{DownloadId, QueueId};
@@ -99,7 +100,7 @@ impl MainWindow {
             .map(|index| downloads[index].id)
             .collect();
         let chosen = self.selection_facts(cx).ids.clone();
-        if let Some(order) = order::nudged(&line, &chosen, up) {
+        if let Some(order) = nudged(&line, &chosen, up) {
             order::apply(&self.library, queue, order, window, cx);
         }
     }

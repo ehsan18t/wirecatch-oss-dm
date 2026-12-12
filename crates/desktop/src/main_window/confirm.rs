@@ -11,6 +11,7 @@ use gpui_kit::{
     Render, Styled as _, Window, div, px,
 };
 use wirecatch_core::RemoveFiles;
+use wirecatch_download_list::Rows;
 use wirecatch_protocol::DownloadId;
 use wirecatch_protocol::app::{DownloadStatus, DownloadSummary};
 use wirecatch_shell::api;
@@ -18,7 +19,6 @@ use wirecatch_shell::api;
 use super::{applies, selection};
 use crate::backend::command_saying;
 use crate::library::Library;
-use crate::rows::Rows;
 use crate::text::{TRASH, left_in_place};
 use crate::ui::{Role, Typed as _};
 

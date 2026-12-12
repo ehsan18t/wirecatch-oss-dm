@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter};
 use tokio::sync::broadcast::error::RecvError;
+use wirecatch_download_list::Rows;
 use wirecatch_protocol::app::{
     AddonInfo, AppSettings, DownloadSummary, Queue, StartupNotice, SuffixListInfo, UiEvent,
 };
@@ -16,7 +17,6 @@ use wirecatch_protocol::{DownloadId, QuestionId, QueueId};
 use wirecatch_shell::api;
 
 use crate::backend::Backend;
-use crate::rows::Rows;
 
 /// Whether the manager has answered yet.
 pub enum Loaded {

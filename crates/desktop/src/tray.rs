@@ -9,6 +9,7 @@ use tray_icon::menu::{
 };
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use wirecatch_core::Manager;
+use wirecatch_download_list::Group;
 use wirecatch_protocol::wire::{ErrorCode, ProtocolError};
 use wirecatch_shell::activity::tooltip;
 use wirecatch_shell::api;
@@ -19,7 +20,6 @@ use wirecatch_shell::tray_speed::{self, SpeedItem};
 
 use crate::backend::Backend;
 use crate::library::{Asked, Library, Loaded, Revisions};
-use crate::main_window::Group;
 use crate::{lifecycle, links, main_window, notices};
 
 const ICON_PNG: &[u8] = include_bytes!("../assets/icons/32x32.png");

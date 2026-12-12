@@ -34,6 +34,7 @@ impl Key {
         Self::TimeLeft,
     ];
 
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             Self::QueueOrder => "Queue order",
@@ -75,7 +76,7 @@ impl Sort {
     }
 
     /// Puts `members` of `group` (indexes into `downloads`) in this order.
-    pub fn apply(
+    pub(super) fn apply(
         self,
         group: Group,
         members: &mut [usize],

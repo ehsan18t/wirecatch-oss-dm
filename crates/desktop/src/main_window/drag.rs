@@ -9,6 +9,7 @@ use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex};
 use gpui_kit::{
     Context, ExternalPaths, IntoElement, ParentElement as _, Render, Styled as _, Window,
 };
+use wirecatch_download_list::placed;
 use wirecatch_protocol::{DownloadId, QueueId};
 use wirecatch_shell::api;
 use wirecatch_shell::launch::one_link;
@@ -108,7 +109,7 @@ impl MainWindow {
         if !line.contains(&target) {
             return;
         }
-        if let Some(order) = order::placed(&line, &dragged.ids, Some(target)) {
+        if let Some(order) = placed(&line, &dragged.ids, Some(target)) {
             order::apply(&self.library, queue, order, window, cx);
         }
     }
@@ -146,7 +147,7 @@ impl MainWindow {
         } else {
             Some(target)
         };
-        if let Some(order) = order::placed(&queues, &[dragged.id], before) {
+        if let Some(order) = placed(&queues, &[dragged.id], before) {
             act(window.window_handle(), cx, move |manager| {
                 api::set_queue_order(manager, &order)
             });

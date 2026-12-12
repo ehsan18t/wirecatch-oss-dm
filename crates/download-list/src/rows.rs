@@ -7,7 +7,7 @@ use std::ops::Deref;
 use wirecatch_protocol::app::{DownloadStatus, DownloadSummary, ProcessingStep};
 use wirecatch_protocol::{DownloadId, QueueId};
 
-use crate::main_window::Group;
+use crate::Group;
 
 /// Counts and sums over a set of downloads.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -71,6 +71,7 @@ impl Share {
 }
 
 impl Tally {
+    #[must_use]
     pub fn in_group(&self, group: Group) -> usize {
         self.groups[group.place()]
     }
@@ -204,15 +205,18 @@ impl Rows {
         self.revision += 1;
     }
 
+    #[must_use]
     pub fn find(&self, id: DownloadId) -> Option<&DownloadSummary> {
         self.list.get(*self.places.get(&id)?)
     }
 
     /// Every download's tally.
+    #[must_use]
     pub fn tally(&self) -> &Tally {
         &self.all
     }
 
+    #[must_use]
     pub fn tally_of(&self, queue: QueueId) -> &Tally {
         self.queues.get(&queue).unwrap_or(&EMPTY)
     }
@@ -223,11 +227,13 @@ impl Rows {
     }
 
     /// Moves whenever the list's grouping or order may differ; a progress tick leaves it.
+    #[must_use]
     pub fn revision(&self) -> u64 {
         self.revision
     }
 
     /// Moves when a download changes paths or starts or stops having bytes on disk.
+    #[must_use]
     pub fn folder_revision(&self) -> u64 {
         self.folder_revision
     }

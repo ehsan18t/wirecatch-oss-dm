@@ -4,17 +4,15 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui_kit::{ListOffset, Pixels};
 use jiff::civil::Date;
-use wirecatch_protocol::DownloadId;
 use wirecatch_protocol::app::DownloadSummary;
+use wirecatch_protocol::{DownloadId, UnixMillis};
 
 use super::{Group, View, sort};
-use crate::text;
 
 /// One line of the list.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Line {
+pub enum Line {
     Heading(Group, usize),
     /// The day the rows under it finished on.
     Day(Date),
@@ -25,7 +23,7 @@ pub(super) enum Line {
 
 /// Everything the lines depend on.
 #[derive(PartialEq, Eq)]
-pub(super) struct Asked {
+pub struct Asked {
     pub revision: u64,
     pub view: View,
     pub needle: String,
@@ -34,6 +32,7 @@ pub(super) struct Asked {
 }
 
 impl Asked {
+    #[must_use]
     pub fn folded(folded: &HashSet<Group>) -> [bool; Group::ALL.len()] {
         Group::ALL.map(|group| folded.contains(&group))
     }
@@ -44,14 +43,14 @@ impl Asked {
 }
 
 /// What a day heading tells of the rows under it.
-pub(super) struct Day {
+pub struct Day {
     pub ids: Rc<[DownloadId]>,
     pub bytes: u64,
 }
 
 /// The list's lines, and what its headings and commands read from them.
-pub(super) struct Laid {
-    pub asked: Asked,
+pub struct Laid {
+    asked: Asked,
     pub lines: Vec<Line>,
     /// The rows shown, by their index in the library, in the list's order.
     pub rows: Vec<usize>,
@@ -70,7 +69,12 @@ impl Laid {
     /// everything, each group under its heading, and a status's own page lists its downloads with
     /// no heading. Finished downloads in queue order go under the day they finished instead. A
     /// search shows everything it finds, folded or not.
-    pub fn of(asked: Asked, downloads: &[DownloadSummary], frozen: &mut sort::Frozen) -> Self {
+    fn of(
+        asked: Asked,
+        downloads: &[DownloadSummary],
+        frozen: &mut sort::Frozen,
+        day_of: fn(UnixMillis) -> Option<Date>,
+    ) -> Self {
         let in_queue = matches!(asked.view, View::Queue(_));
         let mut lines = Vec::new();
         let mut members: [Vec<usize>; Group::ALL.len()] = Default::default();
@@ -99,7 +103,7 @@ impl Laid {
                 continue;
             }
             if group == Group::Finished && asked.sort.key == sort::Key::QueueOrder {
-                finished_lines(members, downloads, &mut lines, &mut days);
+                finished_lines(members, downloads, &mut lines, &mut days, day_of);
                 continue;
             }
             if !matches!(asked.view, View::Group(_)) {
@@ -142,6 +146,7 @@ impl Laid {
 
     /// The rows the selection's commands reach, in the list's order: those shown, and for a
     /// selection made `on_purpose` those of folded groups too (D160).
+    #[must_use]
     pub fn under_commands(&self, on_purpose: bool) -> &[usize] {
         if on_purpose {
             &self.with_folded
@@ -150,12 +155,13 @@ impl Laid {
         }
     }
 
+    #[must_use]
     pub fn group_ids(&self, group: Group) -> Rc<[DownloadId]> {
         self.groups[group.place()].clone()
     }
 
     /// The heading `line` sits under: that line itself when it is one, else the last before it.
-    pub fn heading_over(&self, line: usize) -> Option<usize> {
+    fn heading_over(&self, line: usize) -> Option<usize> {
         self.lines
             .get(..=line)?
             .iter()
@@ -163,6 +169,7 @@ impl Laid {
     }
 
     /// The first heading after `line`.
+    #[must_use]
     pub fn heading_after(&self, line: usize) -> Option<usize> {
         let from = line + 1;
         self.lines
@@ -172,28 +179,35 @@ impl Laid {
             .map(|at| from + at)
     }
 
-    /// The heading to pin over the list whose top is `top`: the one its top line sits under, once
-    /// that heading's text, `text_from` down its own line, has begun to scroll away, so the pinned
-    /// copy always covers it. Until then the heading before stays pinned, being pushed away.
-    pub fn pinned(&self, top: ListOffset, text_from: Pixels) -> Option<usize> {
-        let heading = self.heading_over(top.item_ix)?;
-        if heading < top.item_ix || top.offset_in_item >= text_from {
+    /// Until the top heading's text begins to scroll away, the previous heading stays pinned.
+    #[must_use]
+    pub fn pinned(&self, top: usize, text_scrolling: bool) -> Option<usize> {
+        let heading = self.heading_over(top)?;
+        if heading < top || text_scrolling {
             return Some(heading);
         }
         self.heading_over(heading.checked_sub(1)?)
     }
 
     /// What the day heading on `line` tells.
+    #[must_use]
     pub fn day(&self, line: usize) -> Option<&Day> {
         self.days.get(&line)
     }
 }
 
 /// The last lines, for as long as they hold.
-#[derive(Default)]
-pub(super) struct Kept(Option<Rc<Laid>>);
+pub struct Kept {
+    last: Option<Rc<Laid>>,
+    day_of: fn(UnixMillis) -> Option<Date>,
+}
 
 impl Kept {
+    /// Group finished rows by the same local day the window prints beside a download.
+    pub fn new(day_of: fn(UnixMillis) -> Option<Date>) -> Self {
+        Self { last: None, day_of }
+    }
+
     /// The lines for `asked`, laid out again only when it differs from the last.
     pub fn get(
         &mut self,
@@ -201,11 +215,11 @@ impl Kept {
         downloads: &[DownloadSummary],
         frozen: &mut sort::Frozen,
     ) -> Rc<Laid> {
-        if let Some(laid) = self.0.as_ref().filter(|laid| laid.asked == asked) {
+        if let Some(laid) = self.last.as_ref().filter(|laid| laid.asked == asked) {
             return laid.clone();
         }
-        let laid = Rc::new(Laid::of(asked, downloads, frozen));
-        self.0 = Some(laid.clone());
+        let laid = Rc::new(Laid::of(asked, downloads, frozen, self.day_of));
+        self.last = Some(laid.clone());
         laid
     }
 }
@@ -216,11 +230,13 @@ fn finished_lines(
     downloads: &[DownloadSummary],
     lines: &mut Vec<Line>,
     days: &mut HashMap<usize, Day>,
+    day_of: fn(UnixMillis) -> Option<Date>,
 ) {
     let mut under: Vec<(usize, Vec<usize>)> = Vec::new();
     let mut last = None;
     for index in members {
-        let day = finished_day(&downloads[*index]);
+        let row = &downloads[*index];
+        let day = day_of(row.completed_at.unwrap_or(row.added_at));
         if day != last {
             if let Some(day) = day {
                 under.push((lines.len(), Vec::new()));
@@ -255,15 +271,9 @@ fn found(row: &DownloadSummary, needle: &str) -> bool {
         || row.url.to_lowercase().contains(needle)
 }
 
-/// The day a finished download goes under: the day it finished, or was added when that is unknown.
-fn finished_day(row: &DownloadSummary) -> Option<Date> {
-    text::local_day(row.completed_at.unwrap_or(row.added_at))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::px;
     use wirecatch_protocol::QueueId;
     use wirecatch_protocol::app::DownloadStatus;
     use wirecatch_test_support::downloads::download;
@@ -286,15 +296,21 @@ mod tests {
         }
     }
 
+    fn utc_day(at: UnixMillis) -> Option<Date> {
+        jiff::Timestamp::from_millisecond(at.0)
+            .ok()
+            .map(|at| at.to_zoned_datetime(jiff::tz::TimeZone::UTC).date())
+    }
+
     fn laid(asked: Asked, downloads: &[DownloadSummary]) -> Laid {
-        Laid::of(asked, downloads, &mut sort::Frozen::default())
+        Laid::of(asked, downloads, &mut sort::Frozen::default(), utc_day)
     }
 
     #[test]
     fn the_same_question_reuses_the_lines_and_each_part_of_it_replaces_them() {
         let downloads = [row(1, 1, DownloadStatus::Queued)];
         let mut frozen = sort::Frozen::default();
-        let mut kept = Kept::default();
+        let mut kept = Kept::new(utc_day);
         let first = kept.get(asked(View::All, "", &[]), &downloads, &mut frozen);
         let again = kept.get(asked(View::All, "", &[]), &downloads, &mut frozen);
         assert!(Rc::ptr_eq(&first, &again));
@@ -443,18 +459,11 @@ mod tests {
             row(3, 1, DownloadStatus::Paused),
         ];
         let shown = laid(asked(View::All, "", &[]), &downloads);
-        let at = |item_ix, offset| ListOffset {
-            item_ix,
-            offset_in_item: px(offset),
-        };
-        let text_from = px(12.);
-        assert_eq!(shown.pinned(at(0, 0.), text_from), None);
-        assert_eq!(shown.pinned(at(0, 11.), text_from), None);
-        assert_eq!(shown.pinned(at(0, 12.), text_from), Some(0));
-        assert_eq!(shown.pinned(at(1, 0.), text_from), Some(0));
-        assert_eq!(shown.pinned(at(3, 0.), text_from), Some(0));
-        assert_eq!(shown.pinned(at(3, 11.), text_from), Some(0));
-        assert_eq!(shown.pinned(at(3, 12.), text_from), Some(3));
+        assert_eq!(shown.pinned(0, false), None);
+        assert_eq!(shown.pinned(0, true), Some(0));
+        assert_eq!(shown.pinned(1, false), Some(0));
+        assert_eq!(shown.pinned(3, false), Some(0));
+        assert_eq!(shown.pinned(3, true), Some(3));
     }
 
     #[test]

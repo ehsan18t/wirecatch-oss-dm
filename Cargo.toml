@@ -25,6 +25,7 @@ homepage = "https://TODO-PRODUCT-WEBSITE.invalid/"
 [workspace.dependencies]
 wirecatch-engine = { path = "crates/engine", version = "0.1.0" }
 wirecatch-protocol = { path = "crates/protocol", version = "0.1.0" }
+wirecatch-download-list = { path = "crates/download-list", version = "0.1.0" }
 wirecatch-queues = { path = "crates/queues", version = "0.1.0" }
 wirecatch-core = { path = "crates/core", version = "0.1.0" }
 wirecatch-addons = { path = "crates/addons", version = "0.1.0" }
