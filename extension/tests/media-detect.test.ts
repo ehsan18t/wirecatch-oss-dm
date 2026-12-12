@@ -731,7 +731,7 @@ describe('MediaWatcher', () => {
       privateWindowsOn: () => Promise.resolve(false),
     });
     watcher.onRequest({ tabId: 4, requestId: 'unknown' });
-    const update = watcher.onUrlChange(4, page + '#chapter');
+    const update = watcher.onUrlChange(4, `${page}#chapter`);
     watcher.onRequest({ tabId: 4, requestId: 'current' });
     await update;
     await watcher.onResponse(
