@@ -248,16 +248,7 @@ impl QueueForm {
             (&icon, &rules, &proxy),
             cx,
         );
-        if matches!(opened.add_downloads, AddDownloads::Auto(_)) {
-            let mut revision = library.read(cx).revisions.queues;
-            subscriptions.push(cx.observe(&library, move |form, library, cx| {
-                let library = library.read(cx);
-                if revision != library.revisions.queues {
-                    revision = library.revisions.queues;
-                    form.follow_rules_switch(cx);
-                }
-            }));
-        }
+        subscriptions.extend(Self::watch_rules_switch(&library, &opened, cx));
         Self {
             library,
             main,
@@ -287,19 +278,30 @@ impl QueueForm {
     }
 
     /// A sidebar switch is already saved. Follow it without replacing any unsaved rule values.
-    fn follow_rules_switch(&mut self, cx: &mut Context<'_, Self>) {
-        if let Some(original) = &mut self.original
-            && let AddDownloads::Auto(before) = &mut original.settings.add_downloads
-            && let Some(on) = self
-                .library
-                .read(cx)
-                .queue(original.id)
-                .and_then(queue_header::rules_on)
-            && before.enabled != on
-        {
-            before.enabled = on;
-            self.rules.update(cx, |form, cx| form.set_on(on, cx));
+    fn watch_rules_switch(
+        library: &Entity<Library>,
+        opened: &QueueSettings,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<Subscription> {
+        if !matches!(opened.add_downloads, AddDownloads::Auto(_)) {
+            return None;
         }
+        let mut revision = library.read(cx).revisions.queues;
+        Some(cx.observe(library, move |form, library, cx| {
+            let library = library.read(cx);
+            if revision == library.revisions.queues {
+                return;
+            }
+            revision = library.revisions.queues;
+            if let Some(original) = &mut form.original
+                && let AddDownloads::Auto(before) = &mut original.settings.add_downloads
+                && let Some(on) = library.queue(original.id).and_then(queue_header::rules_on)
+                && before.enabled != on
+            {
+                before.enabled = on;
+                form.rules.update(cx, |rules, cx| rules.set_on(on, cx));
+            }
+        }))
     }
 
     /// The id of the queue being edited, or `None` when creating a new queue.
@@ -902,7 +904,7 @@ mod tests {
                     id,
                     is_default: false,
                     settings,
-                    status: Default::default(),
+                    status: wirecatch_protocol::app::QueueStatus::default(),
                 });
                 library
             })
