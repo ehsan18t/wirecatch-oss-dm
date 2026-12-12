@@ -2,6 +2,8 @@
 //! the add-ons and the settings,
 //! loaded once and kept current from the manager's events, in the order the manager lists them.
 
+use std::sync::Arc;
+
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter};
 use tokio::sync::broadcast::error::RecvError;
 use wirecatch_protocol::app::{
@@ -165,8 +167,10 @@ impl Library {
     /// Reads everything again, then follows the manager's events. Also the way back after
     /// events were missed.
     pub fn load(cx: &mut Context<'_, Self>) {
-        let snapshot = Backend::run(cx, |manager| async move {
+        let subscribed = Arc::clone(&cx.global::<Backend>().library_subscribed);
+        let snapshot = Backend::run(cx, move |manager| async move {
             let events = manager.subscribe();
+            subscribed.notify_one();
             Snapshot {
                 downloads: api::list_downloads(&manager),
                 queues: api::list_queues(&manager),
