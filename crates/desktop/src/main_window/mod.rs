@@ -688,7 +688,9 @@ impl MainWindow {
 
     /// Opens the Add dialog, on the queue shown when a queue is; links while it is open join it.
     fn new_download(&mut self, urls: &[String], window: &mut Window, cx: &mut Context<'_, Self>) {
-        if let Some(open) = self.add_form.as_ref().and_then(WeakEntity::upgrade) {
+        if let Some(open) = self.add_form.as_ref().and_then(WeakEntity::upgrade)
+            && open.read(cx).is_open()
+        {
             if !urls.is_empty() {
                 open.update(cx, |form, cx| form.add_links(urls, window, cx));
             }
@@ -1058,6 +1060,32 @@ mod tests {
         let cx = gpui_kit::VisualTestContext::from_window(window, cx).into_mut();
         cx.run_until_parked();
         (main, cx)
+    }
+
+    #[gpui_kit::test]
+    fn launches_do_not_join_a_dismissed_add_dialog(cx: &mut gpui_kit::TestAppContext) {
+        let (main, cx) = window_with_queues(cx);
+        cx.update(|_, cx| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            cx.set_global(crate::backend::Backend::unopened_on(runtime));
+        });
+        let launch = |cx: &mut gpui_kit::VisualTestContext, url: &str| {
+            main.update_in(cx, |main, window, cx| {
+                main.new_download(&[url.to_owned()], window, cx);
+            });
+            cx.run_until_parked();
+        };
+        launch(cx, "https://example.test/first");
+        // Keep the closing form alive as it would be during the exit transition.
+        let _closing = main.read_with(cx, |main, _| {
+            main.add_form.as_ref().unwrap().upgrade().unwrap()
+        });
+        cx.simulate_keystrokes("escape");
+        assert!(!cx.update(Window::has_active_dialog));
+        launch(cx, "https://example.test/second");
+        assert!(cx.update(Window::has_active_dialog));
     }
 
     #[gpui_kit::test]
