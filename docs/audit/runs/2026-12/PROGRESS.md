@@ -64,7 +64,7 @@ Active plan: [repository code audit](../../AUDIT-PLAN.md). Start revision: `22e1
 | W24 | Desktop download interactions | Unstarted |  |
 | W25 | Application update lifecycle | In progress | A setting change during an update (W25a) and the daily check while an update is on offer (W25b) are separate cases. |
 | W25a | Changing the pre-release setting during an update | Waiting for CI | [#623](https://github.com/ehsan18t/wirecatch-oss-dm/pull/623): at `93dc4059`, turning off pre-releases during a download could leave the beta available to install or retry after cancellation or failure. The chosen update continues. If it stops without quitting, the app checks the new setting and keeps a failure and its retry only for an identical offer. Headless tests used held downloads and a simulated handoff. No installer ran. |
-| W25b | Daily checks while an update is on offer | Confirmed | A pending offer could prevent the daily check from finding a newer release, even after choosing Later. This needs a separate fix. |
+| W25b | Daily checks while an update is on offer | In review | At `c7dc8c77`, the desktop app skipped every daily check while an update or a retry was available, even after Later. Headless tests advanced the clock and held replies: the offer stays usable, a newer release appears and a late reply cannot replace a chosen download or retry. No installer ran. |
 | W26 | Install, register, package | Unstarted |  |
 | W27 | Developer and test plumbing | Unstarted |  |
 | W28 | Journey close-out | Unstarted |  |
