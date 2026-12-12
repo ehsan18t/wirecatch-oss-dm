@@ -1106,6 +1106,59 @@ async fn shutdown_waits_for_a_removal_to_delete_its_files() {
     removing.await.unwrap().unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_folder_change_keeps_the_old_name_until_cancellation_finishes() {
+    let (manager, dir, id, part) = manager_with_owned_part().await;
+    let old = manager.lock().downloads[&id].path().to_path_buf();
+    let (entered, release) = hold_deletions(&manager);
+    manager.cancel(id).unwrap();
+    tokio::time::timeout(PATIENCE, entered.notified())
+        .await
+        .expect("the cancellation never reached its files");
+
+    let chosen = dir.path().join("chosen");
+    let target = chosen.join("f.bin");
+    let mut moving = {
+        let manager = manager.clone();
+        tokio::spawn(async move {
+            manager
+                .set_download_folder(id, &chosen.to_string_lossy())
+                .await
+        })
+    };
+    wait_until("the new name to be reserved", || {
+        manager.lock().claimed.contains(&target)
+    })
+    .await;
+    assert!(
+        tokio::time::timeout(QUIET, &mut moving).await.is_err(),
+        "the folder changed before cancellation finished deleting the old files"
+    );
+    assert_eq!(manager.lock().claimed.holder(&old), Some(id));
+
+    let next = manager
+        .add_download(add_request("https://example.com/next/f.bin"))
+        .await
+        .unwrap();
+    let run = manager.lock().downloads[&next].run.as_ref().unwrap().id;
+    let settle = manager.settler(next, run, wirecatch_engine::CancellationToken::new());
+    let path = settle(&answer("f.bin")).unwrap();
+    assert_ne!(path, old);
+    let [new_part, _] = naming::partial_files(&path);
+    std::fs::write(&new_part, b"new").unwrap();
+
+    drop(release);
+    tokio::time::timeout(PATIENCE, moving)
+        .await
+        .expect("the move stayed blocked after deletion")
+        .unwrap()
+        .unwrap();
+    assert_eq!(manager.lock().downloads[&id].path(), target);
+    assert!(!manager.lock().claimed.contains(&old));
+    assert!(!part.exists());
+    assert_eq!(std::fs::read(new_part).unwrap(), b"new");
+}
+
 /// Removing a cancelled row must not give its path to a later download before
 /// the cancellation's deletion has finished using it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

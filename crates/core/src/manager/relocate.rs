@@ -222,7 +222,7 @@ impl Manager {
                 }))
             })
             .await?;
-        let (completed, sidecars) = {
+        let (completed, sidecars, owns_files, cleanup) = {
             let mut state = self.lock();
             let entry = state
                 .downloads
@@ -230,6 +230,7 @@ impl Manager {
                 .ok_or(CoreError::DownloadNotFound(id))?;
             let completed = entry.row.status == DownloadStatus::Completed;
             let owns_files = completed || entry.owns_partial();
+            let cleanup = entry.cleanup.clone();
             let sidecars = if completed {
                 sidecars_of_file(&state, old_path)
             } else {
@@ -246,12 +247,15 @@ impl Manager {
                     "Another download just took that name in the new folder. Try again.",
                 ));
             }
-            if !owns_files {
-                // The new path is reserved, but nothing at the old guess belongs to this download.
-                return Ok(new_path);
-            }
-            (completed, sidecars)
+            (completed, sidecars, owns_files, cleanup)
         };
+        if !owns_files {
+            // Nothing at the old name belongs to this row, but a pending deletion still needs the name.
+            if let Some(deleted) = cleanup {
+                deleted.cancelled().await;
+            }
+            return Ok(new_path);
+        }
         let (from, to) = (old_path.to_path_buf(), new_path.clone());
         let manager = self.clone();
         #[cfg(test)]
