@@ -14,7 +14,7 @@ use wirecatch_protocol::app::{
     AppSettingsPatch, Category, CategoryRule, PortablePath, WhenFileExists,
 };
 
-use super::{Typing, change, choice, current, list_field};
+use super::{SettingEdit, Typing, change, choice, current, edit, list_field};
 use crate::backend::Backend;
 use crate::library::Library;
 use crate::ui::{PathText, Role, Typed as _, tooltip};
@@ -190,7 +190,6 @@ fn folders_by_type(library: &Entity<Library>, window: &mut Window, cx: &mut App)
         .map(|(index, &category)| {
             let rule = rules.iter().find(|rule| rule.category == category);
             let extensions = rule.map_or_default(|rule| rule.extensions.clone());
-            let (typing, picking) = (library.clone(), library.clone());
             let label = text::category_label(category);
             let field = list_field(
                 SharedString::from(format!("extensions-{index}")),
@@ -198,7 +197,7 @@ fn folders_by_type(library: &Entity<Library>, window: &mut Window, cx: &mut App)
                 Typing::Extensions,
                 "Add extensions",
                 move |extensions, cx| {
-                    change_rule(&typing, category, cx, |rule| rule.extensions = extensions);
+                    edit(SettingEdit::FileExtensions(category, extensions), cx);
                 },
                 window,
                 cx,
@@ -225,13 +224,13 @@ fn folders_by_type(library: &Entity<Library>, window: &mut Window, cx: &mut App)
                         .label("Change")
                         .on_click(move |_, _, cx| {
                             let picked = files::choose_folder(cx);
-                            let library = picking.clone();
                             cx.spawn(async move |cx| {
                                 if let Some(folder) = picked.await {
                                     cx.update(|cx| {
-                                        change_rule(&library, category, cx, |rule| {
-                                            rule.folder = PortablePath(folder);
-                                        });
+                                        edit(
+                                            SettingEdit::FileFolder(category, PortablePath(folder)),
+                                            cx,
+                                        );
                                     });
                                 }
                             })
@@ -248,36 +247,4 @@ fn folders_by_type(library: &Entity<Library>, window: &mut Window, cx: &mut App)
         .border_color(border)
         .children(rows)
         .into_any_element()
-}
-
-/// Sends the type rules with `edit` made to `category`'s, which starts in the download folder
-/// when it has none yet.
-fn change_rule(
-    library: &Entity<Library>,
-    category: Category,
-    cx: &mut App,
-    edit: impl FnOnce(&mut CategoryRule),
-) {
-    let Some(settings) = library.read(cx).settings.as_ref() else {
-        return;
-    };
-    let mut rules = settings.categories.clone();
-    let at = if let Some(at) = rules.iter().position(|rule| rule.category == category) {
-        at
-    } else {
-        rules.push(CategoryRule {
-            category,
-            extensions: Vec::new(),
-            folder: PortablePath(String::new()),
-        });
-        rules.len() - 1
-    };
-    edit(&mut rules[at]);
-    change(
-        AppSettingsPatch {
-            categories: Some(rules),
-            ..AppSettingsPatch::default()
-        },
-        cx,
-    );
 }

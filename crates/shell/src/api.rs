@@ -269,6 +269,11 @@ pub fn change_settings(m: &Manager, patch: AppSettingsPatch) -> CommandResult<()
     plain(m.change_settings(patch))
 }
 
+/// Changes just one field of a file type or the global proxy settings.
+pub fn edit_setting(m: &Manager, edit: wirecatch_core::SettingEdit) -> CommandResult<()> {
+    plain(m.edit_setting(edit))
+}
+
 /// Writes the settings profile to `path`.
 ///
 /// # Errors

@@ -17,11 +17,11 @@ use gpui_kit::{
 use wirecatch_protocol::ProxyServerId;
 use wirecatch_protocol::app::{AppSettingsPatch, Setting, Update};
 use wirecatch_protocol::proxy::{
-    MAX_PROXY_SERVERS, ProxyServer, ProxyServerDraft, ProxySettings, ProxyTestResult, ProxyUse,
+    MAX_PROXY_SERVERS, ProxyServer, ProxyServerDraft, ProxyTestResult, ProxyUse,
 };
 use wirecatch_shell::api;
 
-use super::{Typing, change, current, list_field};
+use super::{SettingEdit, Typing, change, current, edit, list_field};
 use crate::backend::{command, command_saying};
 use crate::library::Library;
 use crate::main_window::proxy_dialog::{self, Users};
@@ -151,7 +151,7 @@ fn global_proxy(library: &Entity<Library>, cx: &App) -> SettingField<SharedStrin
                     .map(|proxy| ProxyUse::Server(proxy.id)),
             };
             if let Some(picked) = picked {
-                change_proxy(&picking, cx, |proxy| proxy.proxy = picked);
+                edit(SettingEdit::Proxy(picked), cx);
             }
         },
     )
@@ -399,7 +399,6 @@ fn exceptions(library: &Entity<Library>, window: &mut Window, cx: &mut App) -> A
             .into_any_element();
     }
     let exceptions = settings.proxy.exceptions.clone();
-    let (system, hosts_on, hosts) = (library.clone(), library.clone(), library.clone());
     v_flex()
         .w_full()
         .gap_3()
@@ -407,19 +406,13 @@ fn exceptions(library: &Entity<Library>, window: &mut Window, cx: &mut App) -> A
             Checkbox::new("system-exceptions")
                 .label("System proxy exceptions")
                 .checked(exceptions.system)
-                .on_click(move |on, _, cx| {
-                    let on = *on;
-                    change_proxy(&system, cx, |proxy| proxy.exceptions.system = on);
-                }),
+                .on_click(|on, _, cx| edit(SettingEdit::SystemExceptions(*on), cx)),
         )
         .child(
             Checkbox::new("global-hosts")
                 .label("Global hosts")
                 .checked(exceptions.use_hosts)
-                .on_click(move |on, _, cx| {
-                    let on = *on;
-                    change_proxy(&hosts_on, cx, |proxy| proxy.exceptions.use_hosts = on);
-                }),
+                .on_click(|on, _, cx| edit(SettingEdit::UseGlobalHosts(*on), cx)),
         )
         .when(exceptions.use_hosts, |list| {
             list.child(
@@ -432,9 +425,7 @@ fn exceptions(library: &Entity<Library>, window: &mut Window, cx: &mut App) -> A
                             &exceptions.hosts,
                             Typing::Lines,
                             "intranet.example.com",
-                            move |listed, cx| {
-                                change_proxy(&hosts, cx, |proxy| proxy.exceptions.hosts = listed);
-                            },
+                            |listed, cx| edit(SettingEdit::GlobalHosts(listed), cx),
                             window,
                             cx,
                         )
@@ -452,26 +443,11 @@ fn exceptions(library: &Entity<Library>, window: &mut Window, cx: &mut App) -> A
 
 /// FTP past proxies that cannot carry it; changes only that part of the proxy settings.
 fn ftp_bypass(library: &Entity<Library>) -> SettingField<bool> {
-    let (reading, changing) = (library.clone(), library.clone());
+    let reading = library.clone();
     SettingField::switch(
         move |cx| current(&reading, cx, |s| s.proxy.ftp_bypass_proxy, false),
-        move |on, cx| change_proxy(&changing, cx, |proxy| proxy.ftp_bypass_proxy = on),
+        |on, cx| edit(SettingEdit::FtpBypass(on), cx),
     )
-}
-
-/// Sends the app's proxy settings with `edit` made to them.
-fn change_proxy(library: &Entity<Library>, cx: &mut App, edit: impl FnOnce(&mut ProxySettings)) {
-    let Some(mut proxy) = library.read(cx).settings.as_ref().map(|s| s.proxy.clone()) else {
-        return;
-    };
-    edit(&mut proxy);
-    change(
-        AppSettingsPatch {
-            proxy: Some(proxy),
-            ..AppSettingsPatch::default()
-        },
-        cx,
-    );
 }
 
 #[cfg(test)]
