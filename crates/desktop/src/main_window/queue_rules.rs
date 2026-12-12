@@ -195,6 +195,11 @@ impl RulesForm {
         self.on
     }
 
+    pub(super) fn set_on(&mut self, on: bool, cx: &mut Context<'_, Self>) {
+        self.on = on;
+        self.forget_answer(cx);
+    }
+
     fn rules(&self, cx: &App) -> QueueRules {
         let shown = |kind: Kind| self.rows.contains(&kind);
         let values = |kind: Kind, field: &Entity<TagField>| {
@@ -292,8 +297,7 @@ impl Render for RulesForm {
         let switch = SwitchRow::new("rules-on", "Add matching downloads automatically", self.on)
             .help("A new download joins this queue when it matches any rule below.")
             .on_toggle(cx.listener(|form, on: &bool, _, cx| {
-                form.on = *on;
-                form.forget_answer(cx);
+                form.set_on(*on, cx);
             }));
         let rows: Vec<AnyElement> = self
             .rows

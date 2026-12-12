@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 
 use crate::host::CHANNEL;
 use tokio::sync::oneshot;
-use wirecatch_core::{LinkFrom, LinkWatch, Manager, RemoveFiles};
+use wirecatch_core::{LinkFrom, LinkWatch, Manager, PreparedImport, RemoveFiles};
 use wirecatch_engine::CancellationToken;
 use wirecatch_protocol::ProxyServerId;
 use wirecatch_protocol::app::{
     AddRequest, AddonId, AddonInfo, AppSettings, AppSettingsPatch, CaptureConfirmation,
-    DownloadStatus, DownloadSummary, FileExistsAnswer, FileTypeChoice, ImportPreview,
-    MediaSelection, Question, Queue, QueueSettings, SuffixListInfo,
+    DownloadStatus, DownloadSummary, FileExistsAnswer, FileTypeChoice, MediaSelection, Question,
+    Queue, QueueSettings, SuffixListInfo,
 };
 use wirecatch_protocol::desktop::SAFE_EXTENSIONS;
 use wirecatch_protocol::proxy::{ProxyServer, ProxyServerDraft, ProxyTestResult, ProxyUse};
@@ -221,8 +221,17 @@ pub fn create_queue(m: &Manager, settings: QueueSettings) -> CommandResult<Queue
     plain(m.create_queue(settings))
 }
 
-pub fn update_queue(m: &Manager, id: QueueId, settings: QueueSettings) -> CommandResult<()> {
-    plain(m.update_queue(id, settings))
+pub fn edit_queue(
+    m: &Manager,
+    id: QueueId,
+    settings: QueueSettings,
+    opened_rules: Option<bool>,
+) -> CommandResult<()> {
+    plain(m.edit_queue(id, settings, opened_rules))
+}
+
+pub fn set_queue_rules_enabled(m: &Manager, id: QueueId, enabled: bool) -> CommandResult<()> {
+    plain(m.set_queue_rules_enabled(id, enabled))
 }
 
 /// Deletes a queue; its downloads move to the default queue.
@@ -284,19 +293,23 @@ pub async fn export_settings(m: &Manager, path: &str) -> CommandResult<()> {
 /// # Errors
 ///
 /// The errors of [`import_settings`].
-pub async fn preview_import(m: &Manager, path: &str) -> CommandResult<ImportPreview> {
-    plain(m.preview_import(Path::new(path)).await)
+pub async fn preview_import(m: &Manager, path: &str) -> CommandResult<PreparedImport> {
+    plain(m.prepare_import(Path::new(path)).await)
 }
 
-/// Reads a settings profile from `path` and applies it.
+/// Applies the settings profile only if it still matches the approved preview.
 ///
 /// # Errors
 ///
 /// `path` cannot be read, is not a settings profile or was made by a newer Wirecatch, its
-/// settings or queues are out of range, or the manager has shut down; nothing changes then
-/// ([`Manager::import_settings`]).
-pub async fn import_settings(m: &Manager, path: &str) -> CommandResult<()> {
-    plain(m.import_settings(Path::new(path)).await)
+/// settings or queues are out of range, the manager has shut down,
+/// or the proposed changes differ from the preview ([`Manager::confirm_import`]).
+pub async fn import_settings(
+    m: &Manager,
+    path: &str,
+    expected: &PreparedImport,
+) -> CommandResult<()> {
+    plain(m.confirm_import(Path::new(path), expected).await)
 }
 
 /// Starts a captured download the person confirmed, or adds it paused for later; returns the
