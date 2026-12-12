@@ -68,6 +68,57 @@ describe('DownloadableChecks', () => {
     expect(asked).toHaveLength(2);
   });
 
+  it('checks a reused player on a new page or blob, but not for a fragment change', async () => {
+    const check = vi.fn<(info: ElementInfo) => Promise<boolean>>().mockResolvedValue(true);
+    const checks = new DownloadableChecks(check, Date.now, () => undefined);
+    const el = video(box(0, 0, 320, 180), { src: 'blob:https://example.com/1' });
+    const original = location.href;
+    try {
+      expect(checks.allowed(el)).toBe(false);
+      await flush();
+      history.replaceState(null, '', '#chapter');
+      expect(checks.allowed(el)).toBe(true);
+      expect(check).toHaveBeenCalledTimes(1);
+
+      history.replaceState(null, '', '?video=2');
+      check.mockResolvedValue(false);
+      expect(checks.allowed(el)).toBe(false);
+      await flush();
+      expect(checks.allowed(el)).toBe(false);
+      expect(check).toHaveBeenCalledTimes(2);
+
+      el.src = 'blob:https://example.com/2';
+      check.mockResolvedValue(true);
+      expect(checks.allowed(el)).toBe(false);
+      await flush();
+      expect(checks.allowed(el)).toBe(true);
+      expect(check).toHaveBeenCalledTimes(3);
+      expect(check).toHaveBeenLastCalledWith({ src: null, audio: false });
+    } finally {
+      history.replaceState(null, '', original);
+    }
+  });
+
+  it('ignores a late yes for the previous source', async () => {
+    let release: (show: boolean) => void = () => undefined;
+    const check = vi
+      .fn<() => Promise<boolean>>()
+      .mockImplementationOnce(() => new Promise((resolve) => (release = resolve)))
+      .mockResolvedValue(false);
+    const answered = vi.fn();
+    const checks = new DownloadableChecks(check, Date.now, answered);
+    const el = video(box(0, 0, 320, 180), { src: 'blob:https://example.com/1' });
+    checks.allowed(el);
+    el.src = 'blob:https://example.com/2';
+    checks.allowed(el);
+    await flush();
+    release(true);
+    await flush();
+    expect(checks.allowed(el)).toBe(false);
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(answered).toHaveBeenCalledTimes(1);
+  });
+
   it('asks again when the element plays another source, and reads a failure as no', async () => {
     const asked: (string | null)[] = [];
     const checks = new DownloadableChecks(
@@ -85,7 +136,7 @@ describe('DownloadableChecks', () => {
     await flush();
     expect(checks.allowed(el)).toBe(true);
     el.setAttribute('src', 'https://cdn.example.com/b.mp4');
-    expect(checks.allowed(el)).toBe(true);
+    expect(checks.allowed(el)).toBe(false);
     await flush();
     expect(asked).toEqual(['https://cdn.example.com/a.mp4', 'https://cdn.example.com/b.mp4']);
     expect(checks.allowed(el)).toBe(false);
