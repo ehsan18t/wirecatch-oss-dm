@@ -120,6 +120,8 @@ pub fn formats_of_quality(
             }
             _ => v.fit.format == OutputFormat::Original,
         })
+        // An embedded selection doesn't say whether to skip subtitles or save separate files if they no longer fit.
+        .filter(|v| v.fit.embeds_subtitles || !saved.is_some_and(OutputJob::embedded_subtitles))
         .ok_or_else(|| crate::describe::output_gone(quality))?;
     // A stored audio-only encode may carry the person's chosen bit rate.
     let audio = match saved
@@ -136,7 +138,12 @@ pub fn formats_of_quality(
         audio,
         subtitles: saved.map_or_default(|job| job.subtitles.clone()),
         subtitle_files: saved.is_some_and(|job| job.subtitle_files),
-        extras: saved.map_or_default(|job| job.extras),
+        extras: Extras {
+            chapters: saved.is_some_and(|job| job.extras.chapters)
+                && variant.fit.chapters
+                && output::has_chapters(&info.chapters),
+            tags: saved.is_some_and(|job| job.extras.tags),
+        },
         duration_ms: saved.and_then(|job| job.duration_ms),
         original_ext: variant.kept_ext,
         original: variant.fit.format == OutputFormat::Original,
@@ -1300,6 +1307,44 @@ mod tests {
         assert!(skipped.subtitles.is_empty() && !skipped.sidecar_subtitles());
         mp3.subtitle_files = true;
         assert!(output(&mp3).sidecar_subtitles());
+    }
+
+    #[test]
+    fn a_relisted_original_keeps_only_extras_its_format_supports() {
+        let offers = youtube_like();
+        let choice = choice_for(&offers);
+        let renew = |plan: &Plan, pick: &MediaSelection, listing: &str| {
+            let MediaJob::Page {
+                output: Some(saved),
+                ..
+            } = plan.resolve(&choice, pick).unwrap().job
+            else {
+                panic!("expected an Original with extras");
+            };
+            formats_of_quality(&info(listing), &plan.quality, Some(&saved)).map(|now| now.output)
+        };
+
+        let (audio, plan) = offers.last().unwrap();
+        let mut pick = selection(&audio.id, OutputFormat::Original);
+        pick.chapters = true;
+        let ogg = r#"{"formats":[{"format_id":"music","ext":"ogg","vcodec":"none","acodec":"vorbis","url":"u"}],
+            "chapters":[{"start_time":0,"end_time":1,"title":"Intro"}]}"#;
+        let kept = renew(plan, &pick, ogg).unwrap();
+        assert_eq!(kept.original_ext, "ogg");
+        assert!(!kept.needs_pass());
+
+        let (video, plan) = &offers[0];
+        let mut pick = selection(&video.id, OutputFormat::Original);
+        pick.subtitles = vec!["sub:en".into()];
+        let mov = r#"{"formats":[{"format_id":"movie","ext":"mov","vcodec":"avc1","acodec":"mp4a","height":2160,"url":"u"}]}"#;
+        assert_eq!(
+            renew(plan, &pick, mov).unwrap_err(),
+            crate::describe::output_gone(&plan.quality)
+        );
+        pick.subtitle_files = true;
+        let kept = renew(plan, &pick, mov).unwrap();
+        assert_eq!(kept.original_ext, "mov");
+        assert!(kept.sidecar_subtitles() && !kept.needs_pass());
     }
 
     #[test]
