@@ -2,6 +2,7 @@
 //! import what it would change before anything is applied, then what was done.
 
 use std::future::Future;
+use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{
@@ -18,7 +19,7 @@ use wirecatch_protocol::app::{ImportPreview, ImportedFolder};
 use wirecatch_protocol::wire::ProtocolError;
 use wirecatch_shell::api;
 
-use wirecatch_core::Manager;
+use wirecatch_core::{Manager, PreparedImport};
 
 use crate::backend::{Backend, said};
 use crate::files;
@@ -53,7 +54,7 @@ enum Step {
     /// What importing the chosen file would change.
     Preview {
         path: String,
-        preview: Box<ImportPreview>,
+        plan: Arc<PreparedImport>,
     },
     /// The file written or read.
     Done { path: String },
@@ -138,9 +139,8 @@ impl BackupForm {
         match (&self.step, self.direction) {
             (Step::Start, Direction::Export) => self.export(window, cx),
             (Step::Start, Direction::Import) => self.preview(window, cx),
-            (Step::Preview { path, .. }, _) => {
-                let path = path.clone();
-                self.import(path, window, cx);
+            (Step::Preview { path, plan }, _) => {
+                self.import(path.clone(), Arc::clone(plan), window, cx);
             }
             (Step::Done { .. }, _) => {}
         }
@@ -187,17 +187,23 @@ impl BackupForm {
                 return Ok(None);
             };
             let path = api::path_text(path)?;
-            let preview = api::preview_import(&manager, &path).await?;
+            let plan = api::preview_import(&manager, &path).await?;
             Ok(Some(Step::Preview {
                 path,
-                preview: Box::new(preview),
+                plan: Arc::new(plan),
             }))
         });
     }
 
-    fn import(&mut self, path: String, window: &mut Window, cx: &mut Context<'_, Self>) {
+    fn import(
+        &mut self,
+        path: String,
+        plan: Arc<PreparedImport>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.run(window, cx, move |manager| async move {
-            api::import_settings(&manager, &path).await?;
+            api::import_settings(&manager, &path, &plan).await?;
             Ok(Some(Step::Done { path }))
         });
     }
@@ -237,7 +243,7 @@ impl Render for BackupForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let body = match &self.step {
             Step::Start => self.start(cx),
-            Step::Preview { preview, .. } => self.preview_body(preview, cx),
+            Step::Preview { plan, .. } => self.preview_body(plan.preview(), cx),
             Step::Done { path } => done(self.direction, path, cx),
         };
         v_flex()
