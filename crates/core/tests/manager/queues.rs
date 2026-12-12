@@ -35,6 +35,39 @@ fn waiting(h: &Harness, id: DownloadId) -> Option<WaitReason> {
     h.row(id).waiting
 }
 
+#[tokio::test]
+async fn the_sidebar_and_the_editor_only_save_their_own_changes() -> TestResult {
+    use wirecatch_protocol::rules::{AddDownloads, QueueRules};
+
+    let h = Harness::new().await?;
+    let mut settings = QueueSettings::new("Music");
+    settings.add_downloads = AddDownloads::Auto(QueueRules {
+        enabled: true,
+        sites: vec!["music.example".into()],
+        ..QueueRules::default()
+    });
+    let id = h.manager.create_queue(settings.clone())?.id;
+    h.manager.set_queue_paused(id, true)?;
+
+    // The switch changed after the editor read its draft.
+    h.manager.set_queue_rules_enabled(id, false)?;
+    settings.description = "Albums".into();
+    h.manager.edit_queue(id, settings.clone(), Some(true))?;
+    let saved = queue(&h, id)?;
+    assert!(saved.status.paused);
+    assert!(matches!(saved.settings.add_downloads, AddDownloads::Auto(rules) if !rules.enabled));
+
+    // In the other order the switch must not undo the description either.
+    h.manager.set_queue_rules_enabled(id, true)?;
+    assert_eq!(queue(&h, id)?.settings, settings);
+
+    settings.add_downloads = AddDownloads::Manual;
+    h.manager.edit_queue(id, settings.clone(), Some(true))?;
+    h.manager.set_queue_rules_enabled(id, false)?;
+    assert_eq!(queue(&h, id)?.settings, settings);
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_paused_queue_starts_nothing_and_resumes_only_what_it_paused() -> TestResult {
     let silent = SilentServer::start().await;
