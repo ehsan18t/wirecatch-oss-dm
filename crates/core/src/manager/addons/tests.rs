@@ -131,6 +131,52 @@ fn a_part_that_cannot_be_put_back_is_no_longer_recorded() {
     );
 }
 
+/// A write failure before the inventory rename leaves the previous installation (or absence) intact.
+#[test]
+fn a_failed_inventory_write_keeps_the_previous_installation() {
+    for replacing in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let work = dir.join(WORK_FOLDER);
+        std::fs::create_dir_all(&work).unwrap();
+        let id = ComponentId::Ffmpeg;
+        let program = dir.join(id.as_str()).join("tool");
+        let install = |version: &str, bytes: &[u8; 4]| {
+            let release = work.join("fixture");
+            std::fs::write(&release, bytes).unwrap();
+            let component = part(id, archive::sha256_file(&release).unwrap());
+            let component = component.for_release(version, component.release().clone());
+            let staged =
+                verify_and_unpack(&component, &release, &work.join(stage_folder(id)), 4).unwrap();
+            swap_in(
+                dir,
+                &work,
+                Record::load(dir).unwrap(),
+                vec![(component, staged)],
+                |from, to| std::fs::rename(from, to),
+            )
+        };
+        if replacing {
+            install("1", b"OLD1").unwrap();
+        }
+        let before = Record::load(dir).unwrap();
+        let occupied = dir.join(format!("{}.tmp", addons::RECORD_FILE));
+        std::fs::create_dir(&occupied).unwrap();
+        let failure = install("2", b"NEW2").unwrap_err();
+        assert!(!failure.part_lost);
+        assert_eq!(Record::load(dir).unwrap(), before);
+        if replacing {
+            assert_eq!(std::fs::read(&program).unwrap(), b"OLD1");
+        } else {
+            assert!(!dir.join(id.as_str()).exists());
+        }
+        std::fs::remove_dir(occupied).unwrap();
+        install("2", b"NEW2").unwrap();
+        assert_eq!(Record::load(dir).unwrap().components[&id].version, "2");
+        assert_eq!(std::fs::read(&program).unwrap(), b"NEW2");
+    }
+}
+
 /// A checksum is a value, not its spelling: upper-case hex names the same file.
 #[test]
 fn a_checksum_given_in_upper_case_still_matches() {

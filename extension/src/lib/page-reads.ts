@@ -80,7 +80,8 @@ export class PageReads {
     } catch {
       // The connection to the app broke: the app fails the read itself.
     } finally {
-      this.#running.delete(read.id);
+      // A restarted app can reuse this id before the old read finishes.
+      if (this.#running.get(read.id) === stop) this.#running.delete(read.id);
     }
   }
 

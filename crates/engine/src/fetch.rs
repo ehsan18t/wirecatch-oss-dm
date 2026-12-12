@@ -298,7 +298,7 @@ impl Fetcher {
             url: url.to_string(),
         };
         let answer = self
-            .transfer(&url, range, 0, &mut sink, &mut |_| {}, false)
+            .transfer(&url, range, 0, &mut sink, &mut |_| {}, None)
             .await?;
         let body = match sink {
             Sink::Memory { buf, .. } => buf.freeze(),
@@ -352,8 +352,7 @@ impl Fetcher {
         kept: u64,
         on_bytes: impl FnMut(u64) + Send,
     ) -> Result<u64> {
-        self.save_file(url, range, path, kept, on_bytes, false)
-            .await
+        self.save_file(url, range, path, kept, on_bytes, None).await
     }
 
     /// Saves a stream segment. Its bytes supply evidence for subsequent segment requests to this host.
@@ -365,7 +364,32 @@ impl Fetcher {
         kept: u64,
         on_bytes: impl FnMut(u64) + Send,
     ) -> Result<u64> {
-        self.save_file(url, range, path, kept, on_bytes, true).await
+        self.save_segment_with_source(url, range, path, kept, &mut None, on_bytes)
+            .await
+    }
+
+    /// As [`save_segment_after`](Self::save_segment_after), checking a saved prefix against
+    /// the response that supplied it. The first response is kept in `source` even when the
+    /// transfer is interrupted. Passing zero starts a new transfer and forgets the old source.
+    ///
+    /// # Errors
+    ///
+    /// As [`save_segment_after`](Self::save_segment_after), including [`Error::RemoteChanged`]
+    /// when the answering server contradicts the saved size or validators.
+    pub async fn save_segment_with_source(
+        &self,
+        url: &Url,
+        range: Option<Range<u64>>,
+        path: &Path,
+        kept: u64,
+        source: &mut Option<SegmentSource>,
+        on_bytes: impl FnMut(u64) + Send,
+    ) -> Result<u64> {
+        if kept == 0 {
+            *source = None;
+        }
+        self.save_file(url, range, path, kept, on_bytes, Some(source))
+            .await
     }
 
     async fn save_file(
@@ -375,7 +399,7 @@ impl Fetcher {
         path: &Path,
         kept: u64,
         mut on_bytes: impl FnMut(u64) + Send,
-        segment: bool,
+        source: Option<&mut Option<SegmentSource>>,
     ) -> Result<u64> {
         let url = clean_url(url)?;
         let mut file = tokio::fs::OpenOptions::new()
@@ -402,7 +426,7 @@ impl Fetcher {
             return Ok(kept);
         }
         let answer = self
-            .transfer(&url, range, kept, &mut sink, &mut on_bytes, segment)
+            .transfer(&url, range, kept, &mut sink, &mut on_bytes, source)
             .await;
         // Whatever arrived is kept, also after an error.
         let flushed = sink.finish().await;
@@ -426,15 +450,17 @@ impl Fetcher {
         kept: u64,
         sink: &mut Sink,
         on_bytes: &mut (dyn FnMut(u64) + Send),
-        segment: bool,
+        source: Option<&mut Option<SegmentSource>>,
     ) -> Result<Answer> {
+        let segment = source.is_some();
+        let mut local = None;
         let client = self.client();
         let mut position = Position {
             base: range.as_ref().map_or(0, |r| r.start),
             end: range.map(|r| r.end),
             written: kept,
             counted: kept,
-            first: None,
+            first: source.unwrap_or(&mut local),
         };
         let retries = Retries {
             max: self.inner.max_retries,
@@ -480,7 +506,7 @@ impl Fetcher {
         &self,
         client: &Client,
         url: &Url,
-        position: &mut Position,
+        position: &mut Position<'_>,
         sink: &mut Sink,
         on_bytes: &mut (dyn FnMut(u64) + Send),
         segment: bool,
@@ -565,14 +591,14 @@ impl Fetcher {
         url: &Url,
         from: u64,
         end: Option<u64>,
-        first: Option<&FirstAnswer>,
+        first: Option<&SegmentSource>,
         segment: bool,
     ) -> Result<(HttpResponse, u64), Failure> {
         let range = RequestRange::up_to(from, end)
             .ok_or_else(|| http::empty_range(from, end.unwrap_or(from)))?;
         let range = (!range.is_whole()).then_some(range);
         let response = http::send(client, url, &self.inner.session, range, segment).await?;
-        let nothing_known = FirstAnswer::default();
+        let nothing_known = SegmentSource::default();
         let first = first.unwrap_or(&nothing_known);
         let headers = response.headers();
         match (response.status(), range) {
@@ -593,7 +619,7 @@ impl Fetcher {
 }
 
 /// Where a transfer stands, in offsets of the remote resource.
-struct Position {
+struct Position<'a> {
     /// First byte asked for.
     base: u64,
     /// One past the last byte wanted, once known.
@@ -603,10 +629,10 @@ struct Position {
     /// The most `written` has reached, which a transfer started over stays below for a while.
     counted: u64,
     /// What the first answer said about the resource, once it came.
-    first: Option<FirstAnswer>,
+    first: &'a mut Option<SegmentSource>,
 }
 
-impl Position {
+impl Position<'_> {
     fn begin(
         &mut self,
         response: &HttpResponse,
@@ -629,7 +655,7 @@ impl Position {
             // and tells a complete body from one cut short.
             self.end = total;
         }
-        self.first.get_or_insert_with(|| FirstAnswer {
+        self.first.get_or_insert_with(|| SegmentSource {
             whole: response.status() == StatusCode::OK,
             total,
             validators: Validators::from_headers(response.headers()),
@@ -642,10 +668,15 @@ impl Position {
 
     /// Nothing ties a new answer to what was kept when the first said nothing to compare, so its tail must not be joined to it.
     async fn start_over_if_unprovable(&mut self, sink: &mut Sink) -> Result<()> {
-        if self.written > 0 && self.first.as_ref().is_some_and(FirstAnswer::is_unprovable) {
+        if self.written > 0
+            && self
+                .first
+                .as_ref()
+                .is_some_and(|source| !source.can_continue())
+        {
             sink.start_over().await?;
             self.written = 0;
-            self.first = None;
+            *self.first = None;
         }
         Ok(())
     }
@@ -658,10 +689,11 @@ impl Position {
     }
 }
 
-/// What the first answer of a transfer said about the resource; every answer
-/// that continues the transfer must be about the same one.
-#[derive(Default)]
-struct FirstAnswer {
+/// What the server said about a segment whose first bytes were kept. Save it with
+/// that prefix to detect a changed resource when the stream continues.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub struct SegmentSource {
     /// A `200`, not a part of the resource that says where it starts.
     whole: bool,
     /// Its size, if the answer said.
@@ -669,10 +701,12 @@ struct FirstAnswer {
     validators: Validators,
 }
 
-impl FirstAnswer {
-    /// Whether nothing in it could show a later answer to be about another resource.
-    fn is_unprovable(&self) -> bool {
-        self.whole && self.total.is_none() && !self.validators.can_compare()
+impl SegmentSource {
+    /// Whether a later answer can continue these bytes. A whole response with neither
+    /// a size nor a validator gives a later run nothing to check.
+    #[must_use]
+    pub fn can_continue(&self) -> bool {
+        !self.whole || self.total.is_some() || self.validators.can_compare()
     }
 }
 

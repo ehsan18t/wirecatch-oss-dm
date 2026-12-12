@@ -516,7 +516,7 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(expected).unwrap(),
             "notices",
-            "the path scripts/package.mjs installs to"
+            "the path scripts/package/app.mjs installs to"
         );
     }
 
