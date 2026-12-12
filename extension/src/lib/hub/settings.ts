@@ -83,7 +83,8 @@ export class KnownSettings {
   view(connected: boolean): SettingsView {
     return {
       options: connected ? this.#options : null,
-      privateWindows: this.known()?.private_windows === true,
+      // Options can arrive first. A private tab must wait for this app's own answer.
+      privateWindows: (connected ? this.#live : this.known())?.private_windows === true,
     };
   }
 
