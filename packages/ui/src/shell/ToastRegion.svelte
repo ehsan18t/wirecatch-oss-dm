@@ -18,7 +18,7 @@
   // The window's toasts, stacked at the bottom right with the newest nearest the corner, each with its actions and a close button, and one button to clear them all while there are several, always at the bottom. Screen readers hear each new toast once, through two live regions that are always on the page (a region must exist before its text arrives): failures interrupt, the rest wait their turn. While a modal layer is open the page behind it is inert, toasts included: the top layer shows the toasts inside itself (`ModalToasts`), and the window's own stand aside.
   import X from '~icons/lucide/x';
   import { cn } from '../lib/cn';
-  import { closestElement, findElement } from '../lib/dom';
+  import { closestElement, findElement, findElements } from '../lib/dom';
   import { reflow, shift } from '../motion/motion';
   import Button from '../primitives/Button.svelte';
   import Icon from '../primitives/Icon.svelte';
@@ -55,18 +55,27 @@
   let focused = false;
   let returnFocus: HTMLElement | null = null;
 
-  const toastElement = (id: string) => findElement(region, `[data-toast="${CSS.escape(id)}"]`);
-
   function release() {
     focused = false;
     toaster.hold(null);
     toaster.setPaused(hovered);
   }
 
-  // A toast that goes away with focus in it fires no focusout, so each change to the list checks.
-  $effect(() => {
-    if (!focused) return;
-    if (toaster.list.length === 0 || !region?.contains(document.activeElement)) release();
+  // Move focus before the DOM changes: a withdrawn toast or a disappearing Clear all
+  // fires no focusout, which would also leave the other toasts' timers paused.
+  $effect.pre(() => {
+    const list = toaster.list;
+    if (!focused || !region?.contains(document.activeElement)) return;
+    const stack = findElements(region, '[data-toast]');
+    const index = stack.findIndex((item) => item.contains(document.activeElement));
+    const remains = (item: HTMLElement) => list.some((toast) => toast.id === item.dataset.toast);
+    const current = stack[index];
+    if (current ? remains(current) : list.length > 1) return;
+
+    const next = stack.slice(index + 1).find(remains) ?? stack.findLast(remains);
+    const target = next ? findElement(next, '[data-toast-dismiss]') : returnFocus;
+    if (target?.isConnected) target.focus();
+    else release();
   });
 
   // A region that goes away with its dialog fires no pointerleave or focusout, which would hold every countdown.
@@ -101,29 +110,10 @@
     toaster.setPaused(hovered || focused);
   }
 
-  /** Clears every toast; focus goes back to where it came from. */
-  function clearAll() {
-    if (region?.contains(document.activeElement) && returnFocus?.isConnected) returnFocus.focus();
-    toaster.clear();
-  }
-
   /** A click on the toast's text: what it is about opens, and the toast goes. */
   function open(toast: Toast) {
     toast.open?.();
-    dismiss(toast.id);
-  }
-
-  /** Before a focused toast goes, focus moves to its neighbour, or back to where it came from. */
-  function dismiss(id: string) {
-    if (toastElement(id)?.contains(document.activeElement)) {
-      const index = toaster.list.findIndex((toast) => toast.id === id);
-      const next = toaster.list[index + 1] ?? toaster.list[index - 1];
-      const target = next
-        ? findElement(toastElement(next.id), '[data-toast-dismiss]')
-        : returnFocus;
-      if (target?.isConnected) target.focus();
-    }
-    toaster.dismiss(id);
+    toaster.dismiss(toast.id);
   }
 </script>
 
@@ -180,7 +170,7 @@
                   size="sm"
                   onclick={() => {
                     action.run();
-                    dismiss(toast.id);
+                    toaster.dismiss(toast.id);
                   }}
                 >
                   {action.label}
@@ -195,7 +185,7 @@
           tooltip={null}
           size="xs"
           data-toast-dismiss
-          onclick={() => dismiss(toast.id)}
+          onclick={() => toaster.dismiss(toast.id)}
         />
       </div>
     {/each}
@@ -205,7 +195,7 @@
         class={cn(FLYOUT_SURFACE, 'pointer-events-auto self-end')}
         in:shift={{ from: 'right', by: 'lg' }}
       >
-        <Button variant="ghost" size="sm" onclick={clearAll}>Clear all</Button>
+        <Button variant="ghost" size="sm" onclick={() => toaster.clear()}>Clear all</Button>
       </div>
     {/if}
   {/if}
