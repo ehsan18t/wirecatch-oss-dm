@@ -145,23 +145,25 @@ impl Rows {
     pub fn put(&mut self, row: DownloadSummary) -> bool {
         let Some(place) = self.places.get(&row.id).copied() else {
             let misplaced = self.list.last().is_some_and(|last| last.queue != row.queue);
-            self.places.insert(row.id, self.list.len());
-            self.count_in(&row);
+            let place = self.list.len();
+            self.places.insert(row.id, place);
             self.list.push(row);
+            self.count_in(place);
             self.revision += 1;
             return misplaced;
         };
-        let known = self.list[place].clone();
-        if !sits_alike(&known, &row) {
+        let known = std::mem::replace(&mut self.list[place], row);
+        let row = &self.list[place];
+        if !sits_alike(&known, row) {
             self.revision += 1;
         }
         if known.path != row.path || (known.done == 0) != (row.done == 0) {
             self.folder_revision += 1;
         }
+        let moved = known.queue != row.queue;
         self.count_out(&known);
-        self.count_in(&row);
-        self.list[place] = row;
-        known.queue != self.list[place].queue
+        self.count_in(place);
+        moved
     }
 
     /// Puts the rows in the manager's order `ids`; rows it does not name yet stay after them.
@@ -247,7 +249,8 @@ impl Rows {
             .collect();
     }
 
-    fn count_in(&mut self, row: &DownloadSummary) {
+    fn count_in(&mut self, place: usize) {
+        let row = &self.list[place];
         self.all.add(row);
         self.queues.entry(row.queue).or_default().add(row);
     }
@@ -413,6 +416,7 @@ mod tests {
         ]);
         assert!(!rows.put(row(1, 1, DownloadStatus::Paused, 0)));
         assert!(rows.put(row(1, 2, DownloadStatus::Paused, 0)));
+        assert_in_step(&rows);
     }
 
     #[test]
