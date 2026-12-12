@@ -60,13 +60,24 @@ fi
 
 if [ "$KIND" = appimage ]; then
   linked=$(ldd "$NOTICES_ROOT/usr/bin/$APP")
+  # The media helper lives in its own directory beside the bundled libraries.
+  shopt -s nullglob
+  checked_library=false
   for library in "$NOTICES_ROOT"/usr/lib/*; do
+    if [ -d "$library" ]; then
+      continue
+    fi
     if ! grep -qF "$(basename "$library") => $NOTICES_ROOT/" <<<"$linked"; then
       echo "The AppImage's app does not load the $(basename "$library") it carries:" >&2
       echo "$linked" >&2
       exit 1
     fi
+    checked_library=true
   done
+  if [ "$checked_library" = false ]; then
+    echo "The AppImage carries no libraries under /usr/lib." >&2
+    exit 1
+  fi
 fi
 
 id "$USER_NAME" >/dev/null 2>&1 || useradd -m -u 1500 "$USER_NAME"

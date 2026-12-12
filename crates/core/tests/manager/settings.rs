@@ -90,6 +90,37 @@ async fn a_setting_that_can_be_empty_is_set_and_cleared() -> TestResult {
 }
 
 #[tokio::test]
+async fn editing_one_field_keeps_the_other_file_and_network_choices() -> TestResult {
+    use wirecatch_core::SettingEdit;
+    use wirecatch_protocol::app::{Category, PortablePath};
+
+    let mut h = Harness::new().await?;
+    let folder = PortablePath("{Downloads}/Films".into());
+    h.manager.edit_setting(SettingEdit::FileExtensions(
+        Category::Video,
+        vec!["MOV".into()],
+    ))?;
+    h.manager
+        .edit_setting(SettingEdit::FileFolder(Category::Video, folder.clone()))?;
+    h.manager
+        .edit_setting(SettingEdit::GlobalHosts(vec!["media.example".into()]))?;
+    h.manager.edit_setting(SettingEdit::UseGlobalHosts(false))?;
+
+    h.restart().await?;
+    let saved = h.manager.get_settings();
+    let video = saved
+        .categories
+        .iter()
+        .find(|rule| rule.category == Category::Video)
+        .unwrap();
+    assert_eq!(video.extensions, ["mov"]);
+    assert_eq!(video.folder, folder);
+    assert_eq!(saved.proxy.exceptions.hosts, ["media.example"]);
+    assert!(!saved.proxy.exceptions.use_hosts);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_refused_patch_changes_nothing() -> TestResult {
     let h = Harness::new().await?;
     let before = h.manager.get_settings();

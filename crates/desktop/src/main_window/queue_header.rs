@@ -11,9 +11,9 @@ use gpui_kit::{
     AnyElement, App, Context, Div, IntoElement, ParentElement as _, Styled as _, Window, div,
     relative,
 };
-use wirecatch_protocol::DownloadId;
 use wirecatch_protocol::app::{Queue, QueueSettings};
 use wirecatch_protocol::rules::AddDownloads;
+use wirecatch_protocol::{DownloadId, QueueId};
 use wirecatch_shell::api;
 
 use super::{Group, MainWindow, View, order, sidebar};
@@ -153,15 +153,9 @@ pub(super) fn rules_on(queue: &Queue) -> Option<bool> {
 }
 
 /// Turns a queue's rules on or off; off keeps them for when they are on again (D72.4).
-pub(super) fn set_rules(queue: &Queue, on: bool, window: &Window, cx: &mut App) {
-    let mut settings = queue.settings.clone();
-    let AddDownloads::Auto(rules) = &mut settings.add_downloads else {
-        return;
-    };
-    rules.enabled = on;
-    let id = queue.id;
+pub(super) fn set_rules(id: QueueId, on: bool, window: &Window, cx: &mut App) {
     act(window.window_handle(), cx, move |manager| {
-        api::update_queue(manager, id, settings)
+        api::set_queue_rules_enabled(manager, id, on)
     });
 }
 
@@ -174,7 +168,6 @@ fn queue_actions(queue: &Queue, cx: &mut Context<'_, MainWindow>) -> impl IntoEl
         .flex_shrink_0()
         .gap_2()
         .when_some(rules_on(queue), |bar, on| {
-            let queue = queue.clone();
             bar.child(
                 Button::new("queue-rules")
                     .small()
@@ -187,7 +180,7 @@ fn queue_actions(queue: &Queue, cx: &mut Context<'_, MainWindow>) -> impl IntoEl
                     } else {
                         "New downloads skip this queue. Click to turn its rules on."
                     })
-                    .on_click(move |_, window, cx| set_rules(&queue, !on, window, cx)),
+                    .on_click(move |_, window, cx| set_rules(id, !on, window, cx)),
             )
         })
         .when(outside, |bar| {
