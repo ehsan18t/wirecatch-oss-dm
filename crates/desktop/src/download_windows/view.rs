@@ -560,9 +560,7 @@ impl DownloadWindow {
     /// Where the file goes, the whole width; a click picks another folder.
     fn folder_field(&self, capture: &PendingCapture, cx: &mut Context<'_, Self>) -> AnyElement {
         let proposal = ProposedFolder::new(
-            self.library
-                .read(cx)
-                .queue(self.queue.unwrap_or(capture.queue)),
+            destination_queue(self.library.read(cx), capture.queue, self.queue),
             Some(&capture.type_folder),
             &capture.folder,
             cx,
@@ -1012,6 +1010,20 @@ fn finished_facts(
     ]
 }
 
+/// Deleting a queue moves pending questions to the default queue, not an explicit pick.
+pub(super) fn destination_queue(
+    library: &Library,
+    proposed: QueueId,
+    picked: Option<QueueId>,
+) -> Option<&Queue> {
+    if let Some(id) = picked {
+        return library.queue(id);
+    }
+    library
+        .queue(proposed)
+        .or_else(|| library.queues.iter().find(|queue| queue.is_default))
+}
+
 /// The queue a file joins, styled like the queue's badge: a bolt while Automatic picks it. Its menu
 /// and tooltip say why Automatic picked that one.
 pub(super) fn queue_badge_picker(
@@ -1023,23 +1035,20 @@ pub(super) fn queue_badge_picker(
     cx: &App,
 ) -> AnyElement {
     let library = cx.global::<super::Windows>().library.read(cx);
-    let name_of = |id: QueueId| {
-        library
-            .queue(id)
-            .map_or_default(|queue| queue.settings.name.clone())
+    let automatic = destination_queue(library, proposed, None);
+    let reason = if automatic.is_some_and(|queue| queue.id != proposed) {
+        &QueueReason::DefaultQueue
+    } else {
+        reason
     };
-    let proposed = name_of(proposed);
-    let (lead, value) = automatic_reason(&proposed, reason);
-    let shown = picked.map_or_else(|| proposed.clone(), name_of);
-    let tip = picker_tip(&proposed, reason, picked.map(|_| shown.as_str()));
+    let proposed = automatic.map_or("", |queue| queue.settings.name.as_str());
+    let (lead, value) = automatic_reason(proposed, reason);
+    let (shown, tip, button_icon) = picker_label(library, proposed, reason, picked);
     let queues: Vec<(QueueId, String)> = library
         .queues
         .iter()
         .map(|queue| (queue.id, queue.settings.name.clone()))
         .collect();
-    let button_icon = picked.map_or(Lucide::Zap, |id| {
-        icon::queue_icon(library.queue(id).and_then(|q| q.settings.icon.as_deref()))
-    });
     let accent = cx.theme().primary;
     let opener = Button::new(id)
         .ghost()
@@ -1237,6 +1246,34 @@ pub(super) fn automatic_reason(queue: &str, reason: &QueueReason) -> (String, Op
         QueueReason::Picked => (format!("Goes to {queue}, as you picked"), None),
         QueueReason::DefaultQueue => (format!("Goes to {queue}, the default queue"), None),
     }
+}
+
+fn picker_label(
+    library: &Library,
+    proposed: &str,
+    reason: &QueueReason,
+    picked: Option<QueueId>,
+) -> (String, String, Lucide) {
+    let Some(id) = picked else {
+        return (
+            proposed.to_owned(),
+            picker_tip(proposed, reason, None),
+            Lucide::Zap,
+        );
+    };
+    let Some(queue) = library.queue(id) else {
+        return (
+            "Choose queue".to_owned(),
+            "That queue was deleted. Choose another queue.".to_owned(),
+            icon::queue_icon(None),
+        );
+    };
+    let name = &queue.settings.name;
+    (
+        name.clone(),
+        picker_tip(proposed, reason, Some(name)),
+        icon::queue_icon(queue.settings.icon.as_deref()),
+    )
 }
 
 /// The queue picker's tooltip: where the download goes, `picked` by the person or else `proposed`.
@@ -1762,6 +1799,25 @@ mod tests {
             ProposedFolder::override_for("Films", "Archive".into()).as_deref(),
             Some("Archive")
         );
+    }
+
+    #[test]
+    fn only_automatic_follows_a_deleted_queue_to_the_default() {
+        let mut library = Library::empty();
+        let default = QueueId(3);
+        let gone = QueueId(7);
+        library.queues.push(Queue {
+            id: default,
+            is_default: true,
+            settings: wirecatch_protocol::app::QueueSettings::new("Incoming"),
+            status: wirecatch_protocol::app::QueueStatus::default(),
+        });
+
+        assert_eq!(
+            destination_queue(&library, gone, None).map(|q| q.id),
+            Some(default)
+        );
+        assert!(destination_queue(&library, gone, Some(gone)).is_none());
     }
 
     #[test]
