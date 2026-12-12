@@ -171,6 +171,7 @@ export class Hub {
     this.#popups.add(channel);
     // The popup shows whether the app runs; this finds out if waking did not.
     this.#client.start();
+    this.#app.readMissingSettings();
     void this.#ready.then(() => this.#popups.publish(this.snapshot(), channel));
   }
 
@@ -378,7 +379,7 @@ export class Hub {
 
   #onStatus(status: ConnectionStatus): void {
     if (status.state === 'connected') {
-      void this.#app.refresh();
+      this.#app.readMissingSettings();
     } else {
       this.#settings.disconnected(
         status.state === 'unavailable' && status.problem.kind === 'app_closed',
