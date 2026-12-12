@@ -24,6 +24,7 @@ import { log } from '../diag/log';
 import { messageOf } from '../errors';
 import type { PopupCommand } from '../popup-port';
 import type { NativeClient } from '../native/client';
+import type { ConnectionStatus } from '../native/status';
 import { hubTiming, type HubDeps, type HubTiming, type PrivateSessionDep } from './deps';
 import { KnownSettings } from './settings';
 
@@ -51,11 +52,15 @@ const LOCAL_COMMANDS: ReadonlySet<PopupCommand['type']> = new Set<LocalCommand['
 export const isLocalCommand = (command: PopupCommand): command is LocalCommand =>
   LOCAL_COMMANDS.has(command.type);
 
+type SettingsRead = 'get_shell_config' | 'get_options';
+
 /** The calls the background makes to the app, each with its wait, keeping `KnownSettings` up to date with the answers. */
 export class AppCalls {
   readonly #client: NativeClient;
   readonly #timing: HubTiming;
   readonly #settings: KnownSettings;
+  /** Each connected status belongs to one native port. An old read cannot hold up the next one. */
+  readonly #reading = new Map<SettingsRead, ConnectionStatus>();
   readonly #userAgent: string | null;
   readonly #privateSession: PrivateSessionDep | undefined;
 
@@ -170,19 +175,28 @@ export class AppCalls {
     return answer;
   }
 
-  /** Reads the values and the options again after connecting. */
-  async refresh(): Promise<void> {
+  /** On connection or popup open, ask only for what the live app has not sent. */
+  readMissingSettings(): void {
+    if (this.#settings.live === null) void this.#read('get_shell_config');
+    if (this.#settings.view(true).options === null) void this.#read('get_options');
+  }
+
+  async #read(method: SettingsRead): Promise<void> {
+    const connection = this.#client.status;
+    if (connection.state !== 'connected' || this.#reading.get(method) === connection) return;
+    this.#reading.set(method, connection);
     try {
-      const timeout = this.#timing.requestTimeoutMs;
-      const [config, options] = await Promise.all([
-        this.#client.request({ method: 'get_shell_config' }, timeout),
-        this.#client.request({ method: 'get_options' }, timeout),
-      ]);
-      if (config.type === 'shell_config') this.#settings.adopt(config.data);
-      if (options.type === 'options') this.#settings.adoptOptions(options.data);
+      const reply = await this.#client.request({ method }, this.#timing.requestTimeoutMs);
+      if (this.#client.status !== connection) return;
+      if (method === 'get_shell_config' && reply.type === 'shell_config')
+        this.#settings.adopt(reply.data);
+      if (method === 'get_options' && reply.type === 'options')
+        this.#settings.adoptOptions(reply.data);
     } catch (error) {
-      // The status listener already reports a broken connection; a slow answer is retried on the next connection.
-      log.warn('settings', 'Could not read the options', error);
+      // A slow read does not discard the other answer. The next popup can ask again.
+      log.warn('settings', 'Could not read the settings', error);
+    } finally {
+      if (this.#reading.get(method) === connection) this.#reading.delete(method);
     }
   }
 

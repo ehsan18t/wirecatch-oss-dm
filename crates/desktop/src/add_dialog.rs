@@ -65,12 +65,21 @@ pub struct AddForm {
     /// What went wrong sending them: a title and the reason.
     problem: Option<(String, String)>,
     busy: bool,
+    /// An exit transition can keep a dismissed form alive.
+    closed: bool,
     /// Where Automatic sends the links, once the rules were tried on them.
     routes: Vec<Route>,
     read_links: links::Kept,
     /// Bumped on each change of the links, so an older trial's answer is dropped.
     tried: u64,
     _subscriptions: Vec<Subscription>,
+}
+
+/// The draft as it was when the user pressed Download. The dialog remains editable.
+struct Submission {
+    text: SharedString,
+    urls: Vec<String>,
+    name: SharedString,
 }
 
 /// Where the rules send one link: its queue's name and the rule that sends it there.
@@ -110,9 +119,13 @@ pub fn open(
         let paused = form.clone();
         let busy = form.read(cx).busy;
         let confirmed = form.clone();
+        let dismissed = form.clone();
         dialog
             .w(px(560.))
             .child(form.clone())
+            .on_close(move |_, _, cx| {
+                dismissed.update(cx, |form, _| form.closed = true);
+            })
             .on_ok(move |_, window, cx| {
                 confirmed.update(cx, |form, cx| form.submit(true, window, cx));
                 false
@@ -207,6 +220,7 @@ impl AddForm {
             invalid: None,
             problem: None,
             busy: false,
+            closed: false,
             routes: Vec::new(),
             read_links: links::Kept::default(),
             tried: 0,
@@ -214,6 +228,10 @@ impl AddForm {
         };
         form.route(cx);
         form
+    }
+
+    pub fn is_open(&self) -> bool {
+        !self.closed
     }
 
     /// Adds what brings links not in the box yet: from a second launch while it is open.
@@ -340,19 +358,27 @@ impl AddForm {
         .detach();
     }
 
-    /// Sends every link, started now or paused. Links that fail stay in the box with why; once
-    /// every one is a download, the dialog closes.
+    fn submission(&self, cx: &App) -> Submission {
+        Submission {
+            text: self.links.read(cx).value(),
+            urls: self.urls(cx),
+            name: self.file_name.read(cx).value(),
+        }
+    }
+
+    /// Sends every link, started now or paused. Links that fail stay in the box with why.
     fn submit(&mut self, start: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.busy {
+        if self.busy || self.closed {
             return;
         }
-        let urls = self.urls(cx);
+        let batch = self.submission(cx);
+        let urls = &batch.urls;
         if urls.is_empty() {
             self.invalid = Some(NO_LINK.to_owned());
             cx.notify();
             return;
         }
-        let name = self.file_name.read(cx).value().trim().to_owned();
+        let name = batch.name.trim().to_owned();
         let file_name = (urls.len() == 1 && !name.is_empty()).then_some(name);
         let queue = self.picked_queue(cx);
         let folder = self.folder.clone();
@@ -398,24 +424,25 @@ impl AddForm {
                 Ok(Ok(result)) => result,
                 Ok(Err(unopened)) => (
                     0,
-                    urls.iter()
+                    batch
+                        .urls
+                        .iter()
                         .map(|url| (url.clone(), unopened.reason.message.clone()))
                         .collect(),
                 ),
                 Err(_) => return,
             };
             crate::closing::may_have_closed(form.update_in(cx, |form, window, cx| {
-                form.sent(urls.len(), added, &failed, window, cx);
+                form.sent(&batch, added, &failed, window, cx);
             }));
         })
         .detach();
     }
 
-    /// What became of the links sent: the dialog closes once all are downloads, and otherwise
-    /// keeps the ones that failed with why.
+    /// Keep failures and any later edits or second launches for an explicit next submission.
     fn sent(
         &mut self,
-        sent: usize,
+        batch: &Submission,
         added: usize,
         failed: &[(String, String)],
         window: &mut Window,
@@ -423,6 +450,9 @@ impl AddForm {
     ) {
         let form = self;
         form.busy = false;
+        if form.closed {
+            return;
+        }
         if added > 0 {
             window.push_notification(
                 if added == 1 {
@@ -433,13 +463,35 @@ impl AddForm {
                 cx,
             );
         }
-        if failed.is_empty() {
+        let current = form.links.read(cx).value();
+        let mut left: Vec<_> = failed.iter().map(|(url, _)| url.as_str()).collect();
+        let edits;
+        if current != batch.text {
+            // A second launch appends to the original paste. Leave its prose behind too.
+            let draft = current
+                .strip_prefix(batch.text.as_ref())
+                .and_then(|tail| tail.strip_prefix('\n'))
+                .unwrap_or(&current);
+            edits = links::unsent(draft, &batch.urls);
+            if !edits.is_empty() {
+                left.push(&edits);
+            }
+        }
+        if left.is_empty() {
+            form.closed = true;
             window.close_dialog(cx);
             return;
         }
-        let left: Vec<_> = failed.iter().map(|(url, _)| url.clone()).collect();
+        let sent = batch.urls.len();
+        let retry = sent == 1 && failed.len() == 1 && left.len() == 1;
+        if !retry && !batch.name.is_empty() && form.file_name.read(cx).value() == batch.name {
+            form.file_name
+                .update(cx, |state, cx| state.set_value("", window, cx));
+        }
         form.links
             .update(cx, |state, cx| state.set_value(left.join("\n"), window, cx));
+        form.route(cx);
+        cx.notify();
         let Some((_, first)) = failed.first() else {
             return;
         };
@@ -458,7 +510,6 @@ impl AddForm {
                 ),
             )
         });
-        cx.notify();
     }
 }
 
@@ -605,5 +656,51 @@ mod tests {
         for scheme in WEB_SCHEMES.iter().chain(&FTP_SCHEMES) {
             assert!(NO_LINK.contains(&format!("{scheme}://")), "{scheme}");
         }
+    }
+
+    #[gpui_kit::test]
+    fn a_second_launch_keeps_its_links_in_the_open_dialog(cx: &mut gpui_kit::TestAppContext) {
+        struct Host;
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+                gpui_kit::Empty
+            }
+        }
+
+        cx.update(|cx| {
+            gpui_kit::component::init(cx);
+            // No worker runs. Deliver the answer only after the second launch.
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            cx.set_global(Backend::unopened_on(runtime));
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let host = cx.new(|_| Host);
+            gpui_kit::component::Root::new(host, window, cx)
+        });
+        let first = "https://example.test/one.zip".to_owned();
+        let second = "https://example.test/two.zip".to_owned();
+        let form = cx.update(|window, cx| {
+            let library = cx.new(|_| Library::empty());
+            open(library, std::slice::from_ref(&first), None, window, cx)
+        });
+        cx.run_until_parked();
+        let form = form.upgrade().unwrap();
+        form.update_in(cx, |form, window, cx| {
+            form.file_name
+                .update(cx, |name, cx| name.set_value("custom.zip", window, cx));
+            let batch = form.submission(cx);
+            form.submit(false, window, cx);
+            form.add_links(&[first.clone(), second.clone()], window, cx);
+            form.sent(&batch, 1, &[], window, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.update(Window::has_active_dialog));
+        form.read_with(cx, |form, cx| {
+            assert_eq!(form.urls(cx), [second]);
+            assert!(form.file_name.read(cx).value().is_empty());
+            assert!(!form.busy);
+        });
     }
 }
