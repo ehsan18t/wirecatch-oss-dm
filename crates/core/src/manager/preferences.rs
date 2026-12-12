@@ -204,9 +204,13 @@ impl Manager {
             state.proxy_logins = kept;
             state.proxy_servers = imported.proxies;
             self.proxy_servers_changed(&state);
-            // Queues first: the new settings may name a queue that was just added.
-            self.queues_changed(&mut state);
-            self.apply_settings(&mut state, imported.settings);
+            // Publish queues before settings that name them, but start work only on the whole profile.
+            let old = self.replace_settings(&mut state, imported.settings);
+            self.publish_queue_edits(&state);
+            if old.is_some() {
+                self.publish_settings(&state);
+            }
+            self.reconcile(&mut state);
             retest
         };
         for id in retest {
@@ -307,19 +311,29 @@ impl Manager {
     /// Stores checked settings and tells the UI, and every socket client when what the extension
     /// shows or checks changed.
     pub(super) fn apply_settings(&self, state: &mut State, new: AppSettings) {
+        if let Some(old) = self.replace_settings(state, new) {
+            if self.shell_differs(&old, state) {
+                self.publish_shell(state);
+            }
+            self.publish_settings(state);
+            self.reconcile(state);
+        }
+    }
+
+    fn replace_settings(&self, state: &mut State, new: AppSettings) -> Option<AppSettings> {
         if state.settings == new {
-            return;
+            return None;
         }
         let old = std::mem::replace(&mut state.settings, new);
         let new = &state.settings;
         if old.global_speed_limit != new.global_speed_limit {
             self.inner.global_limiter.set_limit(new.global_speed_limit);
         }
-        self.inner.store.save_settings(new.clone());
-        if self.shell_differs(&old, state) {
-            self.publish_shell(state);
-        }
+        Some(old)
+    }
+
+    fn publish_settings(&self, state: &State) {
+        self.inner.store.save_settings(state.settings.clone());
         self.emit(UiEvent::SettingsChanged(Box::new(state.settings.clone())));
-        self.reconcile(state);
     }
 }

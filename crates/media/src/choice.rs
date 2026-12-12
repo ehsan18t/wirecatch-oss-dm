@@ -14,7 +14,9 @@ use wirecatch_protocol::app::{
 };
 use wirecatch_streams::{AudioTrack, Choice, StreamInfo, VideoTrack};
 
-use super::output::{self, AudioAction, Extras, OutputJob, SubtitlePick, Variant};
+use super::output::{
+    self, AudioAction, Container, Extras, OutputJob, SubtitlePick, Variant, VideoAction,
+};
 use super::ytdlp::{Format, FormatId, Info, ids};
 use super::{Content, MediaJob, Pick, safe_ext};
 
@@ -88,6 +90,35 @@ fn offer(id: String, label: String, height: Option<u32>, size: Option<u64>, plan
     )
 }
 
+/// Whether the listed tracks still fit the saved output. A page can reuse an id for another codec.
+#[must_use]
+pub fn formats_fit(
+    video: Option<&Format>,
+    audio: Option<&Format>,
+    saved: Option<&OutputJob>,
+    joined: Container,
+) -> bool {
+    let Some(job) = saved else {
+        // A typed extension need not match the source. Override it only for a pair the shared policy requires in MKV.
+        return video.is_none()
+            || audio.is_none()
+            || joined == Container::Mkv
+            || output::kept_ext(video, audio) != Container::Mkv.ext();
+    };
+    if job.original {
+        return job.original_ext == output::kept_ext(video, audio);
+    }
+    (job.video != VideoAction::Copy
+        || video
+            .and_then(output::video_codec)
+            .is_some_and(|c| job.container.holds_video(c)))
+        && (job.audio != AudioAction::Copy
+            || audio
+                .or(video)
+                .and_then(output::audio_codec)
+                .is_some_and(|c| job.container.holds_audio(c)))
+}
+
 /// Replacement tracks for a saved quality and the job that actually fits those tracks.
 pub struct RenewedFormats {
     pub video: Option<FormatId>,
@@ -95,7 +126,7 @@ pub struct RenewedFormats {
     pub output: Box<OutputJob>,
 }
 
-/// Re-applies the saved output to the current listing when a page drops its old format ids.
+/// Re-applies the saved output when the old format ids disappear or name incompatible tracks.
 /// The original uses the current original tracks; an explicit container uses its own variant,
 /// just as it would in the quality window.
 ///
