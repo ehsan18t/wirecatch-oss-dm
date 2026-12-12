@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -85,20 +85,25 @@ pub(super) fn typed_sites(typed: &str) -> Vec<String> {
         .collect()
 }
 
-const SITES: (Split, &str) = (Split::Words(typed_sites), "Add a site, such as youtube.com");
-const FILE_NAMES: (Split, &str) = (Split::Lines, "Add a name, such as *.iso");
-const FILE_TYPES: (Split, &str) = (
+const SITES: (Split, &str, &str) = (
+    Split::Words(typed_sites),
+    "Site",
+    "Add a site, such as youtube.com",
+);
+const FILE_NAMES: (Split, &str, &str) = (Split::Lines, "File name", "Add a name, such as *.iso");
+const FILE_TYPES: (Split, &str, &str) = (
     Split::Words(text::typed_extensions),
+    "File type",
     "Add a type, such as mp4",
 );
 
 fn tags(
-    (split, placeholder): (Split, &'static str),
+    (split, label, placeholder): (Split, &'static str, &'static str),
     values: &[String],
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<TagField> {
-    cx.new(|cx| TagField::new(values, split, placeholder, window, cx))
+    cx.new(|cx| TagField::new(values, split, label, placeholder, window, cx))
 }
 
 /// Emitted when any rule control changes.
@@ -156,13 +161,18 @@ impl RulesForm {
         if rows.is_empty() {
             rows.push(Kind::Sites);
         }
-        let subscriptions = [&sites, &file_names, &file_types]
+        let mut subscriptions: Vec<_> = [&sites, &file_names, &file_types]
             .map(|field| {
                 cx.subscribe(field, |form: &mut Self, _, _: &tag_field::Changed, cx| {
                     form.forget_answer(cx);
                 })
             })
             .into();
+        subscriptions.push(cx.subscribe(&name, |form, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                form.trial.update(cx, LinkTrial::forget);
+            }
+        }));
         Self {
             queue,
             name,
@@ -177,6 +187,11 @@ impl RulesForm {
             trial,
             _subscriptions: subscriptions,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_fields(&self) -> (Entity<LinkTrial>, Entity<InputState>, Entity<TagField>) {
+        (self.trial.clone(), self.name.clone(), self.sites.clone())
     }
 
     /// What the queue saves: its rules when switched on, kept switched off when it has any, or

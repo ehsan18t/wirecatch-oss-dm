@@ -45,12 +45,13 @@ impl Split {
     }
 }
 
-/// The values changed: one was added or removed.
+/// The values changed, including the text not yet turned into a chip.
 pub struct Changed;
 
 pub struct TagField {
     values: Vec<String>,
     split: Split,
+    label: &'static str,
     input: Entity<InputState>,
     _typing: Subscription,
 }
@@ -61,6 +62,7 @@ impl TagField {
     pub fn new(
         values: &[String],
         split: Split,
+        label: &'static str,
         placeholder: &'static str,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -73,6 +75,8 @@ impl TagField {
                 InputEvent::Change => {
                     if field.split.ends_value(&field.input.read(cx).value()) {
                         field.commit(window, cx);
+                    } else {
+                        cx.emit(Changed);
                     }
                 }
                 InputEvent::PressEnter { .. } | InputEvent::Blur => field.commit(window, cx),
@@ -82,6 +86,7 @@ impl TagField {
         Self {
             values: values.to_vec(),
             split,
+            label,
             input,
             _typing: typing,
         }
@@ -170,7 +175,12 @@ impl Render for TagField {
                     .min_w(px(FIELD_MIN_WIDTH))
                     // Enter ends a value; let through, a dialog's Confirm would answer the dialog.
                     .on_action(|_: &Confirm, _, _| {})
-                    .child(Input::new(&self.input).appearance(false).small()),
+                    .child(
+                        Input::new(&self.input)
+                            .aria_label(self.label)
+                            .appearance(false)
+                            .small(),
+                    ),
             )
     }
 }
