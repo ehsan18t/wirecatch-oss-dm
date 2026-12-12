@@ -11,8 +11,6 @@ use wirecatch_core::Manager;
 use wirecatch_ipc::{Connection, IpcError, Listener};
 use wirecatch_server::serve_connection;
 
-use crate::host::Core;
-
 /// File name of the bridge, installed next to the app. The bridge starts the app from its own
 /// folder, so both must sit side by side (D19).
 pub use wirecatch_product::BRIDGE_FILE_NAME;
@@ -95,11 +93,15 @@ pub async fn serve(listener: Listener, manager: Manager) {
     .await;
 }
 
-/// `serve_unavailable` with `reason` until the manager opens after all, then [`serve`].
-pub async fn serve_once_opened(core: &Core, mut listener: Listener, reason: String) {
+/// `serve_unavailable` with `reason` until the app is ready, then [`serve`].
+pub async fn serve_once_opened<'a>(
+    ready: impl Future<Output = &'a Manager>,
+    mut listener: Listener,
+    reason: String,
+) {
     let manager = tokio::select! {
         () = serve_unavailable(&mut listener, reason) => return,
-        manager = core.when_opened() => manager,
+        manager = ready => manager,
     };
     serve(listener, manager.clone()).await;
 }
@@ -503,6 +505,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_browser_is_served_once_a_failed_open_succeeds() {
+        use crate::host::Core;
         use std::sync::Arc;
         use wirecatch_core::{KnownFolders, ManagerConfig};
         use wirecatch_ipc::Endpoint;
@@ -538,7 +541,7 @@ mod tests {
         let serving = {
             let second = Arc::clone(&second);
             tokio::spawn(async move {
-                serve_once_opened(&second, listener, REASON.to_owned()).await;
+                serve_once_opened(second.when_opened(), listener, REASON.to_owned()).await;
             })
         };
         assert!(answer(&endpoint).await.contains(REASON));
