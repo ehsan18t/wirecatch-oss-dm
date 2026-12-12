@@ -69,3 +69,13 @@ test('commit messages allow autosquash, ignore git comments and scissors, and ch
     [],
   );
 });
+
+test('commit and PR scopes include logging, updates and product but not arbitrary names', () => {
+  for (const check of [commitProblems, prTitleProblems]) {
+    for (const scope of ['logging', 'updates', 'product']) {
+      assert.deepEqual(check(`fix(${scope}): handle missing data`), []);
+    }
+    assert.deepEqual(check('chore: refresh workspace settings'), []);
+    assert.equal(check('fix(unknown): handle missing data').length, 1);
+  }
+});
