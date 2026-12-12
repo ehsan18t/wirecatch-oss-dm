@@ -64,7 +64,7 @@ function fakeApi(firefox = false) {
   return { api, requests, responses, removed, updated, messages, commands };
 }
 
-function setup(firefox = false) {
+function setup(firefox = false, address = () => Promise.resolve('https://example.com/watch')) {
   const fake = fakeApi(firefox);
   const registry = new MediaRegistry();
   const watcher = new MediaWatcher(registry, {
@@ -76,17 +76,11 @@ function setup(firefox = false) {
   const media = new MediaCenter({
     privateWindowsOn: () => Promise.resolve(true),
     registry,
-    getTab: (id) =>
-      Promise.resolve(
-        id === 99
-          ? null
-          : {
-              url: 'https://example.com/watch',
-              title: 'A video',
-              incognito: false,
-              cookieStoreId: null,
-            },
-      ),
+    videoSites: () => ['player.example.test'],
+    getTab: async (id) => {
+      const url = await address();
+      return id === 99 ? null : { url, title: 'A video', incognito: false, cookieStoreId: null };
+    },
     send: (request) => {
       sent.push(request.target.url);
       return Promise.resolve({ ok: true, message: 'Sent to Wirecatch.' });
@@ -97,7 +91,7 @@ function setup(firefox = false) {
     media,
     announce: (tabId, result) => announced.push([tabId, result]),
   });
-  return { ...fake, registry, sent, announced };
+  return { ...fake, media, registry, sent, announced };
 }
 
 function matches(filter: RequestFilter, url: string): boolean {
@@ -300,6 +294,59 @@ describe('tab and message listeners', () => {
     expect(registry.items(5)).toHaveLength(1);
     removed[0]?.(5);
     expect(registry.items(5)).toEqual([]);
+  });
+
+  it('updates an open list for page and fragment changes, but never reads an unwatched tab', async () => {
+    let url = 'https://player.example.test/a';
+    let reads = 0;
+    const { updated, media, registry } = setup(false, () => {
+      reads += 1;
+      return Promise.resolve(url);
+    });
+    const seen: string[][] = [];
+    const stop = media.watch(1, (view) => seen.push(view.entries.map((entry) => entry.key)));
+    await flush();
+    const change = async (next: string) => {
+      url = next;
+      updated[0]?.listener(1, { url });
+      await flush();
+    };
+    const page = 'https://player.example.test/b';
+    await change(page);
+    expect(seen.at(-1)).toEqual([`page:${page}`]);
+    const clip = 'https://cdn.example.com/file.mpd';
+    registry.add(1, { kind: 'dash', url: clip, mime: null, size: null, audio: false });
+    await flush();
+    await change(`${page}#chapter`);
+    expect(seen.at(-1)).toEqual([`dash:${clip}`, `page:${url}`]);
+    await change('https://example.com/');
+    expect(seen.at(-1)).toEqual([]);
+    stop();
+    await change(page);
+    expect(reads).toBe(5);
+    expect(seen).toHaveLength(5);
+  });
+
+  it('discards an earlier tab read after navigation or a closed popup', async () => {
+    let release: (url: string) => void = () => undefined;
+    const held = new Promise<string>((resolve) => (release = resolve));
+    const next = 'https://player.example.test/b';
+    let waiting = true;
+    const { updated, media } = setup(false, () => (waiting ? held : Promise.resolve(next)));
+    const closed: string[] = [];
+    const open: string[] = [];
+    const stop = media.watch(1, (view) => closed.push(...view.entries.map((entry) => entry.key)));
+    const keep = media.watch(1, (view) => open.push(...view.entries.map((entry) => entry.key)));
+    await flush();
+    stop();
+    waiting = false;
+    updated[0]?.listener(1, { url: next });
+    await flush();
+    release('https://player.example.test/a');
+    await flush();
+    expect(open).toEqual([`page:${next}`]);
+    expect(closed).toEqual([]);
+    keep();
   });
 
   it("answers media questions only from this extension's content scripts", async () => {
