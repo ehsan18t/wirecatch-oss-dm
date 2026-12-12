@@ -715,10 +715,32 @@ describe('MediaWatcher', () => {
     expect(registry.itemsOn(4, 'https://example.com/watch?v=1')).toEqual([]);
   });
 
+  it('ignores old playlists arriving before and after the new page starts playing', async () => {
+    const { registry, watcher } = setup();
+    await watcher.onUrlChange(4, 'https://example.com/watch?v=1');
+    watcher.onRequest({ tabId: 4, requestId: 'old-hls' });
+    watcher.knowTab(4, false);
+    watcher.onRequest({ tabId: 4, requestId: 'old-dash' });
+
+    const moved = watcher.onUrlChange(4, 'https://example.com/watch?v=2');
+    watcher.onRequest({ tabId: 4, requestId: 'current' });
+    await moved;
+    await watcher.onResponse(hlsResponse({ requestId: 'old-hls' }));
+    await watcher.onUrlChange(4, 'https://example.com/watch?v=2#chapter');
+    const url = 'https://cdn.example.com/v2/master.m3u8';
+    await watcher.onResponse(hlsResponse({ requestId: 'current', url }));
+    await watcher.onResponse(
+      response({ requestId: 'old-dash', url: 'https://cdn.example.com/v1/manifest.mpd' }),
+    );
+    expect(registry.items(4).map((item) => item.url)).toEqual([url]);
+  });
+
   it('forgets a closed tab', async () => {
     const { registry, watcher } = setup();
     await watcher.onResponse(hlsResponse());
+    watcher.onRequest({ tabId: 4, requestId: 'pending' });
     watcher.onTabRemoved(4);
+    await watcher.onResponse(hlsResponse({ requestId: 'pending' }));
     expect(registry.items(4)).toEqual([]);
   });
 

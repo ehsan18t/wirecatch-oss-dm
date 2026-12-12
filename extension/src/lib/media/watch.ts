@@ -61,14 +61,12 @@ export class MediaWatcher {
   readonly #deps: WatchDeps;
   /** Whether each tab is private; a tab never changes windows between private and normal. */
   readonly #private = new Map<number, boolean>();
-  /** Bumped on every new page, so a detection that was waiting on the privacy check cannot land in the next page. */
-  readonly #generation = new Map<number, number>();
-  /** Each tab's address as last seen, without the fragment. */
-  readonly #urls = new Map<number, string>();
+  /** A reload gets a new identity even at the same address. */
+  readonly #pages = new Map<number, { address: string | null; id: symbol }>();
   /** True once `deps.ready` settled; checked first so later responses do not wait a turn. */
   #restored = false;
-  /** The `Cookie` header of each request whose answer has not come yet, oldest first. */
-  readonly #sent = new Map<string, string | null>();
+  /** The requesting page and, when allowed, the sent header, oldest first. */
+  readonly #sent = new Map<string, { page: symbol; cookies: string | null | undefined }>();
 
   constructor(registry: MediaRegistry, deps: WatchDeps) {
     this.#registry = registry;
@@ -83,13 +81,17 @@ export class MediaWatcher {
   /** A request is about to go out (`webRequest.onSendHeaders`): holds its `Cookie` header for its answer. */
   onRequest(request: ObservedRequest): void {
     if (request.tabId < 0) return;
-    // A private tab's header is not read while private windows are off or not known (D280); a tab
-    // not yet asked about counts as private, so Chromium's first request in a tab is left out.
-    const fromPrivate = request.incognito ?? this.#private.get(request.tabId) ?? true;
-    if (fromPrivate && this.#deps.privateWindowsNow?.() !== true) return;
-    // Sent again after a redirect: the last hop's header is the one its answer came to.
+    // Unknown tabs follow the private-window rule for reading headers (D280).
+    const fromPrivate = request.incognito ?? this.#private.get(request.tabId);
+    const allowed = fromPrivate === false || this.#deps.privateWindowsNow?.() === true;
+    if (fromPrivate === true && !allowed) return;
+    // A redirect keeps the original page but uses the last hop's header.
+    const page = this.#sent.get(request.requestId)?.page ?? this.#page(request.tabId);
     this.#sent.delete(request.requestId);
-    this.#sent.set(request.requestId, sentCookies(request));
+    this.#sent.set(request.requestId, {
+      page,
+      cookies: allowed ? sentCookies(request) : undefined,
+    });
     for (const id of this.#sent.keys()) {
       if (this.#sent.size <= MAX_UNANSWERED_REQUESTS) break;
       this.#sent.delete(id);
@@ -98,45 +100,34 @@ export class MediaWatcher {
 
   async onResponse(response: ObservedResponse): Promise<void> {
     const { tabId } = response;
-    const cookies = this.#takeSent(response.requestId);
+    const sent = this.#sent.get(response.requestId);
+    this.#sent.delete(response.requestId);
     if (tabId < 0) return;
-    await this.#whenReady();
-    if (isNavigation(response)) {
-      const page = pageKey(response.url);
-      this.#newPage(tabId, page);
-      this.#urls.set(tabId, page);
-    }
-    const tables = this.#deps.mediaTables?.() ?? null;
-    const detection = classifyResponse(response, tables === null ? undefined : mediaRules(tables));
-    if (detection === null || (await this.#leftOut(response))) return;
+    const page = await this.#responsePage(response, sent?.page);
+    const tables = this.#deps.mediaTables?.();
+    const detection = classifyResponse(response, tables ? mediaRules(tables) : undefined);
+    if (detection === null || (await this.#leftOut(response, page))) return;
+    if (this.#pages.get(tabId)?.id !== page) return;
     this.#registry.add(
       tabId,
-      cookies === undefined ? detection : { ...detection, sentCookies: cookies },
+      sent?.cookies === undefined ? detection : { ...detection, sentCookies: sent.cookies },
       response.frameId ?? 0,
       requestedBy(response),
     );
   }
 
-  /** The `Cookie` header held for a request (`onRequest`), released as its answer comes; undefined when it was not seen. */
-  #takeSent(requestId: string): string | null | undefined {
-    const cookies = this.#sent.get(requestId);
-    this.#sent.delete(requestId);
-    return cookies;
+  async #responsePage(response: ObservedResponse, sentFrom: symbol | undefined): Promise<symbol> {
+    if (isNavigation(response)) return this.#newPage(response.tabId, pageKey(response.url));
+    const page = sentFrom ?? this.#page(response.tabId);
+    await this.#whenReady();
+    return page;
   }
 
-  /** True when the response is from a private window left to the browser, or its tab moved to a new page while that was being asked. */
-  async #leftOut(response: ObservedResponse): Promise<boolean> {
-    const { tabId } = response;
-    const generation = this.#generation.get(tabId) ?? 0;
-    if ((await this.#fromPrivateWindow(response)) && !(await this.#deps.privateWindowsOn()))
-      return true;
-    return (this.#generation.get(tabId) ?? 0) !== generation;
-  }
-
-  async #fromPrivateWindow(response: ObservedResponse): Promise<boolean> {
+  async #leftOut(response: ObservedResponse, page: symbol): Promise<boolean> {
+    if (this.#pages.get(response.tabId)?.id !== page) return true;
     // Firefox says on each request; Chromium does not, so the tab is asked once.
-    if (response.incognito !== undefined) return response.incognito;
-    return this.#isPrivate(response.tabId);
+    const fromPrivate = response.incognito ?? (await this.#isPrivate(response.tabId));
+    return fromPrivate && !(await this.#deps.privateWindowsOn());
   }
 
   /**
@@ -148,17 +139,26 @@ export class MediaWatcher {
    */
   async onUrlChange(tabId: number, url: string): Promise<void> {
     if (tabId < 0) return;
-    await this.#whenReady();
     const address = pageKey(url);
-    if (this.#urls.get(tabId) === address) return;
-    this.#urls.set(tabId, address);
-    this.#newPage(tabId, address);
+    if (this.#pages.get(tabId)?.address !== address) await this.#newPage(tabId, address);
   }
 
-  /** Clears the tab's list and records the page its next media belongs to. */
-  #newPage(tabId: number, page: string): void {
-    this.#generation.set(tabId, (this.#generation.get(tabId) ?? 0) + 1);
-    this.#registry.newPage(tabId, page);
+  #page(tabId: number): symbol {
+    return this.#pages.get(tabId)?.id ?? this.#startPage(tabId, null);
+  }
+
+  #startPage(tabId: number, address: string | null): symbol {
+    const id = Symbol('page');
+    this.#pages.set(tabId, { address, id });
+    return id;
+  }
+
+  /** Requests can arrive while the saved lists are loading, so mark the new page before waiting. */
+  async #newPage(tabId: number, address: string): Promise<symbol> {
+    const id = this.#startPage(tabId, address);
+    await this.#whenReady();
+    if (this.#pages.get(tabId)?.id === id) this.#registry.newPage(tabId, address);
+    return id;
   }
 
   async #whenReady(): Promise<void> {
@@ -171,8 +171,7 @@ export class MediaWatcher {
 
   onTabRemoved(tabId: number): void {
     this.#private.delete(tabId);
-    this.#generation.delete(tabId);
-    this.#urls.delete(tabId);
+    this.#pages.delete(tabId);
     this.#registry.clearTab(tabId);
   }
 
