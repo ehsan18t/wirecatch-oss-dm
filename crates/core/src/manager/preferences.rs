@@ -6,15 +6,15 @@ use std::path::Path;
 use wirecatch_files::FileError;
 use wirecatch_protocol::ProxyServerId;
 use wirecatch_protocol::app::{
-    AddonId, AppSettings, AppSettingsPatch, Category, ImportPreview, UiEvent,
+    AddonId, AppSettings, AppSettingsPatch, Category, ImportPreview, SettingsFile, UiEvent,
 };
 
 use wirecatch_settings::proxy::SavedProxyServer;
-use wirecatch_settings::settings_file::{Current, NewIds};
+use wirecatch_settings::settings_file::{Current, Imported, Localized, NewIds};
 
 use super::Manager;
 use super::queues::apply_to_slot;
-use super::state::{QueueSlot, State};
+use super::state::{Counters, QueueSlot, State};
 use crate::error::{CoreError, Result};
 
 /// Whether the password saved for proxy `id` still belongs to it after an import: a profile
@@ -24,6 +24,20 @@ fn password_stays(id: ProxyServerId, was: &[SavedProxyServer], now: &[SavedProxy
     let now = now.iter().find(|p| p.id == id);
     matches!((was, now), (Some(was), Some(now))
         if wirecatch_settings::proxy::same_proxy(&was.settings, &now.settings))
+}
+
+/// The settings file and the changes shown to the person before they confirm an import.
+pub struct PreparedImport {
+    profile: SettingsFile,
+    preview: ImportPreview,
+}
+
+impl PreparedImport {
+    /// The changes to display before asking for confirmation.
+    #[must_use]
+    pub fn preview(&self) -> &ImportPreview {
+        &self.preview
+    }
 }
 
 impl Manager {
@@ -155,29 +169,38 @@ impl Manager {
     /// range, and [`CoreError::Closed`] once the manager has shut down. Nothing changes
     /// on an error.
     pub async fn import_settings(&self, path: &Path) -> Result<()> {
+        self.import_file(path, None).await
+    }
+
+    /// Applies the file once the person has approved the changes in [`PreparedImport::preview`].
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::import_settings`], or [`CoreError::Invalid`] if the file or
+    /// the changes it would make no longer match the preview.
+    pub async fn confirm_import(&self, path: &Path, expected: &PreparedImport) -> Result<()> {
+        self.import_file(path, Some(expected)).await
+    }
+
+    async fn import_file(&self, path: &Path, expected: Option<&PreparedImport>) -> Result<()> {
+        const CHANGED: &str = "The file or your settings changed since the preview. Nothing was imported. Select Cancel and choose the file again.";
+
         let localized = self.read_settings_file(path).await?;
+        // A second export can change a queue without changing any of the names in the preview.
+        if expected.is_some_and(|plan| plan.profile != localized.profile) {
+            return Err(CoreError::Invalid(CHANGED.into()));
+        }
 
         let retest: Vec<_> = {
             let mut state = self.lock_open()?;
-            let current = state.queue_list();
-            // Ids for added queues and proxies come from a copy of the counters, kept only
-            // once the profile is accepted, so a refused one uses up none.
-            let ids = std::cell::RefCell::new(state.ids.clone());
-            let imported = wirecatch_settings::settings_file::merge_localized(
-                localized,
-                Current {
-                    queues: &current,
-                    proxies: &state.proxy_servers,
-                },
-                &self.inner.folders,
-                &state.suffixes,
-                NewIds {
-                    queue: || ids.borrow_mut().queue(),
-                    proxy: || ids.borrow_mut().proxy_server(),
-                },
-            )?;
-            let mut imported = imported;
-            state.ids = ids.into_inner();
+            let (mut imported, ids) = self.merge_import(&state, localized)?;
+            // For example, a queue added here since the preview could now be overwritten.
+            if expected.is_some_and(|plan| {
+                plan.preview != import_preview(&state, &imported, &plan.profile)
+            }) {
+                return Err(CoreError::Invalid(CHANGED.into()));
+            }
+            state.ids = ids;
             self.inner.store.save_last_ids(state.ids.last());
             for queue in imported.queues {
                 match state.slot_mut(queue.id) {
@@ -231,13 +254,28 @@ impl Manager {
     ///
     /// The errors of [`import_settings`](Self::import_settings).
     pub async fn preview_import(&self, path: &Path) -> Result<ImportPreview> {
+        Ok(self.prepare_import(path).await?.preview)
+    }
+
+    /// Prepares an import for review and subsequent [`Self::confirm_import`].
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::import_settings`].
+    pub async fn prepare_import(&self, path: &Path) -> Result<PreparedImport> {
         let localized = self.read_settings_file(path).await?;
-        let wants_media = localized.profile.addons.contains(&AddonId::Media);
+        let profile = localized.profile.clone();
         let state = self.lock_open()?;
+        let (imported, _) = self.merge_import(&state, localized)?;
+        let preview = import_preview(&state, &imported, &profile);
+        Ok(PreparedImport { profile, preview })
+    }
+
+    fn merge_import(&self, state: &State, localized: Localized) -> Result<(Imported, Counters)> {
         let current = state.queue_list();
-        // Ids for queues and proxies that would be added; they are never used.
-        let mut ids = state.ids.clone();
-        let mut proxy_ids = state.ids.clone();
+        // Ids for added queues and proxies come from a copy of the counters, kept only
+        // once the profile is accepted, so a refused one uses up none.
+        let ids = std::cell::RefCell::new(state.ids.clone());
         let imported = wirecatch_settings::settings_file::merge_localized(
             localized,
             Current {
@@ -247,49 +285,16 @@ impl Manager {
             &self.inner.folders,
             &state.suffixes,
             NewIds {
-                queue: || ids.queue(),
-                proxy: || proxy_ids.proxy_server(),
+                queue: || ids.borrow_mut().queue(),
+                proxy: || ids.borrow_mut().proxy_server(),
             },
         )?;
-        let mut addons_to_offer = Vec::new();
-        if wants_media && state.addon.tools.is_none() {
-            addons_to_offer.push(AddonId::Media);
-        }
-        let proxy_passwords_removed = state
-            .proxy_servers
-            .iter()
-            .filter(|p| {
-                state.proxy_logins.contains_key(&p.id)
-                    && !password_stays(p.id, &state.proxy_servers, &imported.proxies)
-            })
-            .map(|p| p.settings.shown_name())
-            .collect();
-        let missing_from = |list: &[String], other: &[String]| -> Vec<String> {
-            list.iter()
-                .filter(|site| !other.contains(site))
-                .cloned()
-                .collect()
-        };
-        let (now, was) = (&imported.settings.local_sites, &state.settings.local_sites);
-        Ok(ImportPreview {
-            local_sites_added: missing_from(now, was),
-            local_sites_removed: missing_from(was, now),
-            folders: imported.folders,
-            queues_added: imported.queues_added,
-            queues_updated: imported.queues_updated,
-            proxies_added: imported.proxies_added,
-            proxies_updated: imported.proxies_updated,
-            proxy_passwords_removed,
-            addons_to_offer,
-        })
+        Ok((imported, ids.into_inner()))
     }
 
     /// Reads and checks the profile at `path` and resolves its folders here,
     /// off the async threads.
-    async fn read_settings_file(
-        &self,
-        path: &Path,
-    ) -> Result<wirecatch_settings::settings_file::Localized> {
+    async fn read_settings_file(&self, path: &Path) -> Result<Localized> {
         let path = path.to_path_buf();
         let folders = self.inner.folders.clone();
         self.blocking(move || {
@@ -335,5 +340,39 @@ impl Manager {
     fn publish_settings(&self, state: &State) {
         self.inner.store.save_settings(state.settings.clone());
         self.emit(UiEvent::SettingsChanged(Box::new(state.settings.clone())));
+    }
+}
+
+fn import_preview(state: &State, imported: &Imported, profile: &SettingsFile) -> ImportPreview {
+    let mut addons_to_offer = Vec::new();
+    if profile.addons.contains(&AddonId::Media) && state.addon.tools.is_none() {
+        addons_to_offer.push(AddonId::Media);
+    }
+    let proxy_passwords_removed = state
+        .proxy_servers
+        .iter()
+        .filter(|p| {
+            state.proxy_logins.contains_key(&p.id)
+                && !password_stays(p.id, &state.proxy_servers, &imported.proxies)
+        })
+        .map(|p| p.settings.shown_name())
+        .collect();
+    let missing_from = |list: &[String], other: &[String]| -> Vec<String> {
+        list.iter()
+            .filter(|site| !other.contains(site))
+            .cloned()
+            .collect()
+    };
+    let (now, was) = (&imported.settings.local_sites, &state.settings.local_sites);
+    ImportPreview {
+        local_sites_added: missing_from(now, was),
+        local_sites_removed: missing_from(was, now),
+        folders: imported.folders.clone(),
+        queues_added: imported.queues_added.clone(),
+        queues_updated: imported.queues_updated.clone(),
+        proxies_added: imported.proxies_added.clone(),
+        proxies_updated: imported.proxies_updated.clone(),
+        proxy_passwords_removed,
+        addons_to_offer,
     }
 }

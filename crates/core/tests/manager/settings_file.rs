@@ -54,6 +54,36 @@ fn set_up_first_machine(here: &Harness) -> TestResult<Queue> {
     Ok(night)
 }
 
+#[tokio::test]
+async fn confirming_an_import_requires_the_same_file_and_changes() -> TestResult {
+    let source = Harness::new().await?;
+    let target = Harness::new().await?;
+    let file = source.root.path().join("profile.json");
+    let mut video = source.manager.create_queue(QueueSettings::new("Video"))?;
+    source.manager.export_settings(&file).await?;
+    let first = target.manager.prepare_import(&file).await?;
+    assert_eq!(first.preview().queues_added, ["Video"]);
+
+    // A second export can change settings without changing the displayed queue names.
+    video.settings.description = "Movies".into();
+    source
+        .manager
+        .update_queue(video.id, video.settings.clone())?;
+    source.manager.export_settings(&file).await?;
+    let second = target.manager.prepare_import(&file).await?;
+    assert_eq!(first.preview(), second.preview());
+    assert!(target.manager.confirm_import(&file, &first).await.is_err());
+
+    // The file is unchanged, but importing it would now overwrite a local queue.
+    let local = target.manager.create_queue(QueueSettings::new("Video"))?;
+    assert!(target.manager.confirm_import(&file, &second).await.is_err());
+    assert_eq!(target.manager.list_queues()[1], local);
+    let reviewed = target.manager.prepare_import(&file).await?;
+    target.manager.confirm_import(&file, &reviewed).await?;
+    assert_eq!(target.manager.list_queues()[1].settings, video.settings);
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn settings_and_queues_move_to_another_machine() -> TestResult {
     let here = Harness::new().await?;
