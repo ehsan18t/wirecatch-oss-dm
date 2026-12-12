@@ -105,6 +105,18 @@ describe('chooseTarget (what the media button sends)', () => {
     });
   });
 
+  it('returns to the last active stream without reordering the popup', () => {
+    let now = 1;
+    const registry = new MediaRegistry({ now: () => now });
+    registry.add(1, HLS);
+    registry.add(1, DASH);
+    now++;
+    registry.add(1, HLS);
+    const list = registry.items(1);
+    expect(chooseTarget(list, context())?.url).toBe(HLS.url);
+    expect(list.map((item) => item.url)).toEqual([HLS.url, DASH.url]);
+  });
+
   it("prefers media loaded by the element's own frame", () => {
     const registry = new MediaRegistry();
     registry.add(1, DASH, 5);

@@ -107,7 +107,12 @@ export function chooseTarget(
   const frame = context.frameId ?? null;
   const own = frame === null ? [] : items.filter((i) => i.frameId === frame);
   for (const list of [own, items]) {
-    const stream = list.findLast((i) => i.kind === 'hls' || i.kind === 'dash');
+    // Repeat requests refresh activity without moving the popup entry. On ties keep the later entry.
+    let stream: MediaItem | undefined;
+    for (const item of list) {
+      if (item.kind !== 'hls' && item.kind !== 'dash') continue;
+      if (stream === undefined || item.lastActive >= stream.lastActive) stream = item;
+    }
     if (stream !== undefined) return fromItem(stream);
   }
   for (const list of [own, items]) {
