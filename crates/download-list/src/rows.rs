@@ -160,10 +160,10 @@ impl Rows {
         if known.path != row.path || (known.done == 0) != (row.done == 0) {
             self.folder_revision += 1;
         }
-        let moved = known.queue != row.queue;
-        self.count_out(&known);
+        let queue = row.queue;
+        self.count_out(&known, Some(queue));
         self.count_in(place);
-        moved
+        known.queue != queue
     }
 
     /// Puts the rows in the manager's order `ids`; rows it does not name yet stay after them.
@@ -186,7 +186,7 @@ impl Rows {
             .partition(|row| !gone.contains(&row.id));
         self.list = kept;
         for row in &removed {
-            self.count_out(row);
+            self.count_out(row, None);
         }
         self.index();
         self.revision += 1;
@@ -255,11 +255,12 @@ impl Rows {
         self.queues.entry(row.queue).or_default().add(row);
     }
 
-    fn count_out(&mut self, row: &DownloadSummary) {
+    fn count_out(&mut self, row: &DownloadSummary, replacement_queue: Option<QueueId>) {
         self.all.take(row);
         if let Some(tally) = self.queues.get_mut(&row.queue) {
             tally.take(row);
-            if tally.count == 0 {
+            // Keep a single row's tally and its running set allocated between ticks.
+            if tally.count == 0 && replacement_queue != Some(row.queue) {
                 self.queues.remove(&row.queue);
             }
         }
@@ -416,6 +417,8 @@ mod tests {
         ]);
         assert!(!rows.put(row(1, 1, DownloadStatus::Paused, 0)));
         assert!(rows.put(row(1, 2, DownloadStatus::Paused, 0)));
+        assert_in_step(&rows);
+        rows.remove(&[DownloadId(1), DownloadId(2)]);
         assert_in_step(&rows);
     }
 
