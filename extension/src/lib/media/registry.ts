@@ -121,24 +121,31 @@ const isSaved = object({ v: literal(1), tabs: arrayOf(isUnknown) });
 /** One tab of a saved list; its items are read one by one, and a page that is not text counts as unknown. */
 const isSavedTab = tuple(isNumber, arrayOf(isUnknown), isUnknown);
 
-/**
- * True when an HLS playlist from this frame belongs to a stream already listed (see
- * `MediaRegistry`): it is not listed again, but it keeps the stream's window open, and
- * the cookies its request carried are the stream's newest.
- */
-function extendsStream(
-  list: readonly MediaItem[],
-  playlist: Sighting,
+// Repeat requests refresh activity without moving the popup entry. On ties keep the later entry.
+export function latestStream(
+  items: readonly MediaItem[],
+  frameId?: number,
+  kind?: 'hls' | 'dash',
+): MediaItem | undefined {
+  let latest: MediaItem | undefined;
+  for (const item of items) {
+    if (frameId !== undefined && item.frameId !== frameId) continue;
+    if (item.kind === 'direct' || (kind !== undefined && item.kind !== kind)) continue;
+    if (latest === undefined || item.lastActive >= latest.lastActive) latest = item;
+  }
+  return latest;
+}
+
+// After switching back and forth, more than one master may still be in the window.
+function activeHlsStream(
+  items: readonly MediaItem[],
   frameId: number,
   now: number,
-): boolean {
-  const stream = list.find(
-    (i) => i.kind === 'hls' && i.frameId === frameId && now - i.lastActive <= HLS_STREAM_WINDOW_MS,
-  );
-  if (stream === undefined) return false;
-  stream.lastActive = now;
-  if (playlist.sentCookies !== undefined) stream.sentCookies = playlist.sentCookies;
-  return true;
+): MediaItem | undefined {
+  const stream = latestStream(items, frameId, 'hls');
+  return stream !== undefined && now - stream.lastActive <= HLS_STREAM_WINDOW_MS
+    ? stream
+    : undefined;
 }
 
 function fromSaved(item: SavedItem): MediaItem {
@@ -205,7 +212,13 @@ export class MediaRegistry {
     const key = itemKey(detection.kind, detection.url);
     const index = list.findIndex((i) => i.key === key);
     if (index !== -1) return this.#seenAgain(tabId, index, detection, now);
-    if (detection.kind === 'hls' && extendsStream(list, detection, frameId, now)) return false;
+    if (detection.kind === 'hls') {
+      const stream = activeHlsStream(list, frameId, now);
+      if (stream !== undefined) {
+        if (detection.sentCookies !== undefined) stream.sentCookies = detection.sentCookies;
+        return this.#refresh(tabId, stream, now);
+      }
+    }
     const kept =
       list.length >= MAX_ITEMS_PER_TAB ? list.slice(list.length - MAX_ITEMS_PER_TAB + 1) : list;
     const document =
@@ -222,9 +235,9 @@ export class MediaRegistry {
     const list = this.items(tabId);
     const old = list[index];
     if (old === undefined) return false;
-    old.lastActive = now;
     const merged: MediaItem = {
       ...old,
+      lastActive: now,
       url: detection.url,
       mime: detection.mime ?? old.mime,
       size: detection.size ?? old.size,
@@ -236,11 +249,26 @@ export class MediaRegistry {
       merged.size === old.size &&
       merged.sentCookies === old.sentCookies
     ) {
-      return false;
+      return this.#refresh(tabId, old, now);
     }
     const next = [...list];
     next[index] = merged;
     this.#set(tabId, next);
+    return true;
+  }
+
+  /** Save a switch of stream for the whole tab or the player’s frame, not every refresh. */
+  #refresh(tabId: number, item: MediaItem, now: number): boolean {
+    const list = this.items(tabId);
+    const latest = latestStream(list);
+    if (item.kind === 'direct' || (latest === item && now >= item.lastActive)) {
+      item.lastActive = now;
+      return false;
+    }
+    const own = latestStream(list, item.frameId);
+    item.lastActive = now;
+    if (latest === latestStream(list) && own === latestStream(list, item.frameId)) return false;
+    this.#set(tabId, [...list]);
     return true;
   }
 
