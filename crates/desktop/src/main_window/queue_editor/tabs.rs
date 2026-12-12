@@ -159,8 +159,11 @@ impl QueueForm {
         v_flex()
             .gap_5()
             .child(
-                Field::new("Description", Input::new(&self.description))
-                    .note("Optional. Shown under the queue's name."),
+                Field::new(
+                    "Description",
+                    Input::new(&self.description).aria_label("Description"),
+                )
+                .note("Optional. Shown under the queue's name."),
             )
             .child(
                 Field::new("Save to", folder).note(if self.folder.is_some() {
