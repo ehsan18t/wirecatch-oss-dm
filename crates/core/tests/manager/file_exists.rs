@@ -564,6 +564,73 @@ async fn a_replace_still_waiting_is_not_completed_by_a_restart() -> TestResult {
         DownloadStatus::Completed,
         "completed on the file it was to replace"
     );
+    h.manager.set_queue_paused(DEFAULT_QUEUE_ID, false)?;
+    let done = h.wait_status(row.id, DownloadStatus::Completed).await;
+    assert_eq!(Path::new(&done.path), dir.join(NAME));
+    assert_eq!(std::fs::read(done.path)?, server.data);
+    Ok(())
+}
+
+/// This disposable row was saved with the answer but not the later evidence
+/// that the answer still applied; older builds wrote that exact shape.
+fn use_old_replace_answer(h: &Harness, id: wirecatch_protocol::DownloadId) -> TestResult {
+    let db = h
+        .root
+        .path()
+        .join("data")
+        .join(wirecatch_store::DATABASE_FILE);
+    let changed = rusqlite::Connection::open(db)?.execute(
+        "UPDATE downloads SET answers=json_remove(answers, '$.replace_granted')
+         WHERE id=?1 AND json_extract(answers, '$.replace_granted')=1",
+        [id.0],
+    )?;
+    assert_eq!(changed, 1);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_old_replace_preserves_what_arrived_while_its_queue_waited() -> TestResult {
+    for final_present in [true, false] {
+        let server = server().await;
+        let mut h = Harness::new().await?;
+        let dir = folder_with(&h, b"before closing")?;
+        let path = dir.join(NAME);
+        let mut events = h.manager.subscribe();
+        let row = add_into(&h, server.url("report").as_str(), &dir).await?;
+        let question = asked(&mut events).await?;
+        h.manager.set_queue_paused(DEFAULT_QUEUE_ID, true)?;
+        h.manager
+            .answer_file_exists(question.id, answer(FileExistsChoice::Replace, true))?;
+        h.shutdown().await;
+        use_old_replace_answer(&h, row.id)?;
+        std::fs::remove_file(&path)?;
+        h.reopen().await?;
+
+        // Nothing was there on reopen. Only the later acquisition sees this file.
+        let held = if final_present {
+            path.clone()
+        } else {
+            crate::common::partial_files(path.to_str().unwrap())[0].clone()
+        };
+        std::fs::write(&held, b"saved while the queue waited")?;
+        h.manager.set_queue_paused(DEFAULT_QUEUE_ID, false)?;
+        if final_present {
+            let stopped = h.wait_status(row.id, DownloadStatus::Failed).await;
+            let error = stopped.error.unwrap();
+            assert_eq!(error.fix, Some(wirecatch_protocol::app::FixAction::Retry));
+            assert!(error.message.contains("separate copy"), "{}", error.message);
+            h.manager.resume_all()?;
+            h.restart().await?;
+            assert_eq!(h.row(row.id).status, DownloadStatus::Failed);
+            assert_eq!(std::fs::read(&held)?, b"saved while the queue waited");
+            h.manager.retry(row.id)?;
+        }
+        let done = h.wait_status(row.id, DownloadStatus::Completed).await;
+        assert_eq!(Path::new(&done.path), dir.join("report (1).pdf"));
+        assert_eq!(std::fs::read(done.path)?, server.data);
+        assert_eq!(std::fs::read(held)?, b"saved while the queue waited");
+        h.shutdown().await;
+    }
     Ok(())
 }
 

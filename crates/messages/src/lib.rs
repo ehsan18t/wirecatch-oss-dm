@@ -337,6 +337,15 @@ pub fn stopped_unexpectedly(worked: Worked) -> UserError {
     worked.retry("The download stopped unexpectedly.")
 }
 
+/// An old saved Replace answer could have been withdrawn before the app closed.
+#[must_use]
+pub fn unconfirmed_replace() -> UserError {
+    fix(
+        "The saved Replace choice could not be confirmed. Try again to save a separate copy without changing any existing file or saved progress.",
+        FixAction::Retry,
+    )
+}
+
 /// An `ftps` or `ftpes` link to a server that offers no encryption.
 fn ftp_tls_unavailable(host: &str) -> UserError {
     fix(

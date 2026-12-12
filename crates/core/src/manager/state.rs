@@ -170,10 +170,11 @@ impl QueueSlot {
     }
 }
 
-/// What an unfinished download keeps beside its path. Only its media work folders are deleted as folders: a folder under any other name is someone's.
-pub(super) struct Partial {
-    files: [PathBuf; 3],
-    folders: Vec<PathBuf>,
+/// A direct download keeps engine sidecars beside its destination. A media job
+/// stages its output in work folders and does not own those direct sidecars.
+pub(super) enum Partial {
+    Direct([PathBuf; 3]),
+    Media([PathBuf; 2]),
 }
 
 impl Partial {
@@ -194,29 +195,39 @@ impl Partial {
 
     /// What a download at `path` keeps beside it.
     pub fn at(path: &Path, media: bool) -> Self {
-        let folders = if media {
-            vec![
+        if media {
+            Self::Media([
                 wirecatch_media::work_dir(path),
                 wirecatch_media::stream_dir(path),
-            ]
+            ])
         } else {
-            Vec::new()
-        };
-        Self {
-            files: crate::naming::partial_files_and_temp(path),
-            folders,
+            Self::Direct(crate::naming::partial_files_and_temp(path))
         }
     }
 
     /// Deletes all of it, ignoring what is already gone. Blocks on the disk.
     pub fn delete(&self) {
-        for file in &self.files {
-            wirecatch_files::discard::file(file);
-        }
-        for folder in &self.folders {
-            wirecatch_files::discard::dir(folder);
+        match self {
+            Self::Direct(files) => {
+                for file in files {
+                    wirecatch_files::discard::file(file);
+                }
+            }
+            Self::Media(folders) => {
+                for folder in folders {
+                    wirecatch_files::discard::dir(folder);
+                }
+            }
         }
     }
+}
+
+/// The destination choice (D88) and whether this run was granted Replace.
+#[derive(Clone, Copy, Default)]
+pub(super) struct DestinationAnswer {
+    pub choice: Option<OnExisting>,
+    /// See [`Answers::replace_granted`].
+    pub replace_granted: bool,
 }
 
 /// One download.
@@ -255,7 +266,7 @@ pub(super) struct Entry {
     /// other download, including direct media files.
     pub media_job: Option<MediaJob>,
     /// What the person chose for the file already in its folder (D88), for its next run, also after a restart.
-    pub on_existing: Option<OnExisting>,
+    pub destination: DestinationAnswer,
     /// See [`Answers::plain_name`]. The row keeps showing it; only the path differs.
     pub plain_name: Option<String>,
     /// See [`Answers::confirmed_name`].
@@ -390,6 +401,8 @@ pub(super) enum Stop {
     FileExists,
     /// The server's name changes the file type of the confirmed name (D166): it is [`Run::server_name`].
     FileTypeChanged,
+    /// A saved Replace could not be confirmed and an existing destination must be preserved.
+    UnconfirmedReplace,
 }
 
 /// What a download that is being cancelled does once it has stopped.
@@ -879,7 +892,8 @@ impl Entry {
             }),
             stranded: self.stranded.clone(),
             answers: Answers {
-                on_existing: self.on_existing,
+                on_existing: self.destination.choice,
+                replace_granted: self.destination.replace_granted,
                 expect: self.expect.clone(),
                 plain_name: self.plain_name.clone(),
                 confirmed_name: self.confirmed_name.clone(),
@@ -896,6 +910,16 @@ impl Entry {
     /// can also have left partials at its recorded paths.
     pub fn owns_partial(&self) -> bool {
         self.naming.writing || self.media_job.is_some() || self.stranded.is_some()
+    }
+
+    /// A saved direct transfer did not begin writing, and the older writer
+    /// could have kept a Replace answer that cancellation had withdrawn.
+    pub fn has_unconfirmed_replace(&self) -> bool {
+        self.naming.settled
+            && !self.naming.writing
+            && self.media_job.is_none()
+            && self.destination.choice == Some(OnExisting::Replace)
+            && !self.destination.replace_granted
     }
 
     /// What a removal or cancellation must finish deleting, even after a restart.
@@ -982,7 +1006,7 @@ pub(super) fn idle_entry(url: &str, chosen_by: ChosenBy) -> Entry {
         through_proxy: None,
         cleanup: None,
         hold: Hold::Free,
-        on_existing: None,
+        destination: DestinationAnswer::default(),
         plain_name: None,
         next_run: NextRun::Continues,
         confirmed_name: None,
@@ -1031,7 +1055,7 @@ mod tests {
             through_proxy: None,
             cleanup: None,
             hold: Hold::Free,
-            on_existing: None,
+            destination: DestinationAnswer::default(),
             plain_name: None,
             next_run: NextRun::Continues,
             confirmed_name: None,

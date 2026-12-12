@@ -346,7 +346,10 @@ fn restore_entry(
         through_proxy: None,
         cleanup: None,
         hold: Hold::Free,
-        on_existing: stored.answers.on_existing,
+        destination: super::state::DestinationAnswer {
+            choice: stored.answers.on_existing,
+            replace_granted: stored.answers.replace_granted,
+        },
         plain_name: stored.answers.plain_name,
         confirmed_name: stored.answers.confirmed_name,
         next_run: stored.answers.next_run,
@@ -532,6 +535,40 @@ mod tests {
         let restored = restore(snapshot, &nowhere(&|_| None));
         assert!(!part.exists(), "the part file stayed");
         assert!(restored.deletions_finished);
+    }
+
+    #[test]
+    fn replaying_media_cleanup_removes_work_folders_but_keeps_direct_checkpoints() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mp4");
+        let files = crate::naming::partial_files_and_temp(&path);
+        for file in &files {
+            std::fs::write(file, b"direct progress").unwrap();
+        }
+        let folders = [
+            wirecatch_media::work_dir(&path),
+            wirecatch_media::stream_dir(&path),
+        ];
+        for folder in &folders {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::write(folder.join("segment"), b"media work").unwrap();
+        }
+        let snapshot = Snapshot {
+            pending_deletions: vec![PendingDeletion {
+                path,
+                media: true,
+                moving_to: None,
+                moving_files: Vec::new(),
+                finished: false,
+            }],
+            ..Snapshot::default()
+        };
+
+        assert!(restore(snapshot, &nowhere(&|_| None)).deletions_finished);
+        assert!(folders.iter().all(|folder| !folder.exists()));
+        for file in files {
+            assert_eq!(std::fs::read(file).unwrap(), b"direct progress");
+        }
     }
 
     /// Another program, such as the command line, may have saved that name since.
