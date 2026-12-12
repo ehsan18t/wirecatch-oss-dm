@@ -157,6 +157,8 @@ impl Counters {
 /// A queue with what it needs at run time.
 pub(super) struct QueueSlot {
     pub queue: Queue,
+    /// The new schedule did not apply between the last check and this edit.
+    pub schedule_changed: bool,
     /// Shared by every download of the queue; a new limit applies to running downloads at once.
     pub limiter: Arc<RateLimiter>,
 }
@@ -164,6 +166,7 @@ pub(super) struct QueueSlot {
 impl QueueSlot {
     pub fn new(queue: Queue) -> Self {
         Self {
+            schedule_changed: false,
             limiter: Arc::new(RateLimiter::new(queue.settings.speed_limit.own())),
             queue,
         }

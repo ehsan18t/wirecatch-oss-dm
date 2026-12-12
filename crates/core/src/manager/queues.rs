@@ -220,6 +220,7 @@ fn ensure_proxy_saved(state: &State, settings: &QueueSettings) -> Result<()> {
 pub(super) fn apply_to_slot(slot: &mut QueueSlot, settings: QueueSettings) {
     let old = &slot.queue.settings;
     if old.schedule != settings.schedule {
+        slot.schedule_changed = true;
         slot.queue.status.running_until_empty = false;
     }
     if old.speed_limit != settings.speed_limit {
