@@ -9,13 +9,13 @@ use gpui_kit::{
     App, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Window, div,
 };
+use wirecatch_download_list::Rows;
 use wirecatch_protocol::DownloadId;
 use wirecatch_protocol::app::DownloadSummary;
 
 use super::MainWindow;
 use crate::files;
 use crate::main_window::{applies, details};
-use crate::rows::Rows;
 
 /// Folder availability changes separately from the list's grouping and the selected IDs.
 #[derive(Default)]

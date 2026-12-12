@@ -29,6 +29,7 @@ The bar is code a principal engineer would hold up as an example. Passing the ga
 | `crates/files`           | File helpers: writing a file whole, discarding one, keeping one private to its owner, and the Mark of the Web.                                                      |
 | `crates/sites`           | Site rules: the Public Suffix List with its built-in snapshot, and which links may reach the person's own network (D39, D44).                                       |
 | `crates/server`          | The local protocol server (D14): one client connection over any byte stream, answered by the manager.                                                               |
+| `crates/download-list`   | The download list without a window: row updates, tallies, grouping, sorting, search and queue order.                                                                |
 | `crates/desktop`         | The desktop app, drawn with GPUI (D95, D99), and its installers (`packaging/`, D106).                                                                               |
 | `crates/shell`           | What the desktop app does besides drawing windows: opening the manager, serving the bridge, start at sign-in, and each interface command as a plain function (D99). |
 | `crates/queues`          | Queue rules as pure functions: which downloads start under each queue's limits, and when a scheduled queue runs (D74).                                              |

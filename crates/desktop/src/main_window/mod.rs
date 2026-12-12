@@ -11,7 +11,6 @@ mod drag;
 mod empty;
 pub mod fixes;
 mod keymap;
-mod laid;
 mod leaving;
 mod link_trial;
 mod list;
@@ -30,7 +29,6 @@ mod row_menu;
 mod selection;
 mod settings;
 mod sidebar;
-mod sort;
 mod title_bar;
 
 use std::cell::Cell;
@@ -49,9 +47,9 @@ use gpui_kit::{
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
     Window, WindowBounds, WindowOptions, actions, div, px, size,
 };
+use wirecatch_download_list::{Group, View, laid, sort};
 use wirecatch_protocol::DownloadId;
 use wirecatch_protocol::QueueId;
-use wirecatch_protocol::app::{DownloadStatus, DownloadSummary};
 use wirecatch_protocol::desktop::Reveal;
 
 use self::selection::Step;
@@ -113,69 +111,6 @@ pub fn bind_keys(cx: &mut App) {
     keymap::bind(cx);
 }
 
-/// Where a download's row sits in the list, in the order the groups show.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Group {
-    Attention,
-    Downloading,
-    UpNext,
-    Paused,
-    Finished,
-    Cancelled,
-}
-
-impl Group {
-    pub const ALL: [Self; 6] = [
-        Self::Attention,
-        Self::Downloading,
-        Self::UpNext,
-        Self::Paused,
-        Self::Finished,
-        Self::Cancelled,
-    ];
-
-    pub fn of(status: DownloadStatus) -> Self {
-        match status {
-            DownloadStatus::Failed => Self::Attention,
-            DownloadStatus::Connecting
-            | DownloadStatus::Downloading
-            | DownloadStatus::Processing => Self::Downloading,
-            DownloadStatus::Queued => Self::UpNext,
-            DownloadStatus::Paused => Self::Paused,
-            DownloadStatus::Completed => Self::Finished,
-            DownloadStatus::Cancelled => Self::Cancelled,
-        }
-    }
-
-    /// Its place in [`Self::ALL`].
-    pub const fn place(self) -> usize {
-        match self {
-            Self::Attention => 0,
-            Self::Downloading => 1,
-            Self::UpNext => 2,
-            Self::Paused => 3,
-            Self::Finished => 4,
-            Self::Cancelled => 5,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Attention => "Needs attention",
-            Self::Downloading => "Downloading",
-            Self::UpNext => "Up next",
-            Self::Paused => "Paused",
-            Self::Finished => "Finished",
-            Self::Cancelled => "Cancelled",
-        }
-    }
-
-    /// Work that is over: it has left its queue's line.
-    fn is_over(self) -> bool {
-        matches!(self, Self::Finished | Self::Cancelled)
-    }
-}
-
 /// What fills the window beside the navigation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen {
@@ -208,24 +143,6 @@ impl Page {
     fn open(&mut self, screen: Screen) {
         self.screen = screen;
         self.drawer = false;
-    }
-}
-
-/// What the list shows.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum View {
-    All,
-    Group(Group),
-    Queue(QueueId),
-}
-
-impl View {
-    fn shows(self, row: &DownloadSummary) -> bool {
-        match self {
-            Self::All => true,
-            Self::Group(group) => Group::of(row.status) == group,
-            Self::Queue(queue) => row.queue == queue,
-        }
     }
 }
 
@@ -507,7 +424,7 @@ impl MainWindow {
             nav: rail::Nav::default(),
             sort: sort::Sort::default(),
             frozen: std::cell::RefCell::default(),
-            laid: std::cell::RefCell::default(),
+            laid: std::cell::RefCell::new(laid::Kept::new(crate::text::local_day)),
             selection_facts: std::cell::RefCell::default(),
             cursor_bounds: Rc::default(),
             folded: HashSet::new(),

@@ -7,7 +7,7 @@ use std::ops::Deref;
 use wirecatch_protocol::app::{DownloadStatus, DownloadSummary, ProcessingStep};
 use wirecatch_protocol::{DownloadId, QueueId};
 
-use crate::main_window::Group;
+use crate::Group;
 
 /// Counts and sums over a set of downloads.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -71,6 +71,7 @@ impl Share {
 }
 
 impl Tally {
+    #[must_use]
     pub fn in_group(&self, group: Group) -> usize {
         self.groups[group.place()]
     }
@@ -144,23 +145,25 @@ impl Rows {
     pub fn put(&mut self, row: DownloadSummary) -> bool {
         let Some(place) = self.places.get(&row.id).copied() else {
             let misplaced = self.list.last().is_some_and(|last| last.queue != row.queue);
-            self.places.insert(row.id, self.list.len());
-            self.count_in(&row);
+            let place = self.list.len();
+            self.places.insert(row.id, place);
             self.list.push(row);
+            self.count_in(place);
             self.revision += 1;
             return misplaced;
         };
-        let known = self.list[place].clone();
-        if !sits_alike(&known, &row) {
+        let known = std::mem::replace(&mut self.list[place], row);
+        let row = &self.list[place];
+        if !sits_alike(&known, row) {
             self.revision += 1;
         }
         if known.path != row.path || (known.done == 0) != (row.done == 0) {
             self.folder_revision += 1;
         }
-        self.count_out(&known);
-        self.count_in(&row);
-        self.list[place] = row;
-        known.queue != self.list[place].queue
+        let queue = row.queue;
+        self.count_out(&known, Some(queue));
+        self.count_in(place);
+        known.queue != queue
     }
 
     /// Puts the rows in the manager's order `ids`; rows it does not name yet stay after them.
@@ -183,7 +186,7 @@ impl Rows {
             .partition(|row| !gone.contains(&row.id));
         self.list = kept;
         for row in &removed {
-            self.count_out(row);
+            self.count_out(row, None);
         }
         self.index();
         self.revision += 1;
@@ -204,15 +207,18 @@ impl Rows {
         self.revision += 1;
     }
 
+    #[must_use]
     pub fn find(&self, id: DownloadId) -> Option<&DownloadSummary> {
         self.list.get(*self.places.get(&id)?)
     }
 
     /// Every download's tally.
+    #[must_use]
     pub fn tally(&self) -> &Tally {
         &self.all
     }
 
+    #[must_use]
     pub fn tally_of(&self, queue: QueueId) -> &Tally {
         self.queues.get(&queue).unwrap_or(&EMPTY)
     }
@@ -223,11 +229,13 @@ impl Rows {
     }
 
     /// Moves whenever the list's grouping or order may differ; a progress tick leaves it.
+    #[must_use]
     pub fn revision(&self) -> u64 {
         self.revision
     }
 
     /// Moves when a download changes paths or starts or stops having bytes on disk.
+    #[must_use]
     pub fn folder_revision(&self) -> u64 {
         self.folder_revision
     }
@@ -241,16 +249,18 @@ impl Rows {
             .collect();
     }
 
-    fn count_in(&mut self, row: &DownloadSummary) {
+    fn count_in(&mut self, place: usize) {
+        let row = &self.list[place];
         self.all.add(row);
         self.queues.entry(row.queue).or_default().add(row);
     }
 
-    fn count_out(&mut self, row: &DownloadSummary) {
+    fn count_out(&mut self, row: &DownloadSummary, replacement_queue: Option<QueueId>) {
         self.all.take(row);
         if let Some(tally) = self.queues.get_mut(&row.queue) {
             tally.take(row);
-            if tally.count == 0 {
+            // Keep a single row's tally and its running set allocated between ticks.
+            if tally.count == 0 && replacement_queue != Some(row.queue) {
                 self.queues.remove(&row.queue);
             }
         }
@@ -407,6 +417,9 @@ mod tests {
         ]);
         assert!(!rows.put(row(1, 1, DownloadStatus::Paused, 0)));
         assert!(rows.put(row(1, 2, DownloadStatus::Paused, 0)));
+        assert_in_step(&rows);
+        rows.remove(&[DownloadId(1), DownloadId(2)]);
+        assert_in_step(&rows);
     }
 
     #[test]

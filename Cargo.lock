@@ -10594,6 +10594,7 @@ dependencies = [
  "unicode-properties",
  "url",
  "wirecatch-core",
+ "wirecatch-download-list",
  "wirecatch-engine",
  "wirecatch-ipc",
  "wirecatch-logging",
@@ -10605,6 +10606,15 @@ dependencies = [
  "wirecatch-settings",
  "wirecatch-shell",
  "wirecatch-sites",
+ "wirecatch-test-support",
+]
+
+[[package]]
+name = "wirecatch-download-list"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "wirecatch-protocol",
  "wirecatch-test-support",
 ]
 

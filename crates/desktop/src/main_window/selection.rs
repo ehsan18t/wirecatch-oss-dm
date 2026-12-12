@@ -802,7 +802,11 @@ mod tests {
             sort: sort::Sort::default(),
             folded: Asked::folded(&HashSet::new()),
         };
-        Rc::new(Laid::of(asked, &[], &mut sort::Frozen::default()))
+        super::super::laid::Kept::new(crate::text::local_day).get(
+            asked,
+            &[],
+            &mut sort::Frozen::default(),
+        )
     }
 
     #[test]

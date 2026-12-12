@@ -1,0 +1,20 @@
+[package]
+name = "wirecatch-download-list"
+description = "Download rows, group totals, list layout and queue order without a window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+wirecatch-protocol.workspace = true
+jiff.workspace = true
+
+[dev-dependencies]
+wirecatch-test-support = { path = "../test-support", features = ["downloads"] }
+
+[lints]
+workspace = true

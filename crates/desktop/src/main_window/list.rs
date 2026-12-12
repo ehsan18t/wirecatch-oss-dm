@@ -16,6 +16,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, list, px, relative,
 };
 use jiff::civil::Date;
+use wirecatch_download_list::Tally;
 use wirecatch_protocol::DownloadId;
 use wirecatch_protocol::app::{
     DownloadStatus, DownloadSummary, FixAction, ListLines, PER_MILLE_DONE,
@@ -28,7 +29,6 @@ use super::drag::{self, DraggedRows};
 use super::laid::{Asked, Day, Laid, Line};
 use super::{Group, MainWindow, View, fixes, row_menu};
 use crate::backend::act;
-use crate::rows::Tally;
 use crate::text;
 use crate::ui::select_circle::{Picked, SelectCircle};
 use crate::ui::{Chip, FileTile, PathText, Role, Typed as _, icon, tokens, tooltip};
@@ -199,13 +199,15 @@ impl MainWindow {
         }
         self.sync_scroll(&laid, cx);
         let top = self.scroll.state.logical_scroll_top();
-        let pinned = laid.pinned(top, px(HEADING_SPACE)).map(|line| {
-            let next = laid.heading_after(line).and_then(|next| {
-                let drawn = self.scroll.state.bounds_for_item(next)?;
-                Some(drawn.origin.y - self.scroll.state.viewport_bounds().origin.y)
+        let pinned = laid
+            .pinned(top.item_ix, top.offset_in_item, px(HEADING_SPACE))
+            .map(|line| {
+                let next = laid.heading_after(line).and_then(|next| {
+                    let drawn = self.scroll.state.bounds_for_item(next)?;
+                    Some(drawn.origin.y - self.scroll.state.viewport_bounds().origin.y)
+                });
+                (self.line(&laid, line, top, cx), pushed_up(next))
             });
-            (self.line(&laid, line, top, cx), pushed_up(next))
-        });
         let drawn = laid.clone();
         let lines = list(
             self.scroll.state.clone(),
@@ -1313,7 +1315,9 @@ mod tests {
             ..download(1)
         };
         let label = |group, rows: &[DownloadSummary]| {
-            command_for(group, &rows.iter().collect::<Tally>()).map(|(label, _)| label)
+            let mut downloads = wirecatch_download_list::Rows::default();
+            downloads.replace(rows.to_vec());
+            command_for(group, downloads.tally()).map(|(label, _)| label)
         };
         assert_eq!(label(Group::Downloading, &[]), None);
         assert_eq!(label(Group::Paused, &[]), None);

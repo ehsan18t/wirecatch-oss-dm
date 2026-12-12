@@ -12,6 +12,7 @@ use gpui_kit::{
     Styled as _, WeakEntity, div, px, relative,
 };
 use wirecatch_core::can_move_to_queue;
+use wirecatch_download_list::Tally;
 use wirecatch_protocol::QueueId;
 use wirecatch_protocol::app::{Queue, Setting};
 use wirecatch_protocol::proxy::ProxyUse;
@@ -23,7 +24,6 @@ use super::palette::PALETTE_LABEL;
 use super::{Group, MainWindow, Screen, View, queue_header};
 use crate::backend::act;
 use crate::library::Library;
-use crate::rows::Tally;
 use crate::text;
 use crate::ui::speed_graph::{SpeedHistory, speed_graph};
 use crate::ui::{QueueState, QueueTile, Role, Typed as _, icon, tokens, tooltip};

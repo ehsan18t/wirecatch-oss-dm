@@ -42,6 +42,7 @@ const COMMIT_SCOPES = [
   'e2e',
   'test-support',
   'desktop',
+  'download-list',
   'product',
   'extension',
   'units',
