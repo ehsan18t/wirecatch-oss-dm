@@ -16,7 +16,7 @@ use wirecatch_streams::{StreamProgress, StreamRequest};
 
 use super::extras::fetch_extras;
 use super::network::{network_rule, ytdlp_off_local_network};
-use super::save::{joined_container, save, stored_kept_ext};
+use super::save::{joined_container, save};
 use super::workdir::Downloaded;
 use super::{Job, PageError, PageJob, ROLES, disk, workdir};
 use crate::headers;
@@ -142,7 +142,19 @@ async fn download_formats(
     let tools = ctx.tools;
     // What an earlier attempt showed goes; this one adds its own parts.
     progress.start_over();
-    let (video, audio) = &formats_now(job, page, info, work).await?;
+    let renewed = formats_now(job, page, info, work).await?;
+    let (video, audio, output) = match &renewed {
+        Some(now) => (
+            now.video.as_ref(),
+            now.audio.as_ref(),
+            Some(now.output.as_ref()),
+        ),
+        None => (
+            page.video.as_ref(),
+            page.audio.as_ref(),
+            page.output.as_ref(),
+        ),
+    };
     let formats = info.all_formats();
     let wanted: Vec<&FormatId> = [video, audio].into_iter().flatten().collect();
     let found: Vec<&Format> = wanted
@@ -169,10 +181,12 @@ async fn download_formats(
             return Ok(MediaDone::Paused);
         }
         // yt-dlp joins two formats into the container its own table picks (AV1 with AAC into MP4); the offer named the shared policy's.
-        let merge_into = (video.is_some() && audio.is_some())
-            .then(|| joined_container(stored_kept_ext(page), job));
+        let kept = output
+            .map(|o| o.original_ext.as_str())
+            .or(page.keep_ext.as_deref());
+        let merge_into = (video.is_some() && audio.is_some()).then(|| joined_container(kept, job));
         progress.expect_own(formats_ytdlp_takes(info, &found).into_iter());
-        let format = ytdlp::selection(video.as_ref(), audio.as_ref());
+        let format = ytdlp::selection(video, audio);
         match ytdlp::download(ctx, &format, merge_into, work, progress, cancel).await {
             Ok(Fetched::Done(file)) => vec![file],
             Ok(Fetched::Cancelled) => return Ok(MediaDone::Paused),
@@ -190,11 +204,12 @@ async fn download_formats(
         }
     };
     let mut downloaded = Downloaded::of_media(&files);
-    if let Some(output) = &page.output
+    if let Some(output) = output
         && !fetch_extras(job, info, output, work, &mut downloaded, cancel).await
     {
         return Ok(MediaDone::Paused);
     }
+    downloaded.renewed_output = renewed.map(|now| now.output);
     downloaded
         .write(work)
         .await
@@ -234,23 +249,22 @@ async fn formats_now(
     page: &PageJob,
     info: &Info,
     work: &Path,
-) -> Result<(Option<FormatId>, Option<FormatId>), PageError> {
+) -> Result<Option<choice::RenewedFormats>, PageError> {
     let listed = info.all_formats();
     let lists = |id: &FormatId| listed.iter().any(|f| &f.id == id);
     if [&page.video, &page.audio].into_iter().flatten().all(lists) {
         workdir::claim_for_formats(work, &job.url, None)
             .await
             .map_err(|e| disk(&e, &job.output))?;
-        return Ok((page.video.clone(), page.audio.clone()));
+        return Ok(None);
     }
-    let (video, audio) = choice::formats_of_quality(info, &job.quality)
-        .ok_or_else(|| describe::quality_gone(&job.quality))?;
-    let ids = ytdlp::ids(video.as_ref(), audio.as_ref());
+    let now = choice::formats_of_quality(info, &job.quality, page.output.as_ref())?;
+    let ids = ytdlp::ids(now.video.as_ref(), now.audio.as_ref());
     warn!(%ids, "the page no longer lists the saved formats; taking its formats of the same quality");
     workdir::claim_for_formats(work, &job.url, Some(&ids))
         .await
         .map_err(|e| disk(&e, &job.output))?;
-    Ok((video, audio))
+    Ok(Some(now))
 }
 
 /// The formats yt-dlp downloads and their sizes where the page says: those `found`, or with none named, what its best selection takes.
