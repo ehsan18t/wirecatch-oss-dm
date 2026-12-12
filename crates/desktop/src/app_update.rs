@@ -48,6 +48,15 @@ pub enum Stage {
 }
 
 impl Stage {
+    /// Keep the failure and its retry only if the check confirms the exact same installer.
+    fn offer(self, update: AppUpdate) -> Self {
+        if matches!(&self, Self::InstallFailed { update: failed, .. } if *failed == update) {
+            self
+        } else {
+            Self::Available(update)
+        }
+    }
+
     fn busy(&self) -> bool {
         matches!(
             self,
@@ -153,31 +162,46 @@ pub fn check(quiet: bool, cx: &mut App) {
     if !set_up() {
         return;
     }
+    start_check(quiet, stage, cx);
+}
+
+fn start_check(quiet: bool, previous: Stage, cx: &mut App) {
     set(Stage::Checking, cx);
     let found = Backend::run(cx, |manager| async move {
         api::check_app_update(&manager).await
     });
     cx.spawn(async move |cx| {
-        let stage = match answered(found.await) {
-            Ok(Some(update)) => Stage::Available(update),
-            Ok(None) => Stage::Current,
-            Err(message) if quiet => {
-                tracing::warn!("the update check failed: {message}");
-                Stage::Unchecked
+        let result = answered(found.await);
+        cx.update(|cx| {
+            if take_recheck(cx) {
+                start_check(false, previous, cx);
+                return;
             }
-            Err(message) => Stage::Failed(message),
-        };
-        cx.update(|cx| finish(stage, cx));
+            let stage = match result {
+                Ok(Some(update)) => previous.offer(update),
+                Ok(None) => Stage::Current,
+                Err(message) if quiet => {
+                    tracing::warn!("the update check failed: {message}");
+                    Stage::Unchecked
+                }
+                Err(message) => Stage::Failed(message),
+            };
+            set(stage, cx);
+        });
     })
     .detach();
 }
 
-/// A check ended or the install stopped without quitting. Recheck a changed choice now,
-/// before offering the previous version again or letting the person retry it.
+fn take_recheck(cx: &mut App) -> bool {
+    entity(cx).update(cx, |updates, _| std::mem::take(&mut updates.look_again))
+}
+
+/// An install stopped without quitting. Recheck a changed choice before offering a retry.
 fn finish(stage: Stage, cx: &mut App) {
-    set(stage, cx);
-    if entity(cx).update(cx, |updates, _| std::mem::take(&mut updates.look_again)) {
-        check(false, cx);
+    if take_recheck(cx) {
+        start_check(false, stage, cx);
+    } else {
+        set(stage, cx);
     }
 }
 
@@ -304,17 +328,36 @@ mod tests {
         assert!(!updates.look_again);
     }
 
+    fn release() -> Result<AppUpdate, Box<dyn std::error::Error>> {
+        Ok(AppUpdate {
+            version: "2.0.0-beta.1".into(),
+            page: "https://example.test/releases".parse()?,
+            download: None,
+        })
+    }
+
     #[test]
-    fn a_new_choice_waits_for_the_download_or_setup_to_finish()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn only_an_unchanged_offer_keeps_the_failure() -> Result<(), Box<dyn std::error::Error>> {
+        let failed = Stage::InstallFailed {
+            update: release()?,
+            message: "Setup stopped".into(),
+        };
+        let same = failed.clone().offer(release()?);
+        assert!(matches!(same, Stage::InstallFailed { message, .. } if message == "Setup stopped"));
+
+        let mut changed = release()?;
+        changed.page = "https://example.test/another".parse()?;
+        let fresh = failed.offer(changed.clone());
+        assert!(matches!(fresh, Stage::Available(update) if update == changed));
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_choice_waits_for_setup() -> Result<(), Box<dyn std::error::Error>> {
         let cancel = CancellationToken::new();
         let mut updates = Updates {
             stage: Stage::Downloading {
-                update: AppUpdate {
-                    version: "2.0.0-beta.1".into(),
-                    page: "https://example.test/releases".parse()?,
-                    download: None,
-                },
+                update: release()?,
                 progress: Arc::default(),
                 cancel: cancel.clone(),
             },
