@@ -6,9 +6,11 @@ use std::path::Path;
 use wirecatch_files::FileError;
 use wirecatch_protocol::ProxyServerId;
 use wirecatch_protocol::app::{
-    AddonId, AppSettings, AppSettingsPatch, Category, ImportPreview, SettingsFile, UiEvent,
+    AddonId, AppSettings, AppSettingsPatch, Category, CategoryRule, ImportPreview, PortablePath,
+    SettingsFile, UiEvent,
 };
 
+use wirecatch_protocol::proxy::ProxyUse;
 use wirecatch_settings::proxy::SavedProxyServer;
 use wirecatch_settings::settings_file::{Current, Imported, Localized, NewIds};
 
@@ -24,6 +26,47 @@ fn password_stays(id: ProxyServerId, was: &[SavedProxyServer], now: &[SavedProxy
     let now = now.iter().find(|p| p.id == id);
     matches!((was, now), (Some(was), Some(now))
         if wirecatch_settings::proxy::same_proxy(&was.settings, &now.settings))
+}
+
+/// A change to one field of a file type or the global proxy settings.
+pub enum SettingEdit {
+    FileExtensions(Category, Vec<String>),
+    FileFolder(Category, PortablePath),
+    Proxy(ProxyUse),
+    SystemExceptions(bool),
+    UseGlobalHosts(bool),
+    GlobalHosts(Vec<String>),
+    FtpBypass(bool),
+}
+
+impl SettingEdit {
+    fn apply(self, settings: &mut AppSettings) {
+        match self {
+            Self::FileExtensions(category, extensions) => {
+                type_rule(&mut settings.categories, category).extensions = extensions;
+            }
+            Self::FileFolder(category, folder) => {
+                type_rule(&mut settings.categories, category).folder = folder;
+            }
+            Self::Proxy(pick) => settings.proxy.proxy = pick,
+            Self::SystemExceptions(on) => settings.proxy.exceptions.system = on,
+            Self::UseGlobalHosts(on) => settings.proxy.exceptions.use_hosts = on,
+            Self::GlobalHosts(hosts) => settings.proxy.exceptions.hosts = hosts,
+            Self::FtpBypass(on) => settings.proxy.ftp_bypass_proxy = on,
+        }
+    }
+}
+
+/// A file type with no rule yet starts in the download folder.
+fn type_rule(rules: &mut Vec<CategoryRule>, category: Category) -> &mut CategoryRule {
+    if let Some(at) = rules.iter().position(|rule| rule.category == category) {
+        return &mut rules[at];
+    }
+    rules.push_mut(CategoryRule {
+        category,
+        extensions: Vec::new(),
+        folder: PortablePath(String::new()),
+    })
 }
 
 /// The settings file and the changes shown to the person before they confirm an import.
@@ -101,6 +144,18 @@ impl Manager {
         self.change_settings_by(|_| Ok(patch))
     }
 
+    /// Edits one field without undoing another change that has not reached the window yet.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`change_settings`](Self::change_settings).
+    pub fn edit_setting(&self, edit: SettingEdit) -> Result<()> {
+        let mut state = self.lock_open()?;
+        let mut new = state.settings.clone();
+        edit.apply(&mut new);
+        self.check_and_apply(&mut state, new)
+    }
+
     /// [`change_settings`](Self::change_settings) with the patch `patch_of` derives from the
     /// current settings, under the same lock: a change derived from them (an edit of a list) never
     /// overwrites one made meanwhile. `patch_of` checks any sites it adds itself.
@@ -112,6 +167,10 @@ impl Manager {
         let patch = patch_of(&state.settings)?;
         let mut new = state.settings.clone();
         new.apply(patch);
+        self.check_and_apply(&mut state, new)
+    }
+
+    fn check_and_apply(&self, state: &mut State, new: AppSettings) -> Result<()> {
         wirecatch_settings::proxy::check_use(new.proxy.proxy, &state.proxy_servers)?;
         let new = wirecatch_settings::validate(
             new,
@@ -119,7 +178,7 @@ impl Manager {
             &self.inner.folders,
             &state.suffixes,
         )?;
-        self.apply_settings(&mut state, new);
+        self.apply_settings(state, new);
         Ok(())
     }
 

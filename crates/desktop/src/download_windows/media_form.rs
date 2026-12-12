@@ -30,11 +30,11 @@ use super::media_output::{
     shown_subtitles, size_for, subtitle_reason, subtitle_toggle, video_length,
 };
 use super::proposed_name::ProposedName;
-use super::view::{earlier_chip, folder_box, queue_badge_picker};
+use super::view::{ProposedFolder, earlier_chip, queue_badge_picker};
 use crate::backend::Backend;
 use crate::library::Library;
+use crate::text;
 use crate::ui::{Role, Typed as _};
-use crate::{files, text};
 
 const LABEL_WIDTH: f32 = 64.;
 /// How far the notes under a control sit in: the label and the gap after it.
@@ -405,26 +405,6 @@ impl MediaForm {
         cx.notify();
     }
 
-    /// Where the file goes unless the person picked a folder here: the one picked when the link
-    /// was added, its queue's, or the one for its type.
-    fn app_folder(&self, cx: &App) -> String {
-        let Some(type_folder) = &self.choice.type_folder else {
-            return self.choice.folder.clone();
-        };
-        let library = self.library.read(cx);
-        let own = library
-            .queue(self.queue.unwrap_or(self.choice.queue))
-            .and_then(|queue| queue.settings.folder.own_ref())
-            .map(|folder| folder.0.clone());
-        if let Some(own) = own {
-            return own;
-        }
-        self.audio_folder
-            .clone()
-            .filter(|_| self.picked().is_some_and(|option| option.audio_only))
-            .unwrap_or_else(|| type_folder.clone())
-    }
-
     fn subtitles_shown(&self) -> SubtitleChoice {
         let fit = self
             .picked()
@@ -668,21 +648,27 @@ impl MediaForm {
     }
 
     fn folder_row(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let shown = self.folder.clone().unwrap_or_else(|| self.app_folder(cx));
-        let pick = cx.listener(|_, _, _, cx| {
-            let picked = files::choose_folder(cx);
-            cx.spawn(async move |form, cx| {
-                let Some(folder) = picked.await else {
-                    return;
-                };
-                crate::closing::may_have_closed(form.update(cx, |form: &mut Self, cx| {
-                    form.folder = (folder != form.app_folder(cx)).then_some(folder);
-                    cx.notify();
-                }));
-            })
-            .detach();
+        let by_type = self.choice.type_folder.as_deref().map(|folder| {
+            self.audio_folder
+                .as_deref()
+                .filter(|_| self.picked().is_some_and(|option| option.audio_only))
+                .unwrap_or(folder)
         });
-        row("Folder", folder_box("media-folder", &shown, pick, cx), cx)
+        let proposal = ProposedFolder::new(
+            self.library
+                .read(cx)
+                .queue(self.queue.unwrap_or(self.choice.queue)),
+            by_type,
+            &self.choice.folder,
+            cx,
+        );
+        let field = proposal.field(
+            "media-folder",
+            self.folder.as_deref(),
+            |form, folder| form.folder = folder,
+            cx,
+        );
+        row("Folder", field, cx)
     }
 
     fn buttons(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
