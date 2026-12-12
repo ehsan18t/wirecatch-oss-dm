@@ -534,6 +534,40 @@ mod tests {
         assert!(restored.deletions_finished);
     }
 
+    #[test]
+    fn replaying_media_cleanup_removes_work_folders_but_keeps_direct_checkpoints() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mp4");
+        let files = crate::naming::partial_files_and_temp(&path);
+        for file in &files {
+            std::fs::write(file, b"direct progress").unwrap();
+        }
+        let folders = [
+            wirecatch_media::work_dir(&path),
+            wirecatch_media::stream_dir(&path),
+        ];
+        for folder in &folders {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::write(folder.join("segment"), b"media work").unwrap();
+        }
+        let snapshot = Snapshot {
+            pending_deletions: vec![PendingDeletion {
+                path,
+                media: true,
+                moving_to: None,
+                moving_files: Vec::new(),
+                finished: false,
+            }],
+            ..Snapshot::default()
+        };
+
+        assert!(restore(snapshot, &nowhere(&|_| None)).deletions_finished);
+        assert!(folders.iter().all(|folder| !folder.exists()));
+        for file in files {
+            assert_eq!(std::fs::read(file).unwrap(), b"direct progress");
+        }
+    }
+
     /// Another program, such as the command line, may have saved that name since.
     #[test]
     fn a_cancelled_download_with_no_record_keeps_a_part_file_it_did_not_leave() {

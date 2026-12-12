@@ -1,6 +1,6 @@
 // The GPUI desktop app's installers (D106): on Windows the Inno Setup installer, on Linux the .deb, the .rpm and the AppImage, named <product>-<version>-<system>-<architecture>. `scripts/build.mjs` checks the product identity first (D29, D49).
 //
-// The app and the bridge are built in release. The Linux tools (nfpm, appimagetool and the AppImage runtime) are downloaded at pinned versions and checked against their SHA-256 before use. Inno Setup is installed beforehand (CI installs the pinned version; locally, Inno Setup 6.7 or later).
+// The app and the bridge are built in release. The Linux tools (nfpm, appimagetool and the AppImage runtime) are downloaded at pinned versions and checked against their SHA-256 before use. Inno Setup is installed beforehand (CI installs the pinned version; locally, Inno Setup 7.1.1 or later).
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -32,6 +32,7 @@ import {
 import { fillTemplate } from '../product/manifests.mjs';
 import { readProduct } from '../product/read.mjs';
 import { installerName } from '../release/installers.mjs';
+import { compileInstaller, locateIscc, windowsTargetConfig } from './windows.mjs';
 
 const PACKAGING = join(ROOT, 'crates', 'desktop', 'packaging');
 const ICONS = join(ROOT, 'crates', 'desktop', 'assets', 'icons');
@@ -183,21 +184,13 @@ function writeNotices(product, triple, folder) {
 }
 
 function windows(product, built, arch, triple) {
+  const target = windowsTargetConfig(arch) ?? fail(`No Windows installer is made for ${arch}.`);
   const stage = join(OUT, `stage-windows-${arch}`);
   rmSync(stage, { recursive: true, force: true });
   stageBinaries(product, built, stage, '.exe');
   stageStandIn(built, join(stage, standInName()), '.exe');
   copyFileSync(join(ROOT, 'LICENSE'), join(stage, 'LICENSE.txt'));
   writeNotices(product, triple, stage);
-  const iscc =
-    process.env.ISCC ??
-    join(
-      process.env['ProgramFiles(x86)'] ?? String.raw`C:\Program Files (x86)`,
-      'Inno Setup 6',
-      'ISCC.exe',
-    );
-  if (!existsSync(iscc))
-    fail(`Inno Setup's compiler is not at ${iscc}. Install Inno Setup 6.7 or later, or set ISCC.`);
   const { version } = product.product;
   const defines = {
     AppId: product.channels.release.identifier,
@@ -205,23 +198,27 @@ function windows(product, built, arch, triple) {
     AppVersion: version,
     FileVersion: `${version.split(/[-+]/)[0]}.0`,
     Publisher: product.publisher.legal_name,
+    Summary: product.product.summary,
+    SupportEmail: product.contacts.support_email,
     Website: product.links.website,
     Repository: product.links.repository,
     AppExe: product.executables.app,
     BridgeExe: product.executables.bridge,
     StandIn: standInName(),
     NoticesFile: product.files.notices,
-    Arch: arch === 'x64' ? 'x64compatible' : 'arm64',
+    Arch: target.arch,
+    MinVersion: target.minVersion,
     Icon: join(ICONS, 'icon.ico'),
     Stage: stage,
     Output: OUT,
     OutputName: installerName(product.product, arch, 'setup').slice(0, -'.exe'.length),
   };
-  run(iscc, [
-    '/Q',
-    ...Object.entries(defines).map(([key, value]) => `/D${key}=${value}`),
-    join(PACKAGING, 'windows', 'installer.iss'),
-  ]);
+  try {
+    compileInstaller(locateIscc(), join(PACKAGING, 'windows', 'installer.iss'), defines);
+  } catch (error) {
+    if (error instanceof GateError) fail(error.message);
+    throw error;
+  }
 }
 
 /** The C library version the app and the bridge in `folder` need, read from the binaries so it follows the machine that built them. */

@@ -10900,6 +10900,7 @@ dependencies = [
  "cbc",
  "libc",
  "roxmltree 0.21.1",
+ "serde_json",
  "signal-hook",
  "tempfile",
  "thiserror 2.0.21",
