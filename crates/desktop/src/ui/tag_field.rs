@@ -75,9 +75,8 @@ impl TagField {
                 InputEvent::Change => {
                     if field.split.ends_value(&field.input.read(cx).value()) {
                         field.commit(window, cx);
-                    } else {
-                        cx.emit(Changed);
                     }
+                    cx.emit(Changed);
                 }
                 InputEvent::PressEnter { .. } | InputEvent::Blur => field.commit(window, cx),
                 InputEvent::Focus => {}
@@ -121,7 +120,6 @@ impl TagField {
         }
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        cx.emit(Changed);
         cx.notify();
     }
 

@@ -44,6 +44,7 @@ pub struct LinkTrial {
     answer: Option<Answer>,
     /// Dropping the waiter on an edit prevents a late reply replacing a newer answer.
     trying: Option<Task<()>>,
+    queue_changes: Option<Subscription>,
     _typing: Subscription,
 }
 
@@ -71,6 +72,7 @@ impl LinkTrial {
             link,
             answer: None,
             trying: None,
+            queue_changes: None,
             _typing: typing,
         }
     }
@@ -79,6 +81,7 @@ impl LinkTrial {
         if self.answer.is_some() || self.trying.is_some() {
             self.answer = None;
             self.trying = None;
+            self.queue_changes = None;
             cx.notify();
         }
     }
@@ -93,6 +96,13 @@ impl LinkTrial {
             url,
             draft: draft.as_ref().map(|draft| draft.rules.clone()),
         };
+        // Another queue can win or lose the link while this page stays open.
+        let revision = self.library.read(cx).revisions.queues;
+        self.queue_changes = Some(cx.observe(&self.library, move |trial, library, cx| {
+            if library.read(cx).revisions.queues != revision {
+                trial.forget(cx);
+            }
+        }));
         let tried = Backend::run(
             cx,
             move |manager| async move { api::try_link(&manager, &trial) },
@@ -100,8 +110,12 @@ impl LinkTrial {
         self.trying = Some(cx.spawn_in(window, async move |trial, cx| {
             let answer = said(tried.await);
             crate::closing::may_have_closed(trial.update(cx, |trial, cx| {
+                let Some(found) = answer else {
+                    trial.forget(cx);
+                    return;
+                };
                 trial.trying = None;
-                trial.answer = answer.map(|found| match found {
+                trial.answer = Some(match found {
                     Ok(found) => Answer::Lines(trial.lines(&found, draft.as_ref(), cx)),
                     Err(problem) => Answer::Problem(problem),
                 });
@@ -228,15 +242,17 @@ mod tests {
             });
             RulesForm::new(&library, None, field, &saved, window, cx)
         });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
         let (trial, name, sites) = form.read_with(cx, |form, _| form.test_fields());
         let answer = |cx: &mut gpui_kit::VisualTestContext| {
             trial.update(cx, |trial, _| {
-                trial.answer = Some(Answer::Problem("Try another link".to_owned()))
+                trial.answer = Some(Answer::Problem("Try another link".to_owned()));
             });
         };
         answer(cx);
         name.update_in(cx, |name, window, cx| {
-            name.replace_all("Cinema", window, cx)
+            name.replace_all("Cinema", window, cx);
         });
         cx.run_until_parked();
         assert!(trial.read_with(cx, |trial, _| trial.answer.is_none()));
@@ -246,5 +262,11 @@ mod tests {
         cx.simulate_input("example.com");
         cx.run_until_parked();
         assert!(trial.read_with(cx, |trial, _| trial.answer.is_none()));
+
+        // Test can run before the field loses focus and turns the same site into a chip.
+        answer(cx);
+        cx.update(Window::blur);
+        cx.run_until_parked();
+        assert!(trial.read_with(cx, |trial, _| trial.answer.is_some()));
     }
 }
