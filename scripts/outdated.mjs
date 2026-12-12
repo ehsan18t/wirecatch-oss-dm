@@ -49,7 +49,7 @@ function table(header, rows) {
 
 /** Each direct dependency of a workspace crate, as `name@version`, with the crates that use it. */
 function directCargoDependencies() {
-  const metadata = cargoMetadata({ deps: true });
+  const metadata = cargoMetadata({ deps: true, allFeatures: true });
   const packages = new Map(metadata.packages.map((pkg) => [pkg.id, pkg]));
   const members = new Set(metadata.workspace_members);
   const direct = new Map();
