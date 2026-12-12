@@ -179,6 +179,24 @@ describe('the notice center', () => {
     expect(provedPage(notices).port.disconnected).toBe(true);
   });
 
+  it('drops an empty frame when the browser loses focus during placement', async () => {
+    const mount = Promise.withResolvers<string>();
+    const focus = Promise.withResolvers<number | null>();
+    const focusedTab = vi.fn(() => focus.promise).mockResolvedValueOnce(7);
+    const { notices, told } = center({ focusedTab, mount: () => mount.promise });
+    const first = notices.show(notice(1));
+    await flush();
+    const changed = notices.focusChanged();
+    mount.resolve('token-7');
+    await first;
+    const page = provedPage(notices);
+    focus.resolve(null);
+    await changed;
+    expect(page.received).toEqual([]);
+    expect(told.unmounted).toEqual([7]);
+    expect(page.port.disconnected).toBe(true);
+  });
+
   it.each([false, true])(
     'places a delayed frame only on the latest tab (moving: %s)',
     async (moving) => {

@@ -107,6 +107,7 @@ export class NoticeCenter {
     this.#checking = null;
     for (const other of this.#placing.keys()) if (other !== tabId) this.#close(other);
     if (tabId === null || removed.has(tabId)) {
+      for (const [id, frame] of this.#frames) if (frame.last === null) this.#close(id);
       this.#pending.clear();
       return;
     }
