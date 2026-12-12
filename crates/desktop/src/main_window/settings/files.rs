@@ -191,6 +191,19 @@ fn folders_by_type(library: &Entity<Library>, window: &mut Window, cx: &mut App)
             let rule = rules.iter().find(|rule| rule.category == category);
             let extensions = rule.map_or_default(|rule| rule.extensions.clone());
             let (typing, picking) = (library.clone(), library.clone());
+            let label = text::category_label(category);
+            let field = list_field(
+                SharedString::from(format!("extensions-{index}")),
+                &extensions,
+                Typing::Extensions,
+                "Add extensions",
+                move |extensions, cx| {
+                    change_rule(&typing, category, cx, |rule| rule.extensions = extensions);
+                },
+                window,
+                cx,
+            )
+            .aria_label(format!("File extensions: {label}"));
             h_flex()
                 .px_3()
                 .py_2()
@@ -201,19 +214,9 @@ fn folders_by_type(library: &Entity<Library>, window: &mut Window, cx: &mut App)
                         .w(px(132.))
                         .flex_shrink_0()
                         .text_role(Role::Strong, cx)
-                        .child(text::category_label(category)),
+                        .child(label),
                 )
-                .child(div().flex_1().min_w_0().child(list_field(
-                    SharedString::from(format!("extensions-{index}")),
-                    &extensions,
-                    Typing::Extensions,
-                    "Add extensions",
-                    move |extensions, cx| {
-                        change_rule(&typing, category, cx, |rule| rule.extensions = extensions);
-                    },
-                    window,
-                    cx,
-                )))
+                .child(div().flex_1().min_w_0().child(field))
                 .child(type_folder_path(index, rule, cx))
                 .child(
                     Button::new(ElementId::NamedInteger("type-folder".into(), index as u64))

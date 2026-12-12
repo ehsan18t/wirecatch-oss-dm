@@ -84,6 +84,7 @@ fn advanced(library: &Entity<Library>, fold: &super::Fold) -> SettingGroup {
 }
 
 fn local_network(library: &Entity<Library>) -> SettingGroup {
+    let label = "Local network sites";
     let sites = {
         let library = library.clone();
         SettingField::render(move |_, window, cx| {
@@ -104,10 +105,11 @@ fn local_network(library: &Entity<Library>) -> SettingGroup {
                 window,
                 cx,
             )
+            .aria_label(label)
         })
     };
     SettingGroup::new().title("Local network").item(
-        SettingItem::new("Local network sites", sites)
+        SettingItem::new(label, sites)
             .layout(Axis::Vertical)
             .description("Links from these sites may reach devices on your network, like a NAS or router. IP addresses and one-word names always count as local. One per line.")
             .keywords(["intranet", "nas", "router", "private", "lan", "trusted"]),
@@ -424,17 +426,20 @@ fn exceptions(library: &Entity<Library>, window: &mut Window, cx: &mut App) -> A
                 v_flex()
                     .pl_6()
                     .gap_1p5()
-                    .child(list_field(
-                        "global-hosts-list".into(),
-                        &exceptions.hosts,
-                        Typing::Lines,
-                        "intranet.example.com",
-                        move |listed, cx| {
-                            change_proxy(&hosts, cx, |proxy| proxy.exceptions.hosts = listed);
-                        },
-                        window,
-                        cx,
-                    ))
+                    .child(
+                        list_field(
+                            "global-hosts-list".into(),
+                            &exceptions.hosts,
+                            Typing::Lines,
+                            "intranet.example.com",
+                            move |listed, cx| {
+                                change_proxy(&hosts, cx, |proxy| proxy.exceptions.hosts = listed);
+                            },
+                            window,
+                            cx,
+                        )
+                        .aria_label("Hosts that bypass the proxy"),
+                    )
                     .child(
                         div()
                             .text_role(Role::Meta, cx)

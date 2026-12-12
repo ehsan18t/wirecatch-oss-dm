@@ -60,8 +60,6 @@ interface Frame {
   token: string;
   /** The notices page's port, once it has proved itself. */
   port: NoticesPort | null;
-  /** Notices waiting for the page to connect, with when they came; a moved one was told already. */
-  waiting: { notice: BrowserNotice; at: number; moved: boolean }[];
   /** The notices sent to this tab, whose buttons it may press. */
   sent: Set<NoticeId>;
   /** The last notice sent, so an `empty` that crossed a newer notice does not close the frame. */
@@ -73,11 +71,15 @@ export class NoticeCenter {
   readonly #frames = new Map<number, Frame>();
   /** Tabs closed during the latest focus lookup, whose answer may already be out of date. */
   #checking: Set<number> | null = null;
-  readonly #pending = new Map<NoticeId, BrowserNotice>();
+  /** The app starts waiting at the request, not when the browser finds a tab. */
+  readonly #pending = new Map<NoticeId, { notice: BrowserNotice; at: number }>();
   /** Frames being placed, so notices that arrive together share one. */
   readonly #placing = new Map<number, Promise<string | null>>();
-  /** Notices given and not gone yet, in order, with when their time is up (null: until closed). */
-  readonly #open = new Map<NoticeId, { notice: BrowserNotice; until: number | null }>();
+  /** Notices already posted to a page, in order, until closed or expired. */
+  readonly #open = new Map<
+    NoticeId,
+    { notice: BrowserNotice; until: number | null; shown: boolean }
+  >();
 
   constructor(deps: NoticeCenterDeps) {
     this.#deps = deps;
@@ -92,7 +94,7 @@ export class NoticeCenter {
 
   /** A notice can be withdrawn even while the browser is finding the tab or placing its frame. */
   show(notice: BrowserNotice): Promise<void> {
-    this.#pending.set(notice.id, notice);
+    this.#pending.set(notice.id, { notice, at: this.#deps.now() });
     return this.focusChanged();
   }
 
@@ -113,46 +115,60 @@ export class NoticeCenter {
     }
     for (const other of this.#frames.keys()) if (other !== tabId) this.#close(other);
     const frame = this.#frames.get(tabId);
-    if (frame && frame.last !== null) this.#deliver(tabId, frame);
-    else await this.#place(tabId, frame);
+    if (frame) this.#deliver(tabId, frame);
+    else await this.#place(tabId);
   }
 
-  /** A fresh frame gets the open list once, before any new notices that came during placement. */
-  async #place(tabId: number, frame: Frame | undefined): Promise<void> {
-    const now = this.#deps.now();
-    const open = [...this.#open.values()].filter(({ until }) => until === null || until > now);
-    if (open.length === 0 && this.#pending.size === 0) {
+  async #place(tabId: number): Promise<void> {
+    if (!this.#needed(this.#deps.now())) {
       this.#close(tabId);
       return;
     }
-    const placed = frame ?? (await this.#mount(tabId));
-    if (placed?.last !== null || this.#checking || this.#frames.get(tabId) !== placed) return;
-    for (const { notice, until } of open) {
-      if (!this.#open.has(notice.id)) continue;
-      this.#give(placed, { ...notice, stays_ms: until === null ? null : until - now }, true);
-    }
-    this.#deliver(tabId, placed);
+    const frame = await this.#mount(tabId);
+    if (frame && !this.#checking && this.#frames.get(tabId) === frame) this.#deliver(tabId, frame);
   }
 
+  /** Drop late requests before placing a frame and again when it is ready to receive them. */
+  #needed(now: number, frame?: Frame): boolean {
+    for (const [id, { at }] of this.#pending) {
+      if (now - at > NOTICE_ANSWER_WAIT_MS) this.#pending.delete(id);
+    }
+    // A live page handles its own timers and pauses. Only a fresh frame needs to move the list.
+    if (frame && frame.last !== null) return true;
+    for (const [id, { until }] of this.#open) {
+      if (until !== null && until <= now) this.#open.delete(id);
+    }
+    return this.#open.size > 0 || this.#pending.size > 0;
+  }
+
+  /** Recheck after both mounting and connecting. An empty page will never send an empty message. */
   #deliver(tabId: number, frame: Frame): void {
     const now = this.#deps.now();
-    for (const notice of this.#pending.values()) {
+    if (!this.#needed(now, frame)) {
+      this.#close(tabId);
+      return;
+    }
+    const port = frame.port;
+    if (!port) return;
+    const send = (notice: BrowserNotice) => {
+      frame.sent.add(notice.id);
+      frame.last = notice.id;
+      port.postMessage({ type: 'notice', notice });
+    };
+    if (frame.last === null) {
+      for (const { notice, until } of this.#open.values()) {
+        send({ ...notice, stays_ms: until === null ? null : until - now });
+      }
+    }
+    for (const { notice } of this.#pending.values()) {
       this.#open.set(notice.id, {
         notice,
         until: notice.stays_ms === null ? null : now + notice.stays_ms,
+        shown: false,
       });
-      this.#give(frame, notice, false);
+      send(notice);
     }
     this.#pending.clear();
-    // With nothing to show, the page will never send an empty message.
-    if (frame.last === null) this.#close(tabId);
-  }
-
-  #give(frame: Frame, notice: BrowserNotice, moved: boolean): void {
-    frame.sent.add(notice.id);
-    frame.last = notice.id;
-    if (frame.port) frame.port.postMessage({ type: 'notice', notice });
-    else frame.waiting.push({ notice, at: this.#deps.now(), moved });
   }
 
   /** Register the port's frame even if another focus check is still deciding where the notices go. */
@@ -171,7 +187,7 @@ export class NoticeCenter {
       if (!this.#checking) this.#pending.clear();
       return null;
     }
-    const frame: Frame = { token, port: null, waiting: [], sent: new Set(), last: null };
+    const frame: Frame = { token, port: null, sent: new Set(), last: null };
     this.#frames.set(tabId, frame);
     setTimeout(() => {
       if (this.#frames.get(tabId) === frame && frame.port === null) this.#close(tabId);
@@ -185,7 +201,6 @@ export class NoticeCenter {
     this.#open.delete(id);
     for (const frame of this.#frames.values()) {
       if (!frame.sent.has(id)) continue;
-      frame.waiting = frame.waiting.filter(({ notice }) => notice.id !== id);
       frame.port?.postMessage({ type: 'withdraw', id });
     }
   }
@@ -219,23 +234,25 @@ export class NoticeCenter {
   ): void {
     const frame = this.#frames.get(tabId);
     if (frame?.port !== port) return;
+    if (message.type !== 'empty' && !frame.sent.has(message.id)) return;
     switch (message.type) {
-      case 'shown':
-        if (frame.sent.has(message.id)) {
+      case 'shown': {
+        const offer = this.#open.get(message.id);
+        if (offer && !offer.shown) {
+          offer.shown = true;
           void this.#deps
             .shown(message.id)
             .catch(fallback('notices', 'Could not tell the app a notice showed', undefined));
         }
         return;
+      }
       case 'pressed':
-        if (frame.sent.has(message.id)) {
-          void this.#deps
-            .pressed(message.id, message.button)
-            .catch(fallback('notices', 'Could not tell the app a notice was pressed', undefined));
-        }
+        void this.#deps
+          .pressed(message.id, message.button)
+          .catch(fallback('notices', 'Could not tell the app a notice was pressed', undefined));
         return;
       case 'gone':
-        if (frame.sent.has(message.id)) this.#open.delete(message.id);
+        this.#open.delete(message.id);
         return;
       case 'empty':
         if (message.last === frame.last) this.#close(tabId);
@@ -248,12 +265,7 @@ export class NoticeCenter {
     for (const [tabId, frame] of this.#frames) {
       if (frame.token !== token || frame.port !== null) continue;
       frame.port = port;
-      // A notice that waited longer than the app does was told in a system notification by now.
-      const since = this.#deps.now() - NOTICE_ANSWER_WAIT_MS;
-      for (const { notice, at, moved } of frame.waiting.splice(0)) {
-        if (moved || at >= since) port.postMessage({ type: 'notice', notice });
-        else this.#open.delete(notice.id);
-      }
+      if (!this.#checking) this.#deliver(tabId, frame);
       return tabId;
     }
     return null;
