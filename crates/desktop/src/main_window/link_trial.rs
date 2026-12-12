@@ -10,7 +10,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
 };
 use wirecatch_protocol::QueueId;
 use wirecatch_protocol::rules::{DraftRules, LinkMatch, LinkTrial as Trial};
@@ -42,7 +42,9 @@ pub struct LinkTrial {
     draft: Drafted,
     link: Entity<InputState>,
     answer: Option<Answer>,
-    trying: bool,
+    /// Dropping the waiter on an edit prevents a late reply replacing a newer answer.
+    trying: Option<Task<()>>,
+    queue_changes: Option<Subscription>,
     _typing: Subscription,
 }
 
@@ -69,21 +71,24 @@ impl LinkTrial {
             draft,
             link,
             answer: None,
-            trying: false,
+            trying: None,
+            queue_changes: None,
             _typing: typing,
         }
     }
 
-    /// An answer is for the link and the rules it was given: a change to either takes it away.
     pub fn forget(&mut self, cx: &mut Context<'_, Self>) {
-        if self.answer.take().is_some() {
+        if self.answer.is_some() || self.trying.is_some() {
+            self.answer = None;
+            self.trying = None;
+            self.queue_changes = None;
             cx.notify();
         }
     }
 
     fn try_link(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let url = self.link.read(cx).value().trim().to_owned();
-        if url.is_empty() || self.trying {
+        if url.is_empty() || self.trying.is_some() {
             return;
         }
         let draft = (self.draft)(cx);
@@ -91,26 +96,33 @@ impl LinkTrial {
             url,
             draft: draft.as_ref().map(|draft| draft.rules.clone()),
         };
-        self.trying = true;
-        cx.notify();
+        // Another queue can win or lose the link while this page stays open.
+        let revision = self.library.read(cx).revisions.queues;
+        self.queue_changes = Some(cx.observe(&self.library, move |trial, library, cx| {
+            if library.read(cx).revisions.queues != revision {
+                trial.forget(cx);
+            }
+        }));
         let tried = Backend::run(
             cx,
             move |manager| async move { api::try_link(&manager, &trial) },
         );
-        cx.spawn_in(window, async move |trial, cx| {
-            let Some(found) = said(tried.await) else {
-                return;
-            };
+        self.trying = Some(cx.spawn_in(window, async move |trial, cx| {
+            let answer = said(tried.await);
             crate::closing::may_have_closed(trial.update(cx, |trial, cx| {
-                trial.trying = false;
+                let Some(found) = answer else {
+                    trial.forget(cx);
+                    return;
+                };
+                trial.trying = None;
                 trial.answer = Some(match found {
                     Ok(found) => Answer::Lines(trial.lines(&found, draft.as_ref(), cx)),
                     Err(problem) => Answer::Problem(problem),
                 });
                 cx.notify();
             }));
-        })
-        .detach();
+        }));
+        cx.notify();
     }
 
     /// Where the link goes and why, then the switched-off queue that would have matched it.
@@ -196,12 +208,12 @@ impl Render for LinkTrial {
                             .flex_1()
                             // Enter tries the link; let through, a dialog's Confirm would save it.
                             .on_action(|_: &Confirm, _, _| {})
-                            .child(Input::new(&self.link)),
+                            .child(Input::new(&self.link).aria_label("Test a link")),
                     )
                     .child(
                         Button::new("try-link")
                             .label("Test")
-                            .loading(self.trying)
+                            .loading(self.trying.is_some())
                             .disabled(self.link.read(cx).value().trim().is_empty())
                             .on_click(cx.listener(|trial, _, window, cx| {
                                 trial.try_link(window, cx);
@@ -209,5 +221,52 @@ impl Render for LinkTrial {
                     ),
             )
             .child(answer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::main_window::queue_rules::RulesForm;
+    use wirecatch_protocol::rules::{AddDownloads, QueueRules};
+
+    #[gpui_kit::test]
+    fn editing_the_name_or_an_unfinished_rule_clears_the_answer(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::component::init);
+        let (form, cx) = cx.add_window_view(|window, cx| {
+            let library = cx.new(|_| Library::empty());
+            let field = cx.new(|cx| InputState::new(window, cx));
+            let saved = AddDownloads::Auto(QueueRules {
+                enabled: true,
+                ..Default::default()
+            });
+            RulesForm::new(&library, None, field, &saved, window, cx)
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let (trial, name, sites) = form.read_with(cx, |form, _| form.test_fields());
+        let answer = |cx: &mut gpui_kit::VisualTestContext| {
+            trial.update(cx, |trial, _| {
+                trial.answer = Some(Answer::Problem("Try another link".to_owned()));
+            });
+        };
+        answer(cx);
+        name.update_in(cx, |name, window, cx| {
+            name.replace_all("Cinema", window, cx);
+        });
+        cx.run_until_parked();
+        assert!(trial.read_with(cx, |trial, _| trial.answer.is_none()));
+
+        answer(cx);
+        cx.update(|window, cx| crate::ui::tag_field::TagField::focus(&sites, window, cx));
+        cx.simulate_input("example.com");
+        cx.run_until_parked();
+        assert!(trial.read_with(cx, |trial, _| trial.answer.is_none()));
+
+        // Test can run before the field loses focus and turns the same site into a chip.
+        answer(cx);
+        cx.update(Window::blur);
+        cx.run_until_parked();
+        assert!(trial.read_with(cx, |trial, _| trial.answer.is_some()));
     }
 }
