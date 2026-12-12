@@ -53,18 +53,21 @@ pub fn plan(
         .iter()
         .filter(|d| d.activity != Activity::Waiting)
         .collect();
-    // Stopping ones claim their slots before anyone else; then front of the line
-    // first, so stops come from the back.
-    running.sort_by_key(|d| (d.activity != Activity::Stopping, d.position));
+    // Choose who can continue from the front of each line. Count stopping downloads
+    // last: they block new starts, but must not push another download out.
+    running.sort_by_key(|d| (d.activity == Activity::Stopping, d.position));
+    let mut continuing = 0;
     for d in running {
-        let queue = queues.iter().find(|q| q.id == d.queue);
-        let queue_room =
-            queue.is_some_and(|q| q.open && has_room(q, held.get(&q.id).copied().unwrap_or(0)));
-        let over = d.activity == Activity::Running && (!queue_room || running_total >= global_max);
-        if over {
-            out.stop.push(d.id);
+        let count = held.entry(d.queue).or_default();
+        if d.activity == Activity::Running {
+            let queue = queues.iter().find(|q| q.id == d.queue);
+            if continuing < global_max && queue.is_some_and(|q| q.open && has_room(q, *count)) {
+                continuing += 1;
+            } else {
+                out.stop.push(d.id);
+            }
         }
-        *held.entry(d.queue).or_default() += 1;
+        *count += 1;
         running_total += 1;
     }
 
@@ -177,6 +180,39 @@ mod tests {
             dl(3, 1, Activity::Waiting),
         ];
         assert_eq!(plan(&queues, &downloads, 10, None), Plan::default());
+    }
+
+    #[test]
+    fn a_second_plan_does_not_stop_the_download_that_can_keep_running() {
+        for (limit, global) in [(1, 3), (3, 1)] {
+            let queues = [queue(1, limit)];
+            let mut downloads = [
+                dl(1, 1, Activity::Running),
+                dl(2, 1, Activity::Running),
+                dl(3, 1, Activity::Waiting),
+            ];
+            let first = plan(&queues, &downloads, global, None);
+            assert_eq!(ids(&first.stop), [2]);
+            assert_eq!(first.start, [] as [DownloadId; 0]);
+            downloads[1].activity = Activity::Stopping;
+            assert_eq!(plan(&queues, &downloads, global, None), Plan::default());
+        }
+    }
+
+    #[test]
+    fn a_stop_in_one_queue_blocks_new_starts_but_spares_the_next_queue() {
+        let queues = [queue(1, 1), queue(2, 2)];
+        let downloads = [
+            dl(1, 1, Activity::Running),
+            dl(2, 1, Activity::Running),
+            dl(3, 2, Activity::Running),
+            dl(4, 2, Activity::Waiting),
+        ];
+        for global in [2, 3] {
+            let result = plan(&queues, &downloads, global, None);
+            assert_eq!(ids(&result.stop), [2]);
+            assert_eq!(result.start, [] as [DownloadId; 0]);
+        }
     }
 
     #[test]
