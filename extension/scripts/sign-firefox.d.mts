@@ -12,3 +12,9 @@ export function signArgs(paths: {
   artifactsDir: string;
   sourcesZip: string | null;
 }): string[];
+
+/** The current package's production sources, if present. */
+export function sourcesArchive(
+  files: readonly string[],
+  pkg: { name: string; version: string },
+): string | undefined;

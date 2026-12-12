@@ -11,6 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import pkg from '../package.json' with { type: 'json' };
 
 /** The environment variables web-ext reads the AMO JWT issuer and secret from. */
 export const CREDENTIAL_VARS = ['WEB_EXT_API_KEY', 'WEB_EXT_API_SECRET'];
@@ -42,6 +43,17 @@ export function signArgs({ sourceDir, artifactsDir, sourcesZip }) {
   ];
 }
 
+/**
+ * WXT names production sources after the package name and version, not the manifest version.
+ * @param {readonly string[]} files
+ * @param {{ name: string; version: string }} pkg
+ */
+export function sourcesArchive(files, { name, version }) {
+  const project = name.toLowerCase().replaceAll(/[^a-z0-9-]/g, '');
+  const archive = `${project}-${version}-sources.zip`;
+  return files.includes(archive) ? archive : undefined;
+}
+
 function main() {
   const missing = missingCredentials(process.env);
   if (missing.length > 0) {
@@ -62,7 +74,7 @@ function main() {
   // Builds target/extension/firefox-mv3 and zips it with its sources, which AMO asks for because the
   // code is bundled.
   run(['wxt', 'bin', 'wxt.mjs'], ['zip', '-b', 'firefox', '--mv3']);
-  const sources = readdirSync(output).find((name) => name.endsWith('-sources.zip'));
+  const sources = sourcesArchive(readdirSync(output), pkg);
   run(
     ['web-ext', 'bin', 'web-ext.js'],
     signArgs({
