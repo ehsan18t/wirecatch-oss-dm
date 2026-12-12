@@ -263,6 +263,7 @@ fn fallback(library: &Entity<Library>) -> SettingItem {
 
 /// Sites whose pages are read for video, besides those that work already.
 fn video_sites(library: &Entity<Library>) -> SettingItem {
+    let label = "Additional video sites";
     let sites = {
         let library = library.clone();
         SettingField::render(move |options, window, cx| {
@@ -291,10 +292,11 @@ fn video_sites(library: &Entity<Library>) -> SettingItem {
                 window,
                 cx,
             )
+            .aria_label(label)
             .disabled(options.is_disabled())
         })
     };
-    SettingItem::new("Additional video sites", sites)
+    SettingItem::new(label, sites)
                 .layout(Axis::Vertical)
                 .description(format!("{} also looks for video on pages from these sites. YouTube, Vimeo, TikTok and many others work already. One per line.", host::CHANNEL.name()))
                 .keywords(["sites", "video", "pages"])
