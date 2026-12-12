@@ -181,9 +181,14 @@ impl Laid {
 
     /// Until the top heading's text begins to scroll away, the previous heading stays pinned.
     #[must_use]
-    pub fn pinned(&self, top: usize, text_scrolling: bool) -> Option<usize> {
+    pub fn pinned<P: Copy + PartialOrd>(
+        &self,
+        top: usize,
+        offset: P,
+        text_from: P,
+    ) -> Option<usize> {
         let heading = self.heading_over(top)?;
-        if heading < top || text_scrolling {
+        if heading < top || offset >= text_from {
             return Some(heading);
         }
         self.heading_over(heading.checked_sub(1)?)
@@ -459,11 +464,14 @@ mod tests {
             row(3, 1, DownloadStatus::Paused),
         ];
         let shown = laid(asked(View::All, "", &[]), &downloads);
-        assert_eq!(shown.pinned(0, false), None);
-        assert_eq!(shown.pinned(0, true), Some(0));
-        assert_eq!(shown.pinned(1, false), Some(0));
-        assert_eq!(shown.pinned(3, false), Some(0));
-        assert_eq!(shown.pinned(3, true), Some(3));
+        let text_from = 12.;
+        assert_eq!(shown.pinned(0, 0., text_from), None);
+        assert_eq!(shown.pinned(0, 11., text_from), None);
+        assert_eq!(shown.pinned(0, 12., text_from), Some(0));
+        assert_eq!(shown.pinned(1, 0., text_from), Some(0));
+        assert_eq!(shown.pinned(3, 0., text_from), Some(0));
+        assert_eq!(shown.pinned(3, 11., text_from), Some(0));
+        assert_eq!(shown.pinned(3, 12., text_from), Some(3));
     }
 
     #[test]

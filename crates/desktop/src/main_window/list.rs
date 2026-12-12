@@ -200,7 +200,7 @@ impl MainWindow {
         self.sync_scroll(&laid, cx);
         let top = self.scroll.state.logical_scroll_top();
         let pinned = laid
-            .pinned(top.item_ix, top.offset_in_item >= px(HEADING_SPACE))
+            .pinned(top.item_ix, top.offset_in_item, px(HEADING_SPACE))
             .map(|line| {
                 let next = laid.heading_after(line).and_then(|next| {
                     let drawn = self.scroll.state.bounds_for_item(next)?;
