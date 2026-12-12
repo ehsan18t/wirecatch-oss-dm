@@ -67,6 +67,13 @@ pub struct Frozen {
 }
 
 impl Sort {
+    /// Choosing the same key reverses the order. Each choice takes fresh live values.
+    pub fn choose(&mut self, key: Key, frozen: &mut Frozen) {
+        self.descending = key == self.key && !self.descending;
+        self.key = key;
+        *frozen = Frozen::default();
+    }
+
     /// Puts `members` of `group` (indexes into `downloads`) in this order.
     pub fn apply(
         self,
@@ -227,5 +234,29 @@ mod tests {
             descending: false,
         };
         assert_eq!(sorted(by_name, &downloads), [2, 1, 3]);
+    }
+
+    #[test]
+    fn choosing_speed_again_takes_a_fresh_order() {
+        let mut downloads = [row(1, "a", None, 0), row(2, "b", None, 0)];
+        for download in &mut downloads {
+            download.status = DownloadStatus::Downloading;
+        }
+        downloads[0].speed = 10;
+        downloads[1].speed = 50;
+        let mut sort = Sort::default();
+        let mut frozen = Frozen::default();
+        let mut members = [0, 1];
+        sort.choose(Key::Speed, &mut frozen);
+        sort.apply(Group::Downloading, &mut members, &downloads, &mut frozen);
+        downloads[0].speed = 90;
+        sort.apply(Group::Downloading, &mut members, &downloads, &mut frozen);
+        assert_eq!(members, [0, 1], "a tick leaves the rows still");
+
+        sort.choose(Key::Name, &mut frozen);
+        sort.apply(Group::Downloading, &mut members, &downloads, &mut frozen);
+        sort.choose(Key::Speed, &mut frozen);
+        sort.apply(Group::Downloading, &mut members, &downloads, &mut frozen);
+        assert_eq!(members, [1, 0]);
     }
 }
