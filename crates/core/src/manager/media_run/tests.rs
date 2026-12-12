@@ -612,13 +612,12 @@ fn a_video_a_scanner_holds_is_still_put_in_place() {
 }
 
 fn job_at(dir: &Path, output: &Path, url: &str, taken: Taken) -> Job {
-    let tools: wirecatch_media::MediaTools = wirecatch_addons::ToolPaths {
-        ytdlp: dir.join("no-such-yt-dlp"),
-        ffmpeg: dir.join("no-such-ffmpeg"),
-        deno: dir.join("no-such-deno"),
-        ytdlp_cache: dir.join("cache"),
-    }
-    .into();
+    let tools = wirecatch_media::MediaTools::new(
+        dir.join("no-such-yt-dlp"),
+        dir.join("no-such-ffmpeg"),
+        dir.join("no-such-deno"),
+        dir.join("cache"),
+    );
     Job {
         output: output.to_path_buf(),
         url: Url::parse(url).unwrap(),

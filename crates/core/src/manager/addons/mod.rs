@@ -192,6 +192,10 @@ pub(super) enum OpKind {
     Quiet,
 }
 
+fn media_tools(paths: addons::ToolPaths) -> MediaTools {
+    MediaTools::new(paths.ytdlp, paths.ffmpeg, paths.deno, paths.ytdlp_cache)
+}
+
 impl AddonSlot {
     /// Whether `wanted` must be downloaded.
     fn needs(&self, wanted: &AddonComponent) -> bool {
@@ -205,7 +209,7 @@ impl AddonSlot {
                 let scan = addons::scan(dir, &record, Check::Sizes);
                 Self {
                     record,
-                    tools: scan.tools.map(MediaTools::from),
+                    tools: scan.tools.map(media_tools),
                     damaged: scan.damaged,
                     ..Self::default()
                 }
@@ -362,7 +366,7 @@ impl Manager {
                     CoreError::File(FileError::new(&dir.join(addons::RECORD_FILE), source))
                 })?;
                 let scan = addons::scan(&dir, &record, check);
-                Ok((record, scan.tools.map(MediaTools::from), scan.damaged))
+                Ok((record, scan.tools.map(media_tools), scan.damaged))
             })
             .await;
         let (record, tools, damaged) = match scanned {

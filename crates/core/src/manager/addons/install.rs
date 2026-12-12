@@ -493,7 +493,7 @@ pub(super) fn swap_in(
             .into());
         }
     }
-    let tools = addons::tools(dir, &record, Check::Sizes).map(MediaTools::from);
+    let tools = addons::tools(dir, &record, Check::Sizes).map(super::media_tools);
     Ok((record, tools))
 }
 

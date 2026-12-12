@@ -10,7 +10,6 @@ homepage.workspace = true
 publish = false
 
 [dependencies]
-wirecatch-addons.workspace = true
 wirecatch-engine.workspace = true
 wirecatch-files.workspace = true
 wirecatch-media-formats.workspace = true
