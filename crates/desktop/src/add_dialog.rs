@@ -65,6 +65,8 @@ pub struct AddForm {
     /// What went wrong sending them: a title and the reason.
     problem: Option<(String, String)>,
     busy: bool,
+    /// An exit transition can keep a dismissed form alive.
+    closed: bool,
     /// Where Automatic sends the links, once the rules were tried on them.
     routes: Vec<Route>,
     read_links: links::Kept,
@@ -117,9 +119,13 @@ pub fn open(
         let paused = form.clone();
         let busy = form.read(cx).busy;
         let confirmed = form.clone();
+        let dismissed = form.clone();
         dialog
             .w(px(560.))
             .child(form.clone())
+            .on_close(move |_, _, cx| {
+                dismissed.update(cx, |form, _| form.closed = true);
+            })
             .on_ok(move |_, window, cx| {
                 confirmed.update(cx, |form, cx| form.submit(true, window, cx));
                 false
@@ -214,6 +220,7 @@ impl AddForm {
             invalid: None,
             problem: None,
             busy: false,
+            closed: false,
             routes: Vec::new(),
             read_links: links::Kept::default(),
             tried: 0,
@@ -221,6 +228,10 @@ impl AddForm {
         };
         form.route(cx);
         form
+    }
+
+    pub fn is_open(&self) -> bool {
+        !self.closed
     }
 
     /// Adds what brings links not in the box yet: from a second launch while it is open.
@@ -357,7 +368,7 @@ impl AddForm {
 
     /// Sends every link, started now or paused. Links that fail stay in the box with why.
     fn submit(&mut self, start: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.busy {
+        if self.busy || self.closed {
             return;
         }
         let batch = self.submission(cx);
@@ -439,6 +450,9 @@ impl AddForm {
     ) {
         let form = self;
         form.busy = false;
+        if form.closed {
+            return;
+        }
         if added > 0 {
             window.push_notification(
                 if added == 1 {
@@ -464,13 +478,13 @@ impl AddForm {
             }
         }
         if left.is_empty() {
+            form.closed = true;
             window.close_dialog(cx);
             return;
         }
         let sent = batch.urls.len();
-        if !(sent == 1 && failed.len() == 1 && left.len() == 1)
-            && form.file_name.read(cx).value() == batch.name
-        {
+        let retry = sent == 1 && failed.len() == 1 && left.len() == 1;
+        if !retry && !batch.name.is_empty() && form.file_name.read(cx).value() == batch.name {
             form.file_name
                 .update(cx, |state, cx| state.set_value("", window, cx));
         }
@@ -682,7 +696,7 @@ mod tests {
             form.sent(&batch, 1, &[], window, cx);
         });
         cx.run_until_parked();
-        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+        assert!(cx.update(Window::has_active_dialog));
         form.read_with(cx, |form, cx| {
             assert_eq!(form.urls(cx), [second]);
             assert!(form.file_name.read(cx).value().is_empty());

@@ -187,7 +187,7 @@ mod tests {
         let kept = unsent(text, &sent);
         assert_eq!(extract(&kept), ["https://example.com/b"]);
         assert!(kept.ends_with("https://"));
-        assert!(unsent("(https://example.com/a).", &sent).is_empty());
+        assert_eq!(unsent("(https://example.com/a).", &sent), "");
     }
 
     #[test]
