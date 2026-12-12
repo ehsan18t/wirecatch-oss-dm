@@ -14,12 +14,12 @@ publish = false
 testing = []
 
 [dependencies]
-wirecatch-engine.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 trash.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+wirecatch-engine.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_System_Ioctl",
     "Wdk_Foundation",
@@ -35,6 +35,7 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 tempfile.workspace = true
+wirecatch-engine.workspace = true
 wirecatch-test-support = { path = "../test-support" }
 
 [lints]
