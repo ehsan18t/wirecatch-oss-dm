@@ -30,7 +30,7 @@ use super::media_output::{
     shown_subtitles, size_for, subtitle_reason, subtitle_toggle, video_length,
 };
 use super::proposed_name::ProposedName;
-use super::view::{ProposedFolder, earlier_chip, queue_badge_picker};
+use super::view::{ProposedFolder, destination_queue, earlier_chip, queue_badge_picker};
 use crate::backend::Backend;
 use crate::library::Library;
 use crate::text;
@@ -461,7 +461,8 @@ impl MediaForm {
         selection.option_id.clone_from(&option.id);
         selection.file_name = self.file_name.chosen(cx);
         selection.folder.clone_from(&self.folder);
-        selection.queue = self.queue.filter(|queue| *queue != self.choice.queue);
+        // The core compares this with the current proposal, which can change after a deletion.
+        selection.queue = self.queue;
         selection.later = later;
         self.output.apply(option, &self.choice, &mut selection);
         if self.needs_install(cx) {
@@ -655,9 +656,7 @@ impl MediaForm {
                 .unwrap_or(folder)
         });
         let proposal = ProposedFolder::new(
-            self.library
-                .read(cx)
-                .queue(self.queue.unwrap_or(self.choice.queue)),
+            destination_queue(self.library.read(cx), self.choice.queue, self.queue),
             by_type,
             &self.choice.folder,
             cx,
@@ -1025,6 +1024,13 @@ mod tests {
         let (form, cx) = open_form(video_called("Evening news"), cx);
         assert_eq!(field_text(&form, cx), "Evening news");
         assert_eq!(answer_sent(&form, cx).file_name, None);
+    }
+
+    #[gpui_kit::test]
+    fn a_queue_picked_explicitly_is_sent_even_if_it_was_proposed(cx: &mut TestAppContext) {
+        let (form, cx) = open_form(video_called("Evening news"), cx);
+        form.update(cx, |form, _| form.queue = Some(form.choice.queue));
+        assert_eq!(answer_sent(&form, cx).queue, Some(QueueId(1)));
     }
 
     #[gpui_kit::test]
