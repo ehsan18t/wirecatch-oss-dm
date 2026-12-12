@@ -7,7 +7,7 @@
   import ConnectionBadge from '../common/ConnectionBadge.svelte';
 
   interface Props {
-    status: ConnectionStatus;
+    status: ConnectionStatus | null;
     onsettings: () => void;
     /** Copies the diagnostics, for a support request; null when the popup offers none. */
     oncopy?: (() => void) | null;
@@ -21,15 +21,19 @@
   <AppMark size="lg" />
   <h1 class="font-display text-subtitle font-semibold text-ink">{PRODUCT_NAME}</h1>
   <div class="ml-auto flex items-center gap-1.5">
-    <ConnectionBadge {status} />
+    {#if status !== null}
+      <ConnectionBadge {status} />
+    {/if}
     {#if oncopy}
       <IconButton icon={ClipboardCopy} label="Copy diagnostics" size="sm" onclick={oncopy} />
     {/if}
-    <IconButton
-      icon={Settings}
-      label={`Open ${PRODUCT_NAME} settings`}
-      size="sm"
-      onclick={onsettings}
-    />
+    {#if status !== null}
+      <IconButton
+        icon={Settings}
+        label={`Open ${PRODUCT_NAME} settings`}
+        size="sm"
+        onclick={onsettings}
+      />
+    {/if}
   </div>
 </header>
