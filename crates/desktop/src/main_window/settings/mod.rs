@@ -401,7 +401,7 @@ fn list_field(
 ) -> Textarea {
     struct List {
         input: Entity<TextareaState>,
-        pending: Option<Task<()>>,
+        pending: Task<()>,
         _saving: Subscription,
     }
     let shown = typing.shown(saved);
@@ -430,28 +430,29 @@ fn list_field(
                     InputEvent::Change => {
                         let input = input.clone();
                         // Replacing the task drops the one waiting, so only the last change saves.
-                        list.pending = Some(cx.spawn(async move |_, cx| {
+                        list.pending = cx.spawn(async move |_, cx| {
                             cx.background_executor().timer(SAVE_AFTER).await;
                             cx.update(|cx| save(typing.read(&input.read(cx).value()), cx));
-                        }));
+                        });
                     }
-                    InputEvent::Blur => {
-                        list.pending = None;
+                    InputEvent::Blur if !list.pending.is_ready() => {
+                        list.pending = Task::ready(());
                         save(typing.read(&input.read(cx).value()), cx);
                     }
-                    InputEvent::PressEnter { .. } | InputEvent::Focus => {}
+                    InputEvent::Blur | InputEvent::PressEnter { .. } | InputEvent::Focus => {}
                 }
             },
         );
         List {
             input,
-            pending: None,
+            pending: Task::ready(()),
             _saving: saving,
         }
     });
     let input = list.read(cx).input.clone();
-    // A change made elsewhere shows, unless the person is typing here.
-    if !input.read(cx).focus_handle(cx).is_focused(window)
+    // GPUI can redraw after focus moves but before Blur saves the edit.
+    if list.read(cx).pending.is_ready()
+        && !input.read(cx).focus_handle(cx).is_focused(window)
         && typing.read(&input.read(cx).value()) != saved
     {
         input.update(cx, |state, cx| state.set_value(shown, window, cx));
@@ -530,6 +531,56 @@ mod tests {
         for page in PAGES {
             assert!(page.title().chars().count() <= 20, "{page:?} is too long");
         }
+    }
+
+    #[gpui_kit::test]
+    fn list_edits_save_once_on_focus_change_or_after_typing(cx: &mut gpui_kit::TestAppContext) {
+        struct Lists(Rc<std::cell::RefCell<Vec<Vec<String>>>>);
+
+        impl gpui_kit::Render for Lists {
+            fn render(
+                &mut self,
+                window: &mut Window,
+                cx: &mut Context<'_, Self>,
+            ) -> impl IntoElement {
+                let mut field = |key: &'static str, typing| {
+                    let saves = self.0.clone();
+                    list_field(
+                        key.into(),
+                        &[],
+                        typing,
+                        "",
+                        move |values, _| saves.borrow_mut().push(values),
+                        window,
+                        cx,
+                    )
+                };
+                div()
+                    .tab_group()
+                    .child(field("sites", Typing::Lines))
+                    .child(field("extensions", Typing::Extensions))
+            }
+        }
+
+        cx.update(gpui_kit::component::init);
+        let saves = Rc::default();
+        let (_, cx) = cx.add_window_view(|_, _| Lists(Rc::clone(&saves)));
+        cx.run_until_parked();
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.simulate_input("example.com");
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.run_until_parked();
+        assert_eq!(*saves.borrow(), [["example.com"]]);
+
+        cx.simulate_input(".ISO, zip");
+        cx.executor().advance_clock(SAVE_AFTER);
+        cx.run_until_parked();
+        assert_eq!(saves.borrow()[1], ["iso", "zip"]);
+        cx.update(|window, cx| window.blur(cx));
+        cx.run_until_parked();
+        assert_eq!(saves.borrow().len(), 2);
     }
 
     #[test]
