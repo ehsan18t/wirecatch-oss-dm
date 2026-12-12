@@ -144,8 +144,8 @@ export function registerMediaListeners(
   ): void => {
     if (tab?.incognito !== undefined) watcher.knowTab(tabId, tab.incognito);
     if (change.url === undefined) return;
-    watcher
-      .onUrlChange(tabId, change.url)
+    media
+      .refresh(tabId, watcher.onUrlChange(tabId, change.url))
       .catch(fallback('media', 'Could not follow a tab to its new address', undefined, 'error'));
   };
   if (api.firefox) api.onTabUpdated.addListener(onUpdated, { properties: ['url'] });
