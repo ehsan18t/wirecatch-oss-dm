@@ -76,6 +76,7 @@ fn what_is_caught(library: &Entity<Library>, cx: &App) -> SettingGroup {
     let sites = extension_list(
         library,
         "ignored-sites",
+        "Sites to ignore",
         Typing::Lines,
         "example.com",
         |s| s.ignored_sites.clone(),
@@ -87,6 +88,7 @@ fn what_is_caught(library: &Entity<Library>, cx: &App) -> SettingGroup {
     let types = extension_list(
         library,
         "capture-extensions",
+        "Only capture these file types",
         Typing::Extensions,
         "zip, mp4",
         |s| s.capture_extensions.clone(),
@@ -98,14 +100,12 @@ fn what_is_caught(library: &Entity<Library>, cx: &App) -> SettingGroup {
     SettingGroup::new()
         .title("What is caught")
         .item(
-            SettingItem::new("Sites to ignore", sites)
-                .layout(Axis::Vertical)
+            sites
                 .description("Downloads from these sites are left to the browser. One per line.")
                 .keywords(["ignore", "exclude", "block", "skip"]),
         )
         .item(
-            SettingItem::new("Only capture these file types", types)
-                .layout(Axis::Vertical)
+            types
                 .description("Leave empty to capture all file types.")
                 .keywords(["extensions", "types", "filter"]),
         )
@@ -159,13 +159,14 @@ pub(super) fn show_progress(library: &Entity<Library>) -> SettingItem {
 fn extension_list(
     library: &Entity<Library>,
     key: &'static str,
+    label: &'static str,
     typing: Typing,
     placeholder: &'static str,
     read: fn(&ExtensionSettings) -> Vec<String>,
     patch: fn(Vec<String>) -> ExtensionSettingsPatch,
-) -> SettingField<SharedString> {
+) -> SettingItem {
     let library = library.clone();
-    SettingField::render(move |_, window, cx| {
+    let field = SettingField::render(move |_, window, cx| {
         list_field(
             key.into(),
             &current(&library, cx, |s| read(&s.extension), Vec::new()),
@@ -175,7 +176,9 @@ fn extension_list(
             window,
             cx,
         )
-    })
+        .aria_label(label)
+    });
+    SettingItem::new(label, field).layout(Axis::Vertical)
 }
 
 /// The smallest file caught, typed in MB to a tenth.

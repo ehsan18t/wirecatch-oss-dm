@@ -750,6 +750,56 @@ describe('handover', () => {
     expect(s.app.starts).toBe(0);
   });
 
+  it.each(['get_options', 'get_shell_config'] as const)(
+    'opening the popup retries only the missing settings after %s times out',
+    async (missing) => {
+      s = await setup({
+        configure: (app) => {
+          app.settings = { ...app.settings, private_windows: true };
+          app.onRequest = (call) => {
+            app.answers = call.method !== missing;
+          };
+        },
+      });
+      const open = () => {
+        const [, background] = channelPair<PopupRequest, BackgroundMessage>();
+        s.hub.addPopup(background);
+      };
+      open();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(s.hub.snapshot().options !== null).toBe(missing !== 'get_options');
+      expect(s.hub.snapshot().privateWindows).toBe(missing !== 'get_shell_config');
+      expect(s.app.calls(missing)).toHaveLength(1);
+
+      s.app.onRequest = null;
+      s.app.answers = true;
+      open();
+      open();
+      await flush();
+      expect(s.hub.snapshot().options).not.toBeNull();
+      expect(s.hub.snapshot().privateWindows).toBe(true);
+      open();
+      await flush();
+      expect(s.app.calls('get_options')).toHaveLength(missing === 'get_options' ? 2 : 1);
+      expect(s.app.calls('get_shell_config')).toHaveLength(missing === 'get_shell_config' ? 2 : 1);
+      expect(s.app.ports).toHaveLength(1);
+    },
+  );
+
+  it('does not enable private sites from the session copy while only options are live', async () => {
+    s = await setup({
+      configure: (app, cache) => {
+        cache.value = { settings: { ...app.settings, private_windows: true }, appClosed: false };
+        privateWindowsOff(app);
+        app.onRequest = (call) => {
+          app.answers = call.method !== 'get_shell_config';
+        };
+      },
+    });
+    expect(s.hub.snapshot().options).not.toBeNull();
+    expect(s.hub.snapshot().privateWindows).toBe(false);
+  });
+
   it('keeps the connection a download is starting the app with when the popup opens', async () => {
     s = await setup({
       configure: (fake, cache) => {

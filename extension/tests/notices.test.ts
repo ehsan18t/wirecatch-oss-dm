@@ -140,6 +140,94 @@ describe('the notice center', () => {
     expect(told.shown).toEqual([noticeId(1)]);
   });
 
+  it.each(['focus', 'mount'])(
+    'drops a notice withdrawn during %s without losing its neighbor',
+    async (step) => {
+      const wait = Promise.withResolvers<undefined>();
+      const mount = vi.fn(async () => {
+        if (step === 'mount') await wait.promise;
+        return 'token-7';
+      });
+      const { notices } = center({
+        focusedTab: async () => {
+          if (step === 'focus') await wait.promise;
+          return 7;
+        },
+        mount,
+      });
+      const first = notices.show(notice(1));
+      await flush();
+      const second = notices.show(notice(2));
+      await flush();
+      notices.withdraw(noticeId(1));
+      wait.resolve(undefined);
+      await Promise.all([first, second]);
+      expect(mount).toHaveBeenCalledOnce();
+      expect(noticesIn(provedPage(notices).received)).toEqual([notice(2)]);
+    },
+  );
+
+  it('removes a frame when its only notice was withdrawn during placement', async () => {
+    const wait = Promise.withResolvers<string>();
+    const { notices, told } = center({ mount: () => wait.promise });
+    const pending = notices.show(notice(1));
+    await flush();
+    notices.withdraw(noticeId(1));
+    wait.resolve('token-7');
+    await pending;
+    expect(told.unmounted).toEqual([7]);
+    expect(provedPage(notices).port.disconnected).toBe(true);
+  });
+
+  it('drops an empty frame when the browser loses focus during placement', async () => {
+    const mount = Promise.withResolvers<string>();
+    const focus = Promise.withResolvers<number | null>();
+    const focusedTab = vi.fn(() => focus.promise).mockResolvedValueOnce(7);
+    const { notices, told } = center({ focusedTab, mount: () => mount.promise });
+    const first = notices.show(notice(1));
+    await flush();
+    const changed = notices.focusChanged();
+    mount.resolve('token-7');
+    await first;
+    const page = provedPage(notices);
+    focus.resolve(null);
+    await changed;
+    expect(page.received).toEqual([]);
+    expect(told.unmounted).toEqual([7]);
+    expect(page.port.disconnected).toBe(true);
+  });
+
+  it.each([false, true])(
+    'places a delayed frame only on the latest tab (moving: %s)',
+    async (moving) => {
+      const wait = Promise.withResolvers<string>();
+      let tab = 7;
+      const { notices } = center({
+        focusedTab: () => Promise.resolve(tab),
+        mount: (id) => (id === 8 ? wait.promise : Promise.resolve(`token-${String(id)}`)),
+      });
+      if (moving) {
+        await notices.show(notice(1));
+        provedPage(notices);
+      }
+      tab = 8;
+      const held = moving ? notices.focusChanged() : notices.show(notice(1));
+      await flush();
+      tab = 9;
+      await notices.focusChanged();
+      const current = provedPage(notices, 'token-9');
+      expect(noticesIn(current.received)).toEqual([notice(1)]);
+      wait.resolve('token-8');
+      await held;
+      expect(provedPage(notices, 'token-8').received).toEqual([]);
+      current.send({ type: 'gone', id: noticeId(1) });
+      current.send({ type: 'empty', last: noticeId(1) });
+      tab = 8;
+      await notices.focusChanged();
+      expect(provedPage(notices, 'token-8').received).toEqual([]);
+    },
+  );
+
   it('asks for no frame while the browser is not in front, and tells nothing when the page cannot take one', async () => {
     const mount = vi.fn(() => Promise.resolve('token-7'));
     const behind = center({ focusedTab: () => Promise.resolve(null), mount });
