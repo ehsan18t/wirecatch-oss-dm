@@ -20,10 +20,8 @@ export class NoticesPage {
   readonly #send: (message: FromNoticesPage) => void;
   /** The last notice given, which an `empty` names. */
   #last: NoticeId | null = null;
-  /** Notices given but not yet in a frame big enough to show them. */
-  readonly #unseen: NoticeId[] = [];
   /** Each toast's notice, until the toast leaves. */
-  #notices: { toast: string; id: NoticeId }[] = [];
+  #notices: { toast: string; id: NoticeId; shown: boolean }[] = [];
   /** Where sizes go, once the page script around handed it over. */
   #sizes: MessagePort | null = null;
   #size: FrameSize | null = null;
@@ -35,7 +33,6 @@ export class NoticesPage {
   /** Shows `notice` until its time is up, the person closes it, or presses one of its buttons. */
   show(notice: BrowserNotice): void {
     this.#last = notice.id;
-    this.#unseen.push(notice.id);
     const toast = this.toaster.show(TONE[notice.kind], notice.body, {
       title: notice.title,
       duration: notice.stays_ms ?? 0,
@@ -45,7 +42,7 @@ export class NoticesPage {
       })),
       open: () => this.#send({ type: 'pressed', id: notice.id, button: null }),
     });
-    this.#notices.push({ toast, id: notice.id });
+    this.#notices.push({ toast, id: notice.id, shown: false });
   }
 
   /** The app took notice `id` back. */
@@ -81,7 +78,11 @@ export class NoticesPage {
   #post(size: FrameSize): void {
     this.#sizes?.postMessage(size);
     if (size.wirecatchNoticesHeight === 0) return;
-    for (const id of this.#unseen.splice(0)) this.#send({ type: 'shown', id });
+    for (const notice of this.#notices) {
+      if (notice.shown) continue;
+      notice.shown = true;
+      this.#send({ type: 'shown', id: notice.id });
+    }
   }
 
   /** The background let this frame go: its notices go with it, still open for the tab the person turned to. */

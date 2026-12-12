@@ -310,6 +310,65 @@ describe('the notice center', () => {
     expect(noticesIn(page.received).map((n) => n.id)).toEqual([noticeId(2)]);
   });
 
+  it('counts the wait from the request, but starts the display time at the first delivery', async () => {
+    const clock = { now: 0 };
+    const { notices, told } = center(
+      {
+        focusedTab: () => {
+          clock.now += 400;
+          return Promise.resolve(7);
+        },
+      },
+      clock,
+    );
+    await notices.show(notice(1, { kind: 'failed', stays_ms: null }));
+    await notices.show(notice(2));
+    await notices.show(notice(3));
+    notices.withdraw(noticeId(3));
+    const page = provedPage(notices);
+    expect(noticesIn(page.received)).toEqual([notice(2)]);
+    page.send({ type: 'empty', last: noticeId(2) });
+    expect(told.unmounted).toEqual([7]);
+  });
+
+  it('does not move an undelivered failure once the app has told it another way', async () => {
+    let tab = 7;
+    const clock = { now: 0 };
+    const { notices, told } = center({ focusedTab: () => Promise.resolve(tab) }, clock);
+    await notices.show(notice(1, { kind: 'failed', stays_ms: null }));
+    tab = 8;
+    await notices.focusChanged();
+    clock.now = NOTICE_ANSWER_WAIT_MS + 1;
+    expect(provedPage(notices).received).toEqual([]);
+    expect(told.unmounted).toEqual([7, 8]);
+  });
+
+  it('counts both mounting and connecting against the remaining time and reports shown once', async () => {
+    let tab = 7;
+    const clock = { now: 0 };
+    const { notices, told } = center(
+      {
+        focusedTab: () => Promise.resolve(tab),
+        mount: () => {
+          if (tab === 8) clock.now = 2200;
+          return Promise.resolve('token-7');
+        },
+      },
+      clock,
+    );
+    await notices.show(notice(1, { kind: 'started', stays_ms: 3000 }));
+    const shown = { type: 'shown', id: noticeId(1) } as const;
+    provedPage(notices).send(shown);
+    clock.now = 1700;
+    tab = 8;
+    await notices.focusChanged();
+    clock.now = 2600;
+    const moved = provedPage(notices);
+    expect(noticesIn(moved.received)).toEqual([notice(1, { kind: 'started', stays_ms: 400 })]);
+    moved.send(shown);
+    expect(told.shown).toEqual([noticeId(1)]);
+  });
+
   it('moves the notices still open to the tab the person turns to, and a closed one never comes back', async () => {
     const tab = { now: 7 };
     const clock = { now: 0 };
