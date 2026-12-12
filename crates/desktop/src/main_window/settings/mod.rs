@@ -27,6 +27,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _,
     StyleRefinement, Styled as _, Subscription, Task, WeakEntity, Window, div, px,
 };
+use wirecatch_core::{Manager, SettingEdit};
 use wirecatch_protocol::app::{AppSettings, AppSettingsPatch};
 use wirecatch_shell::api;
 
@@ -290,12 +291,18 @@ fn screen(
         }))
 }
 
-/// Sends `patch` to the manager; a refusal shows in the window in front.
 fn change(patch: AppSettingsPatch, cx: &mut App) {
+    save(cx, move |manager| api::change_settings(manager, patch));
+}
+
+fn edit(field: SettingEdit, cx: &mut App) {
+    save(cx, move |manager| api::edit_setting(manager, field));
+}
+
+/// A refusal shows in the window in front.
+fn save(cx: &mut App, apply: impl FnOnce(&Manager) -> api::CommandResult<()> + Send + 'static) {
     if let Some(window) = crate::backend::window_in_front(cx) {
-        act(window, cx, move |manager| {
-            api::change_settings(manager, patch)
-        });
+        act(window, cx, apply);
     } else {
         tracing::warn!("a setting changed with no window open");
     }
