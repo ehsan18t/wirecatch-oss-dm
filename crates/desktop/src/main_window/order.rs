@@ -1,6 +1,9 @@
 //! The order of downloads in a queue's line, and of the queues: where Alt+Up and Alt+Down move
 //! the selection, and where dragged rows and queues land.
 
+use std::collections::HashSet;
+use std::hash::Hash;
+
 use wirecatch_protocol::DownloadId;
 
 use crate::backend::{Backend, said};
@@ -37,30 +40,32 @@ pub fn apply(
         .detach();
 }
 
+/// Split in line order, not selection order. A single row or queue needs no set.
+fn split<T: Copy + Eq + Hash>(line: &[T], chosen: &[T]) -> (Vec<T>, Vec<T>) {
+    let rows = line.iter().copied();
+    if let [only] = chosen {
+        return rows.partition(|id| id == only);
+    }
+    let chosen: HashSet<_> = chosen.iter().copied().collect();
+    rows.partition(|id| chosen.contains(id))
+}
+
 /// `line` with the `chosen` downloads moved one place up (`up`) or down, keeping their own order;
 /// `None` when they are already at that end or none of the line is chosen.
 pub fn nudged(line: &[DownloadId], chosen: &[DownloadId], up: bool) -> Option<Vec<DownloadId>> {
-    let moving: Vec<DownloadId> = line
-        .iter()
-        .copied()
-        .filter(|id| chosen.contains(id))
-        .collect();
-    let first = line.iter().position(|id| chosen.contains(id))?;
-    let last = line.iter().rposition(|id| chosen.contains(id))?;
-    let rest: Vec<DownloadId> = line
-        .iter()
-        .copied()
-        .filter(|id| !chosen.contains(id))
-        .collect();
+    if chosen.is_empty() {
+        return None;
+    }
+    let (moving, mut next) = split(line, chosen);
     let at = if up {
-        // The one just above the first chosen is never chosen itself.
-        let above = *line.get(first.checked_sub(1)?)?;
-        rest.iter().position(|id| *id == above)?
+        // Nothing before the first chosen row was removed.
+        let first = moving.first()?;
+        line.iter().position(|id| id == first)?.checked_sub(1)?
     } else {
-        let below = *line.get(last + 1)?;
-        rest.iter().position(|id| *id == below)? + 1
+        let last = moving.last()?;
+        let below = line.get(line.iter().rposition(|id| id == last)? + 1)?;
+        next.iter().position(|id| id == below)? + 1
     };
-    let mut next = rest;
     next.splice(at..at, moving);
     (next != line).then_some(next)
 }
@@ -69,26 +74,18 @@ pub fn nudged(line: &[DownloadId], chosen: &[DownloadId], up: bool) -> Option<Ve
 /// they came from below, after it when they came from above, so a drop always lands where the
 /// pointer let go. `None` (or a target not in the line) puts them at the end; `None` is also the
 /// answer when the order would not change.
-pub fn placed<T: Copy + PartialEq>(line: &[T], moving: &[T], target: Option<T>) -> Option<Vec<T>> {
-    let moved: Vec<T> = line
-        .iter()
-        .copied()
-        .filter(|id| moving.contains(id))
-        .collect();
-    let first = line.iter().position(|id| moving.contains(id))?;
+pub fn placed<T: Copy + Eq + Hash>(line: &[T], moving: &[T], target: Option<T>) -> Option<Vec<T>> {
     if target.is_some_and(|target| moving.contains(&target)) {
         return None;
     }
-    let mut next: Vec<T> = line
-        .iter()
-        .copied()
-        .filter(|id| !moving.contains(id))
-        .collect();
+    let (moved, mut next) = split(line, moving);
+    let first = moved.first()?;
     let at = target
         .and_then(|target| {
             let rest = next.iter().position(|id| *id == target)?;
-            let below = line.iter().position(|id| *id == target)? > first;
-            Some(if below { rest + 1 } else { rest })
+            let start = line.iter().position(|id| id == first)?;
+            // Only targets above the first moved row still precede that position.
+            Some(if rest < start { rest } else { rest + 1 })
         })
         .unwrap_or(next.len());
     next.splice(at..at, moved);
@@ -127,6 +124,17 @@ mod tests {
         assert_eq!(nudged(&line, &ids(&[1]), true), None);
         assert_eq!(nudged(&line, &ids(&[3]), false), None);
         assert_eq!(nudged(&line, &ids(&[9]), true), None);
+    }
+
+    #[test]
+    fn a_drop_between_selected_rows_keeps_their_line_order() {
+        let line = ids(&[1, 2, 3, 4, 5]);
+        let moving = ids(&[4, 2]);
+        assert_eq!(
+            placed(&line, &moving, Some(DownloadId(3))),
+            Some(ids(&[1, 3, 2, 4, 5]))
+        );
+        assert_eq!(placed(&line, &moving, None), Some(ids(&[1, 3, 5, 2, 4])));
     }
 
     #[test]
