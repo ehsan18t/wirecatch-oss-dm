@@ -191,9 +191,13 @@ impl Manager {
 
     /// Saves the queues, tells everyone, and re-plans with the new limits.
     pub(super) fn queues_changed(&self, state: &mut State) {
+        self.publish_queue_edits(state);
+        self.reconcile(state);
+    }
+
+    pub(super) fn publish_queue_edits(&self, state: &State) {
         self.publish_queues(state);
         self.inner.queues_changed.notify_one();
-        self.reconcile(state);
     }
 
     /// Saves the queues and tells the UI and every socket client.

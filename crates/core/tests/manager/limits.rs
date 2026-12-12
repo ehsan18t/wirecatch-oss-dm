@@ -13,7 +13,7 @@ use wirecatch_settings::DEFAULT_QUEUE_ID;
 use crate::common::{
     Harness, PATIENCE, TestResult, fast_server, held_server, is_running, throttled_server, tune,
 };
-use wirecatch_engine::units::KIB;
+use wirecatch_engine::units::{KIB, MIB};
 
 fn set_queue(
     h: &Harness,
@@ -136,6 +136,37 @@ async fn lowering_a_limit_sends_extra_downloads_back_in_line() -> TestResult {
     tune(&h.manager, |s| s.max_concurrent_downloads = 1)?;
     h.wait_status(b.id, DownloadStatus::Queued).await;
     assert!(is_running(&h.row(a.id)));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_released_by_an_import_uses_the_imported_connection_limit() -> TestResult {
+    let h = Harness::new().await?;
+    let file = h.root.path().join("profile.json");
+    tune(&h.manager, |s| {
+        s.max_concurrent_downloads = 2;
+        s.connections_per_download = 1;
+    })?;
+    set_queue(&h, DEFAULT_QUEUE_ID, |q| q.max_concurrent = Setting::Own(2))?;
+    h.manager.export_settings(&file).await?;
+
+    set_queue(&h, DEFAULT_QUEUE_ID, |q| q.max_concurrent = Setting::Own(1))?;
+    tune(&h.manager, |s| s.connections_per_download = 4)?;
+    let held = held_server(256 * KIB, 64 * KIB).await?;
+    let first = h.add(held.url("first.bin")).await?;
+    h.wait_for(first.id, "first download in progress", |r| r.done > 0)
+        .await;
+    // Large enough for the old limit to split it across several requests.
+    let server = fast_server(8 * MIB).await?;
+    let next = h.add(server.url("next.bin")).await?;
+    assert_eq!(next.status, DownloadStatus::Queued);
+
+    h.manager.import_settings(&file).await?;
+    h.wait_status(next.id, DownloadStatus::Completed).await;
+    assert!(is_running(&h.row(first.id)));
+    held.release_bodies();
+    h.wait_status(first.id, DownloadStatus::Completed).await;
+    assert_eq!(server.stats.seen().len(), 1);
     Ok(())
 }
 

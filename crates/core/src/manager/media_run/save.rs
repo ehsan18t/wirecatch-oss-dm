@@ -32,11 +32,14 @@ pub(super) async fn save(
     cancel: &CancellationToken,
 ) -> Result<MediaDone, UserError> {
     let files: Vec<PathBuf> = downloaded.media.iter().map(|n| work.join(n)).collect();
-    let Some(output) = page.output.as_ref() else {
+    let renewed = downloaded.renewed_output.as_deref();
+    let Some(output) = page.output.as_ref().map(|chosen| renewed.unwrap_or(chosen)) else {
         return match join_original(
             tools,
             &files,
-            page.keep_ext.as_deref(),
+            renewed
+                .map(|o| o.original_ext.as_str())
+                .or(page.keep_ext.as_deref()),
             job,
             work,
             progress,
@@ -129,14 +132,6 @@ pub(super) fn joined_container(ext: Option<&str>, job: &Job) -> Container {
         .and_then(Container::from_ext)
         .filter(|c| c.is_video())
         .unwrap_or(Container::Mkv)
-}
-
-/// The extension stored with a page job for its downloaded streams when they are not converted, as [`media::output::kept_ext`] chose it.
-pub(super) fn stored_kept_ext(page: &PageJob) -> Option<&str> {
-    match &page.output {
-        Some(output) => Some(output.original_ext.as_str()),
-        None => page.keep_ext.as_deref(),
-    }
 }
 
 /// What ffmpeg reads for `output`: the downloaded media, each read only as the
