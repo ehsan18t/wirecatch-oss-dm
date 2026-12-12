@@ -1,4 +1,4 @@
-// The popup's option lists and the values the extension's checks use, as the app builds them, for the extension's tests and preview: written by `wirecatch-core`'s option builder (`options.sample.json`), whose test fails when they drift from it.
+// The wirecatch-settings fixture test checks these samples against the popup options and shell config the app builds.
 import SAMPLES from '../options.sample.json' with { type: 'json' };
 import { isOptionList, isShellConfig } from '../generated/validators';
 import type { OptionList } from '../generated/OptionList';

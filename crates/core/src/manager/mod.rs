@@ -17,7 +17,6 @@ mod handovers;
 mod media;
 
 mod media_run;
-mod options;
 mod page_readings;
 pub(crate) mod page_reads;
 mod placement;
