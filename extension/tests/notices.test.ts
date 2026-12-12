@@ -167,6 +167,18 @@ describe('the notice center', () => {
     },
   );
 
+  it('removes a frame when its only notice was withdrawn during placement', async () => {
+    const wait = Promise.withResolvers<string>();
+    const { notices, told } = center({ mount: () => wait.promise });
+    const pending = notices.show(notice(1));
+    await flush();
+    notices.withdraw(noticeId(1));
+    wait.resolve('token-7');
+    await pending;
+    expect(told.unmounted).toEqual([7]);
+    expect(provedPage(notices).port.disconnected).toBe(true);
+  });
+
   it.each([false, true])(
     'places a delayed frame only on the latest tab (moving: %s)',
     async (moving) => {

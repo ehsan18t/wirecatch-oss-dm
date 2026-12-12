@@ -112,7 +112,7 @@ export class NoticeCenter {
     }
     for (const other of this.#frames.keys()) if (other !== tabId) this.#close(other);
     const frame = this.#frames.get(tabId);
-    if (frame && frame.last !== null) this.#deliver(frame);
+    if (frame && frame.last !== null) this.#deliver(tabId, frame);
     else await this.#place(tabId, frame);
   }
 
@@ -130,10 +130,10 @@ export class NoticeCenter {
       if (!this.#open.has(notice.id)) continue;
       this.#give(placed, { ...notice, stays_ms: until === null ? null : until - now }, true);
     }
-    this.#deliver(placed);
+    this.#deliver(tabId, placed);
   }
 
-  #deliver(frame: Frame): void {
+  #deliver(tabId: number, frame: Frame): void {
     const now = this.#deps.now();
     for (const notice of this.#pending.values()) {
       this.#open.set(notice.id, {
@@ -143,6 +143,8 @@ export class NoticeCenter {
       this.#give(frame, notice, false);
     }
     this.#pending.clear();
+    // With nothing to show, the page will never send an empty message.
+    if (frame.last === null) this.#close(tabId);
   }
 
   #give(frame: Frame, notice: BrowserNotice, moved: boolean): void {
