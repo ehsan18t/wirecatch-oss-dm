@@ -68,11 +68,17 @@ impl Backend {
         }
     }
 
-    /// A backend whose manager never opens, for forms that only read `now`.
+    /// A test backend with the usual workers and no manager open yet.
     #[cfg(test)]
     pub fn unopened() -> Self {
+        Self::unopened_on(Self::runtime().expect("a test runtime"))
+    }
+
+    /// A test backend on the supplied runtime, without starting the manager.
+    #[cfg(test)]
+    pub fn unopened_on(runtime: tokio::runtime::Runtime) -> Self {
         Self {
-            runtime: Self::runtime().expect("a test runtime"),
+            runtime,
             core: Arc::new(Core::preparing(config)),
             library_subscribed: Arc::default(),
             serving: None,

@@ -419,7 +419,12 @@ mod tests {
     fn get_a_new_link_opens_one_separate_window_and_can_start_again(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
-            cx.set_global(Backend::unopened());
+            // Keep the watch pending. A worker opening the manager could wake GPUI's test
+            // executor from another thread while we replace the window.
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            cx.set_global(Backend::unopened_on(runtime));
             if cfg!(windows) {
                 assert_eq!(options(cx).kind, WindowKind::PopUp);
             }
