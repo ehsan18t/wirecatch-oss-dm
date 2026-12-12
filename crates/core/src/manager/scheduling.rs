@@ -91,7 +91,12 @@ impl Manager {
                 let settings = &slot.queue.settings;
                 let status = &mut slot.queue.status;
                 let has_work = busy.contains(&id);
-                // Always followed, so a start time crossed meanwhile is not missed.
+                // Only unchanged schedules can catch up on a missed start.
+                let since = if std::mem::take(&mut slot.schedule_changed) {
+                    now
+                } else {
+                    since
+                };
                 let was_running = status.running_until_empty;
                 let in_schedule = settings.schedule.as_ref().is_none_or(|schedule| {
                     let run = &mut status.running_until_empty;
@@ -234,7 +239,9 @@ fn queues_with_work(state: &State) -> HashSet<QueueId> {
     let asked = state
         .file_exists
         .values()
-        .filter_map(|asked| queue_of(&asked.question.download));
+        .map(|asked| &asked.question.download)
+        .chain(state.file_types.values().map(|question| &question.download))
+        .filter_map(queue_of);
     let pages = state
         .media
         .values()

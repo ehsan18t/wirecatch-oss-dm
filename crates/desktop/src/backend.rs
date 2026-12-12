@@ -1,12 +1,13 @@
 //! The download manager behind every window: opened on a Tokio runtime of its own, since GPUI's
-//! executor is not Tokio's, and reached from the interface through [`Backend::run`]. Once it
-//! opens, it also serves the browser bridge.
+//! executor is not Tokio's, and reached from the interface through [`Backend::run`]. Once the
+//! library is listening, it also serves the browser bridge.
 
 use std::future::Future;
 use std::sync::Arc;
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{AnyWindowHandle, App, Global};
+use tokio::sync::Notify;
 use wirecatch_core::{Manager, ManagerConfig};
 use wirecatch_ipc::Listener;
 use wirecatch_protocol::wire::ProtocolError;
@@ -18,6 +19,8 @@ use wirecatch_shell::{bridge, quit};
 pub struct Backend {
     runtime: tokio::runtime::Runtime,
     core: Arc<Core>,
+    /// The bridge must wait for the library's event receiver, not just an open manager (D103).
+    pub(crate) library_subscribed: Arc<Notify>,
     /// Serves the browser, and holds the endpoint a second launch looks for.
     serving: Option<tokio::task::JoinHandle<()>>,
 }
@@ -50,10 +53,17 @@ impl Backend {
             bridge::register_on_start(&config.data_dir);
             config
         }));
-        let serving = runtime.spawn(serve(Arc::clone(&core), listener, launch));
+        let library_subscribed = Arc::new(Notify::new());
+        let serving = runtime.spawn(serve(
+            Arc::clone(&core),
+            Arc::clone(&library_subscribed),
+            listener,
+            launch,
+        ));
         Self {
             runtime,
             core,
+            library_subscribed,
             serving: Some(serving),
         }
     }
@@ -64,6 +74,7 @@ impl Backend {
         Self {
             runtime: Self::runtime().expect("a test runtime"),
             core: Arc::new(Core::preparing(config)),
+            library_subscribed: Arc::default(),
             serving: None,
         }
     }
@@ -215,12 +226,23 @@ pub fn act(
     command(window, cx, move |manager| async move { work(&manager) });
 }
 
-/// Serves the browser once the manager opens, or tells it why the manager could not open.
-async fn serve(core: Arc<Core>, listener: Option<Listener>, launch: Launch) {
+async fn ready_to_serve<'a>(core: &'a Core, subscribed: &Notify) -> &'a Manager {
+    subscribed.notified().await;
+    core.when_opened().await
+}
+
+/// Serves the browser once the library is listening, or tells it why the manager could not open.
+async fn serve(
+    core: Arc<Core>,
+    subscribed: Arc<Notify>,
+    listener: Option<Listener>,
+    launch: Launch,
+) {
+    let ready = ready_to_serve(&core, &subscribed);
     match core.opened().await {
-        Ok(manager) => {
+        Ok(_) => {
             if let Some(listener) = listener {
-                bridge::serve(listener, manager.clone()).await;
+                bridge::serve(listener, ready.await.clone()).await;
             }
         }
         // Past the endpoint beside an elevated copy, whose pipe keeps the probe out (D41.8).
@@ -236,7 +258,7 @@ async fn serve(core: Arc<Core>, listener: Option<Listener>, launch: Launch) {
         }
         Err(unopened) => {
             if let Some(listener) = listener {
-                bridge::serve_once_opened(&core, listener, unopened.reason.message.clone()).await;
+                bridge::serve_once_opened(ready, listener, unopened.reason.message.clone()).await;
             }
         }
     }
@@ -257,7 +279,7 @@ fn config() -> ManagerConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::config;
+    use super::*;
 
     #[test]
     fn the_app_names_every_official_online_source() {
@@ -265,5 +287,73 @@ mod tests {
         assert!(config.suffix_list_source.is_some());
         assert!(config.app_releases.is_some());
         assert!(config.proxy_test_url.is_some());
+    }
+
+    #[gpui_kit::test]
+    fn a_second_launch_waits_for_the_library_to_subscribe(cx: &mut gpui_kit::TestAppContext) {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        use wirecatch_core::KnownFolders;
+        use wirecatch_test_support::{PATIENCE, private_dir};
+
+        use crate::library::{Asked, Library};
+
+        let dir = private_dir("launch-before-library").unwrap();
+        let mut config = ManagerConfig::new(
+            dir.path().join("data"),
+            KnownFolders::under_home(dir.path()),
+        );
+        config.addon_sources.ytdlp_releases = None;
+        let core = Arc::new(Core::new(config));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let manager = runtime.block_on(core.opened()).unwrap();
+        let _other_observer = manager.subscribe();
+        let subscribed = Arc::new(Notify::new());
+        let mut ready = std::pin::pin!(ready_to_serve(&core, &subscribed));
+        runtime.block_on(async {
+            tokio::select! {
+                biased;
+                _ = &mut ready => panic!("the library is not listening yet"),
+                () = std::future::ready(()) => {}
+            }
+        });
+
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&asked);
+        let _library = cx.update(|cx| {
+            cx.set_global(Backend {
+                runtime,
+                core: Arc::clone(&core),
+                library_subscribed: Arc::clone(&subscribed),
+                serving: None,
+            });
+            let library = Library::new(cx);
+            crate::download_windows::init(&library, cx);
+            cx.subscribe(&library, move |_, request: &Asked, _| match request {
+                Asked::Links(links) => seen.borrow_mut().extend(links.iter().cloned()),
+                Asked::Window => seen.borrow_mut().push("window".to_owned()),
+                _ => panic!("unexpected request"),
+            })
+            .detach();
+            library
+        });
+        // Send both commands before GPUI has processed the first snapshot.
+        cx.update(|cx| {
+            cx.global::<Backend>().runtime.block_on(async {
+                let manager = tokio::time::timeout(PATIENCE, ready).await.unwrap();
+                manager.request_links(vec!["https://example.test/file".to_owned()]);
+                manager.request_window();
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let backend = cx.remove_global::<Backend>();
+            backend.runtime.block_on(quit::stop(&core));
+        });
+        assert_eq!(*asked.borrow(), ["https://example.test/file", "window"]);
     }
 }
