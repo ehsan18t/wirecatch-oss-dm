@@ -77,6 +77,33 @@ afterEach(() => {
 });
 
 describe('popup', () => {
+  it('keeps the restart instruction visible after the popup loses its background', async () => {
+    const { hub } = await wirePage();
+    const [port, background, disconnect] = channelPair<PopupRequest, BackgroundMessage>();
+    const model = new PopupModel(port);
+    hub.addPopup(background);
+    await flush();
+    const diagnostics = vi.fn((connection: string) => Promise.resolve(connection));
+    render(Popup, { props: { model, currentUrl: null, diagnostics } });
+    expect(captureSwitch()).toBeTruthy();
+    // Both messages are already in flight when the port closes.
+    hub.notify('warning', 'Old alert');
+    background.postMessage({ type: 'media', view: { tabId: 1, page: 'web', entries: [] } });
+    disconnect();
+    await flush();
+
+    expect(model.editable).toBe(false);
+    expect(model.media).toBeNull();
+    expect(screen.queryByText('Connected')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByRole('button', { name: /settings|Try again|Connect /i })).toBeNull();
+    expect(isUnavailable(screen.getByRole('button', { name: 'Pause all' }))).toBe(true);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Copy diagnostics' }));
+    expect(diagnostics).toHaveBeenCalledWith('Extension restarted');
+    expect(await screen.findByText('Diagnostics copied.')).toBeTruthy();
+    expect(screen.getByText(/Close and reopen this popup/)).toBeTruthy();
+  });
+
   it('shows the connection, capture and this site at a glance', async () => {
     await openPopup();
     expect(screen.getByRole('heading', { level: 1, name: PRODUCT_NAME })).toBeTruthy();
@@ -683,6 +710,24 @@ describe('popup accessibility', () => {
 });
 
 describe('popup model', () => {
+  it('finishes startup and pending requests if the port closes before the first snapshot', async () => {
+    const [port, , disconnect] = channelPair<PopupRequest, BackgroundMessage>();
+    const sent = vi.spyOn(port, 'postMessage');
+    const model = new PopupModel(port);
+    const loading = model.loaded(true);
+    const saving = model.setOption('capture_enabled', { set: false });
+    disconnect();
+    expect(await saving).toBe(false);
+    await loading;
+    await model.loaded(false);
+    model.reconnect();
+    expect(sent).toHaveBeenCalledTimes(1);
+    render(Popup, { props: { model, currentUrl: null } });
+    expect(screen.getByRole('main').getAttribute('aria-busy')).toBe('false');
+    expect(screen.queryByText('Connecting')).toBeNull();
+    expect(screen.getByText(/Close and reopen this popup/)).toBeTruthy();
+  });
+
   it('ignores a message from the background that does not have the shape its type claims', async () => {
     const [popupEnd, backgroundEnd] = channelPair<PopupRequest, BackgroundMessage>();
     const model = new PopupModel(popupEnd);
