@@ -41,7 +41,9 @@ fn build_bridge() -> PathBuf {
         ])
         .arg(&manifest)
         .stdin(Stdio::null());
-    if let Some((target_dir, release)) = this_target_dir() {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some((target_dir, release)) = target_for(&exe)
+    {
         command.arg("--target-dir").arg(target_dir);
         if release {
             command.arg("--release");
@@ -64,17 +66,41 @@ fn build_bridge() -> PathBuf {
         .unwrap_or_else(|| panic!("cargo built no {BRIDGE_EXECUTABLE} executable:\n{stdout}"))
 }
 
-/// The target folder this test executable was built in, and whether it is a
-/// release build, so the bridge is built next to it instead of in a second
-/// folder. The executable sits in `<target>/[<triple>/]<profile>/deps/`.
-fn this_target_dir() -> Option<(PathBuf, bool)> {
-    let exe = std::env::current_exe().ok()?;
-    let profile_dir = exe.parent()?.parent()?;
-    let release = profile_dir.file_name()? == "release";
-    profile_dir
+/// Cargo puts tests under `<target>/[<triple>/]<profile>/`, either directly
+/// in `deps` or in `build/<package>/<hash>/out`.
+fn target_for(exe: &Path) -> Option<(&Path, bool)> {
+    let dir = exe.parent()?;
+    let profile = if dir.ends_with("deps") {
+        dir.parent()?
+    } else {
+        let build = dir.ancestors().nth(3)?;
+        if !dir.ends_with("out") || !build.ends_with("build") {
+            return None;
+        }
+        build.parent()?
+    };
+    let release = profile.file_name()? == "release";
+    profile
         .ancestors()
         .skip(1)
         .take(2)
         .find(|dir| dir.join("CACHEDIR.TAG").is_file())
-        .map(|dir| (dir.to_path_buf(), release))
+        .map(|dir| (dir, release))
+}
+
+#[test]
+fn bridge_build_reuses_the_test_target_and_profile() -> crate::TestResult {
+    let target = crate::private_dir("bridge-target")?;
+    let root = target.path();
+    std::fs::write(root.join("CACHEDIR.TAG"), "")?;
+
+    let legacy = root.join("debug/deps/check");
+    let current = root.join("x86_64-unknown-linux-gnu/release/build/e2e/abc/out/check");
+    assert_eq!(target_for(&legacy), Some((root, false)));
+    assert_eq!(target_for(&current), Some((root, true)));
+    assert_eq!(
+        target_for(&root.join("release/other/e2e/abc/out/check")),
+        None
+    );
+    Ok(())
 }
