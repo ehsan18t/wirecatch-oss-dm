@@ -936,6 +936,8 @@ async fn the_list_is_grouped_by_queue_in_line_order() -> TestResult {
     assert_eq!(ids(), vec![a2, a1, b2, b1]);
     let queues: Vec<_> = h.manager.list_queues().iter().map(|q| q.id).collect();
     assert_eq!(queues, vec![main, later]);
+    h.manager.delete_queue(later).unwrap();
+    assert_eq!(ids(), vec![a2, a1, b2, b1]);
     Ok(())
 }
 
