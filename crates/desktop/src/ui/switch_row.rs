@@ -73,6 +73,7 @@ impl RenderOnce for SwitchRow {
         let border = cx.theme().border;
         let switch = Switch::new(self.id)
             .small()
+            .accessibility_label(self.label.clone())
             .checked(self.checked)
             .when_some(self.on_toggle, |switch, handler| switch.on_click(handler));
         v_flex()
