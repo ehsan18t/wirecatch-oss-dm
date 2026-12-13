@@ -1030,7 +1030,7 @@ fn apply(conn: &mut Connection, writes: &[Op]) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
     for op in writes {
         match op {
-            Op::SaveDownloads(rows) => rows.iter().try_for_each(|row| save_download(&tx, row))?,
+            Op::SaveDownloads(rows) => save_downloads(&tx, rows)?,
             Op::SaveProgress(rows) => {
                 let mut stmt =
                     tx.prepare_cached("UPDATE downloads SET done = ?2, total = ?3 WHERE id = ?1")?;
@@ -1654,45 +1654,47 @@ fn read_queue(row: &Row<'_>) -> rusqlite::Result<Option<Queue>> {
     }))
 }
 
-fn save_download(tx: &Transaction<'_>, row: &StoredDownload) -> rusqlite::Result<()> {
-    let d = &row.summary;
-    tx.prepare_cached(
+fn save_downloads(tx: &Transaction<'_>, rows: &[StoredDownload]) -> rusqlite::Result<()> {
+    let mut stmt = tx.prepare_cached(
         "INSERT OR REPLACE INTO downloads
             (id, url, path, queue_id, position, category, status, total, done, error,
              added_at, completed_at, origin, settled, chosen_name, chosen_folder, media,
              stranded, chosen_by, queue_reason, proxy_label, writing, answers, files, activity)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
                  ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
-    )?
-    .execute(params![
-        d.id.0,
-        d.url,
-        d.path,
-        d.queue.0,
-        row.position,
-        enum_text(&d.category),
-        enum_text(&d.status),
-        d.total.map(saturating_cast::<i64, u64>),
-        saturating_cast::<i64, _>(d.done),
-        d.error.as_ref().map(to_json),
-        d.added_at.0,
-        d.completed_at.map(|t| t.0),
-        to_json(&row.origin),
-        row.naming.settled,
-        row.naming.name,
-        row.naming.folder,
-        row.media.as_ref().map(to_json),
-        row.stranded
-            .as_ref()
-            .map(|path| path.to_string_lossy().into_owned()),
-        enum_text(&row.chosen_by),
-        to_json(&d.queue_reason),
-        d.proxy,
-        row.naming.writing,
-        to_json(&row.answers),
-        to_json(&row.files),
-        to_json(&row.activity),
-    ])?;
+    )?;
+    for row in rows {
+        let d = &row.summary;
+        stmt.execute(params![
+            d.id.0,
+            d.url,
+            d.path,
+            d.queue.0,
+            row.position,
+            enum_text(&d.category),
+            enum_text(&d.status),
+            d.total.map(saturating_cast::<i64, u64>),
+            saturating_cast::<i64, _>(d.done),
+            d.error.as_ref().map(to_json),
+            d.added_at.0,
+            d.completed_at.map(|t| t.0),
+            to_json(&row.origin),
+            row.naming.settled,
+            row.naming.name,
+            row.naming.folder,
+            row.media.as_ref().map(to_json),
+            row.stranded
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned()),
+            enum_text(&row.chosen_by),
+            to_json(&d.queue_reason),
+            d.proxy,
+            row.naming.writing,
+            to_json(&row.answers),
+            to_json(&row.files),
+            to_json(&row.activity),
+        ])?;
+    }
     Ok(())
 }
 
@@ -1760,8 +1762,8 @@ const ORIGIN_COLUMN: usize = 12;
 fn read_download(row: &Row<'_>) -> rusqlite::Result<StoredRow> {
     let id = DownloadId(row.get(0)?);
     let path: String = row.get(2)?;
-    let category = from_text(&row.get::<_, String>(5)?);
-    let status = from_text(&row.get::<_, String>(6)?);
+    let category = from_text(row.get(5)?);
+    let status = from_text(row.get(6)?);
     let stored_origin: String = row.get(ORIGIN_COLUMN)?;
     let (Some(category), Some(status)) = (category, status) else {
         warn!(id = id.0, "a stored download cannot be read");
@@ -1780,7 +1782,7 @@ fn read_download(row: &Row<'_>) -> rusqlite::Result<StoredRow> {
     let media = row
         .get::<_, Option<String>>(16)?
         .map(|json| stored_media(&json, &mut status, &mut error));
-    let file_name = PathBuf::from(&path)
+    let file_name = Path::new(&path)
         .file_name()
         .map_or_default(|n| n.to_string_lossy().into_owned());
     let (total, done, counts_damaged) = read_counts(row, status, &path)?;
@@ -1819,7 +1821,7 @@ fn read_download(row: &Row<'_>) -> rusqlite::Result<StoredRow> {
             origin,
             // A value this build does not know is read as the rule that
             // fails closed.
-            chosen_by: from_text(&row.get::<_, String>(18)?).unwrap_or(ChosenBy::Website),
+            chosen_by: from_text(row.get(18)?).unwrap_or(ChosenBy::Website),
             naming: NameChoice {
                 settled: row.get(13)?,
                 writing: row.get(21)?,
@@ -1872,8 +1874,8 @@ fn enum_text<T: Serialize>(value: &T) -> String {
     }
 }
 
-fn from_text<T: DeserializeOwned>(text: &str) -> Option<T> {
-    serde_json::from_value(serde_json::Value::String(text.to_string())).ok()
+fn from_text<T: DeserializeOwned>(text: String) -> Option<T> {
+    serde_json::from_value(serde_json::Value::String(text)).ok()
 }
 
 fn to_json<T: Serialize>(value: &T) -> String {
