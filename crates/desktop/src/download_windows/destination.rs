@@ -9,7 +9,8 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Hsla, IntoElement, ParentElement as _, Styled as _, Window, div, px,
+    AnyElement, App, Context, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Window, div, px,
 };
 use wirecatch_protocol::QueueId;
 use wirecatch_protocol::app::{DownloadStatus, DownloadSummary, Queue};
@@ -64,10 +65,10 @@ pub(super) fn queue_badge_picker(
     let proposed = automatic.map_or("", |queue| queue.settings.name.as_str());
     let (lead, value) = automatic_reason(proposed, reason);
     let (shown, tip, button_icon) = picker_label(library, proposed, reason, picked);
-    let queues: Vec<(QueueId, String)> = library
+    let queues: Vec<(QueueId, SharedString)> = library
         .queues
         .iter()
-        .map(|queue| (queue.id, queue.settings.name.clone()))
+        .map(|queue| (queue.id, SharedString::new(&queue.settings.name)))
         .collect();
     let accent = cx.theme().primary;
     let opener = Button::new(id)
@@ -84,43 +85,27 @@ pub(super) fn queue_badge_picker(
                 let choose = choose.clone();
                 move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| choose(queue, cx)
             };
-            let (lead, value) = (lead.clone(), value.clone());
             menu = menu
+                .accessibility_label("Choose queue")
                 .scrollable(true)
                 .max_h(px(220.))
                 .max_w(px(QUEUE_MENU_WIDTH))
                 .item(
-                    PopupMenuItem::element(move |_, cx| {
-                        v_flex().child("Automatic").child(
-                            h_flex()
-                                .max_w(px(QUEUE_MENU_TEXT_WIDTH))
-                                .gap_1()
-                                .text_role(Role::Meta, cx)
-                                .child(div().flex_shrink_0().child(lead.clone()))
-                                .when_some(value.clone(), |line, value| {
-                                    line.child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_color(cx.theme().primary)
-                                            .child(value),
-                                    )
-                                }),
-                        )
-                    })
-                    .checked(picked.is_none())
-                    .on_click(on_pick(None)),
+                    automatic_item(&lead, value.as_deref())
+                        .checked(picked.is_none())
+                        .on_click(on_pick(None)),
                 )
                 .separator();
             for (id, name) in &queues {
-                let name = name.clone();
+                let text = name.clone();
                 menu = menu.item(
                     PopupMenuItem::element(move |_, _| {
                         div()
                             .max_w(px(QUEUE_MENU_TEXT_WIDTH))
                             .truncate()
-                            .child(name.clone())
+                            .child(text.clone())
                     })
+                    .accessibility_label(name)
                     .checked(picked == Some(*id))
                     .on_click(on_pick(Some(*id))),
                 );
@@ -129,6 +114,34 @@ pub(super) fn queue_badge_picker(
         });
     // The menu's own wrapper keeps the button's full width, which would run a long name under Cancel.
     div().min_w_0().child(opener).into_any_element()
+}
+
+fn automatic_item(lead: &str, value: Option<&str>) -> PopupMenuItem {
+    let label = match value {
+        Some(value) => format!("Automatic. {lead} {value}"),
+        None => format!("Automatic. {lead}"),
+    };
+    let lead = SharedString::new(lead);
+    let value = value.map(SharedString::new);
+    PopupMenuItem::element(move |_, cx| {
+        v_flex().child("Automatic").child(
+            h_flex()
+                .max_w(px(QUEUE_MENU_TEXT_WIDTH))
+                .gap_1()
+                .text_role(Role::Meta, cx)
+                .child(div().flex_shrink_0().child(lead.clone()))
+                .when_some(value.clone(), |line, value| {
+                    line.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(cx.theme().primary)
+                            .child(value),
+                    )
+                }),
+        )
+    })
+    .accessibility_label(label)
 }
 
 /// Where the file goes if the window sends no folder override (D94.6).
