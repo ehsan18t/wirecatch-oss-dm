@@ -37,6 +37,10 @@ const TINT: f32 = 0.14;
 struct Windows {
     library: Entity<Library>,
     registry: Registry,
+    /// A later focus request wins, regardless of which opening finishes first.
+    front: Option<String>,
+    /// A read can finish before GPUI builds its window.
+    reading: HashMap<QuestionId, (String, Option<DownloadId>)>,
     /// Each open window by its label, with its view.
     open: HashMap<String, (AnyWindowHandle, WeakEntity<DownloadWindow>)>,
 }
@@ -48,6 +52,8 @@ pub fn init(library: &Entity<Library>, cx: &mut App) {
     cx.set_global(Windows {
         library: library.clone(),
         registry: Registry::default(),
+        front: None,
+        reading: HashMap::new(),
         open: HashMap::new(),
     });
 }
@@ -59,10 +65,18 @@ pub fn follow(event: &UiEvent, cx: &mut App) {
         UiEvent::ConfirmationRequested(capture) => ask(capture.id, cx),
         UiEvent::MediaAnalysing { id, url } => {
             ask(*id, cx);
-            if let Some(view) = view_showing(Shows::Question(*id), cx) {
-                crate::closing::may_have_closed(
-                    view.update(cx, |view, cx| view.reading_from(url, cx)),
-                );
+            if shows(Shows::Question(*id), cx) {
+                let downloads = &cx.global::<Windows>().library.read(cx).downloads;
+                let earlier = view::newest_attempt(downloads, url);
+                if let Some(view) = view_showing(Shows::Question(*id), cx) {
+                    crate::closing::may_have_closed(
+                        view.update(cx, |view, _| view.reading_from(url.clone(), earlier)),
+                    );
+                } else {
+                    cx.global_mut::<Windows>()
+                        .reading
+                        .insert(*id, (url.clone(), earlier));
+                }
             }
         }
         UiEvent::AddonRequired { id, .. } => ask(*id, cx),
@@ -180,8 +194,12 @@ fn view_showing(shows: Shows, cx: &App) -> Option<WeakEntity<view::DownloadWindo
 fn run(steps: Vec<Step>, cx: &mut App) {
     for step in steps {
         match step {
-            Step::Open(window) => open(&window, cx),
+            Step::Open(window) => {
+                cx.global_mut::<Windows>().front = Some(window.label.clone());
+                open(window, cx);
+            }
             Step::Focus(label) => {
+                cx.global_mut::<Windows>().front = Some(label.clone());
                 let handle = cx
                     .global::<Windows>()
                     .open
@@ -206,7 +224,7 @@ fn run(steps: Vec<Step>, cx: &mut App) {
 }
 
 /// Opens the GPUI window for `opened`, in its cascade slot on the main screen.
-fn open(opened: &OpenWindow, cx: &mut App) {
+fn open(opened: OpenWindow, cx: &mut App) {
     let library = cx.global::<Windows>().library.clone();
     let area = cx.primary_display().map_or(
         Area {
@@ -230,34 +248,57 @@ fn open(opened: &OpenWindow, cx: &mut App) {
         origin: point(px(logical(x)), px(logical(y))),
         size: size(px(logical(WINDOW_SIZE.0)), px(logical(WINDOW_SIZE.1))),
     };
-    let options = crate::popup_window_options(bounds);
+    let mut options = crate::popup_window_options(bounds);
+    options.focus = false;
     let label = opened.label.clone();
     let shows = opened.shows;
-    let built = gpui_kit::open_window(options, cx, |window, cx| {
+    let built = gpui_kit::open_window(options, cx, move |window, cx| {
         let closing = label.clone();
         crate::closing::on_close(window, cx, move |_, cx| {
             gone(&closing, cx);
             true
         });
-        cx.new(|cx| DownloadWindow::new(library, label.clone(), shows, window, cx))
+        let view = cx.new(|cx| DownloadWindow::new(library, label.clone(), shows, window, cx));
+        if crate::lifecycle::is_quitting(cx) {
+            window.defer(cx, |window, _| window.remove_window());
+            return view;
+        }
+        let windows = cx.global_mut::<Windows>();
+        windows
+            .open
+            .insert(label.clone(), (window.window_handle(), view.downgrade()));
+        let reading = match shows {
+            Shows::Question(id) => windows.reading.remove(&id),
+            Shows::Download(_) => None,
+        };
+        view.update(cx, |view, cx| {
+            if let Some((url, earlier)) = reading {
+                view.reading_from(url, earlier);
+            }
+            view.reload(cx);
+        });
+        // Windows brings a background app's new window forward only through activation.
+        window.defer(cx, move |window, cx| {
+            if cx.global::<Windows>().front.as_ref() == Some(&label) {
+                window.activate_window();
+            }
+        });
+        view
     });
-    match built {
-        Ok((handle, view)) => {
-            cx.global_mut::<Windows>()
-                .open
-                .insert(opened.label.clone(), (handle, view.downgrade()));
-            // Opening alone leaves it behind the browser: Windows brings a background app's new
-            // window forward only through activation.
-            crate::closing::may_have_closed(
-                handle.update(cx, |_, window, _| window.activate_window()),
-            );
-        }
-        Err(e) => {
+    cx.spawn(async move |cx| {
+        if let Err(e) = built.await {
             tracing::error!("could not open a download window: {e}");
-            let steps = update(cx, |registry| registry.failed(&opened.label));
-            run(steps, cx);
+            cx.update(|cx| {
+                let windows = cx.global_mut::<Windows>();
+                if let Shows::Question(id) = shows {
+                    windows.reading.remove(&id);
+                }
+                let steps = windows.registry.failed(&opened.label);
+                run(steps, cx);
+            });
         }
-    }
+    })
+    .detach();
 }
 
 /// A logical size or place the registry works in, in GPUI's pixels: whole pixels, so exact.

@@ -153,11 +153,14 @@ struct Shown {
     view: WeakEntity<MainWindow>,
 }
 
+type AfterOpen = Box<dyn FnOnce(&mut Window, &mut App)>;
+
 /// What lives as long as the app, with or without a window: the library, which no window holds
 /// at a start in the background, and the main window once opened.
 struct Running {
     library: Entity<Library>,
     shown: Option<Shown>,
+    waiting: Vec<(Asked, Option<AfterOpen>)>,
 }
 
 impl Global for Running {}
@@ -169,33 +172,34 @@ pub fn run(library: Entity<Library>, cx: &mut App) {
     cx.set_global(Running {
         library,
         shown: None,
+        waiting: Vec::new(),
     });
 }
 
 /// Brings the main window up for `asked`, opening it when it is not open: at a start in the
 /// background, or after it was closed.
 pub fn bring_up(asked: &Asked, cx: &mut App) {
+    bring_up_then(asked, None, cx);
+}
+
+/// Brings the main window up and runs `work` in it.
+pub fn bring_up_with(cx: &mut App, work: impl FnOnce(&mut Window, &mut App) + 'static) {
+    bring_up_then(&Asked::Window, Some(Box::new(work)), cx);
+}
+
+fn bring_up_then(asked: &Asked, mut work: Option<AfterOpen>, cx: &mut App) {
     if lifecycle::start_again_later(asked, cx) {
         return;
     }
-    let running = cx.global::<Running>();
-    let (library, shown) = (running.library.clone(), running.shown.clone());
-    if shown.is_some_and(|shown| answer_in(&shown, asked, cx)) {
+    if let Some(shown) = cx.global::<Running>().shown.clone()
+        && answer_in(&shown, asked, &mut work, cx)
+    {
         return;
     }
-    match MainWindow::open(library, cx) {
-        Ok(shown) => {
-            cx.global_mut::<Running>().shown = Some(shown.clone());
-            answer_in(&shown, asked, cx);
-        }
-        Err(e) => {
-            tracing::error!("could not open the main window: {e}");
-            crate::say_before_exit(&format!(
-                "{} could not open its window ({e}) and has closed. Start it again, and if this keeps happening, restart your computer.",
-                wirecatch_shell::host::CHANNEL.name()
-            ));
-            lifecycle::quit(cx);
-        }
+    let running = cx.global_mut::<Running>();
+    running.waiting.push((asked.clone(), work));
+    if running.waiting.len() == 1 {
+        MainWindow::open(running.library.clone(), cx);
     }
 }
 
@@ -212,23 +216,19 @@ fn library(cx: &App) -> Entity<Library> {
     cx.global::<Running>().library.clone()
 }
 
-/// Brings the main window up and runs `work` in it.
-pub fn bring_up_with(cx: &mut App, work: impl FnOnce(&mut Window, &mut App)) {
-    bring_up(&Asked::Window, cx);
-    if let Some(shown) = cx.global::<Running>().shown.clone() {
-        crate::closing::may_have_closed(shown.window.update(cx, |_, window, cx| work(window, cx)));
-    }
-}
-
 /// Whether the window in `shown` was still open to answer `asked`.
-fn answer_in(shown: &Shown, asked: &Asked, cx: &mut App) -> bool {
+fn answer_in(shown: &Shown, asked: &Asked, work: &mut Option<AfterOpen>, cx: &mut App) -> bool {
     shown
         .window
         .update(cx, |_, window, cx| {
-            shown
+            let answered = shown
                 .view
                 .update(cx, |main, cx| main.answer(asked, window, cx))
-                .is_ok()
+                .is_ok();
+            if answered && let Some(work) = work.take() {
+                work(window, cx);
+            }
+            answered
         })
         .unwrap_or(false)
 }
@@ -288,21 +288,51 @@ fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
 }
 
 impl MainWindow {
-    /// Opens the main window on `library`.
-    ///
-    /// # Errors
-    ///
-    /// The system would not open a window.
-    fn open(library: Entity<Library>, cx: &mut App) -> gpui_kit::Result<Shown> {
+    fn open(library: Entity<Library>, cx: &mut App) {
         let bounds = gpui_kit::Bounds::centered(None, size(px(1280.), px(800.)), cx);
-        let options = window_options(bounds);
-        let (window, view) = gpui_kit::open_window(options, cx, |window, cx| {
+        let opened = gpui_kit::open_window(window_options(bounds), cx, move |window, cx| {
             cx.new(|cx| Self::new(library, window, cx))
-        })?;
-        Ok(Shown {
+        });
+        cx.spawn(async move |cx| {
+            let result = opened.await;
+            cx.update(|cx| Self::opened(result, cx));
+        })
+        .detach();
+    }
+
+    fn opened(result: gpui_kit::Result<(AnyWindowHandle, Entity<Self>)>, cx: &mut App) {
+        let waiting = std::mem::take(&mut cx.global_mut::<Running>().waiting);
+        if lifecycle::is_quitting(cx) {
+            if let Ok((window, _)) = result {
+                crate::closing::may_have_closed(
+                    window.update(cx, |_, window, _| window.remove_window()),
+                );
+            }
+            return;
+        }
+        let (window, view) = match result {
+            Ok(opened) => opened,
+            Err(e) => {
+                tracing::error!("could not open the main window: {e}");
+                crate::say_before_exit(&format!(
+                    "{} could not open its window ({e}) and has closed. Start it again, and if this keeps happening, restart your computer.",
+                    wirecatch_shell::host::CHANNEL.name()
+                ));
+                lifecycle::quit(cx);
+                return;
+            }
+        };
+        let shown = Shown {
             window,
             view: view.downgrade(),
-        })
+        };
+        cx.global_mut::<Running>().shown = Some(shown.clone());
+        // These aren't new launches. A close or quit cancels the rest instead of reopening.
+        for (asked, mut work) in waiting {
+            if lifecycle::is_quitting(cx) || !answer_in(&shown, &asked, &mut work, cx) {
+                break;
+            }
+        }
     }
 
     /// Answers `asked`: brings this window to the front, with the Add dialog holding the links,
@@ -942,38 +972,63 @@ mod tests {
         }
     }
 
+    #[gpui_kit::test]
+    fn requests_share_one_opening_and_stop_when_the_window_closes(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let calls = Rc::new(Cell::new(0));
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let library = cx.new(|_| Library::empty());
+            crate::app_update::start(&library, cx);
+            run(library, cx);
+            for step in 1..=3 {
+                let calls = calls.clone();
+                bring_up_with(cx, move |window, _| {
+                    assert_eq!(calls.get() + 1, step);
+                    calls.set(step);
+                    if step == 2 {
+                        window.remove_window();
+                    }
+                });
+            }
+            assert!(!is_open(cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(calls.get(), 2);
+        assert_eq!(cx.windows().len(), 0);
+    }
+
     fn window_with_queues(
         cx: &mut gpui_kit::TestAppContext,
     ) -> (Entity<MainWindow>, &mut gpui_kit::VisualTestContext) {
         use wirecatch_protocol::app::{Queue, QueueSettings, QueueStatus};
 
-        let (window, main) = cx
-            .update(|cx| {
-                gpui_kit::component::init(cx);
-                let library = cx.new(|_| {
-                    let mut library = Library::empty();
-                    library.queues = vec![
-                        Queue {
-                            id: QueueId(1),
-                            is_default: true,
-                            settings: QueueSettings::new("Main"),
-                            status: QueueStatus::default(),
-                        },
-                        Queue {
-                            id: QueueId(2),
-                            is_default: false,
-                            settings: QueueSettings::new("Videos"),
-                            status: QueueStatus::default(),
-                        },
-                    ];
-                    library
-                });
-                crate::app_update::start(&library, cx);
-                gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
-                    cx.new(|cx| MainWindow::new(library, window, cx))
-                })
+        let (window, main) = crate::tests::open_window(cx, |cx| {
+            gpui_kit::component::init(cx);
+            let library = cx.new(|_| {
+                let mut library = Library::empty();
+                library.queues = vec![
+                    Queue {
+                        id: QueueId(1),
+                        is_default: true,
+                        settings: QueueSettings::new("Main"),
+                        status: QueueStatus::default(),
+                    },
+                    Queue {
+                        id: QueueId(2),
+                        is_default: false,
+                        settings: QueueSettings::new("Videos"),
+                        status: QueueStatus::default(),
+                    },
+                ];
+                library
+            });
+            crate::app_update::start(&library, cx);
+            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| MainWindow::new(library, window, cx))
             })
-            .unwrap();
+        });
         let cx = gpui_kit::VisualTestContext::from_window(window, cx).into_mut();
         cx.run_until_parked();
         (main, cx)

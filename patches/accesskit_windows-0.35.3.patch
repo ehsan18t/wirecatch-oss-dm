@@ -7,7 +7,7 @@
 +# Wirecatch backport: this local snapshot is not published.
 +publish = false
  edition = "2024"
- rust-version = "1.85"
+ rust-version = "1.87"
  name = "accesskit_windows"
 --- a/src/context.rs
 +++ b/src/context.rs
@@ -18,7 +18,7 @@
 +// Wirecatch backport: propagate errors when a provider reads a window position.
  
  use accesskit::{ActionHandler, ActionRequest, Point};
- use accesskit_consumer::{NodeId, Tree};
+ use accesskit_consumer::{FullNodeId, Tree};
  use hashbrown::HashMap;
  use std::fmt::{Debug, Formatter};
  use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, atomic::AtomicBool};
@@ -46,7 +46,7 @@
  
  // Derived from Chromium's accessibility abstraction.
  // Copyright 2021 The Chromium Authors. All rights reserved.
-@@ -1108,16 +1109,16 @@
+@@ -1109,16 +1110,16 @@
  
      fn BoundingRectangle(&self) -> Result<UiaRect> {
          self.resolve_with_context(|node, context| {
@@ -73,7 +73,7 @@
          })
      }
  
-@@ -1147,7 +1148,7 @@
+@@ -1148,7 +1149,7 @@
  impl IRawElementProviderFragmentRoot_Impl for PlatformNode_Impl {
      fn ElementProviderFromPoint(&self, x: f64, y: f64) -> Result<IRawElementProviderFragment> {
          self.resolve_with_context(|node, context| {
@@ -82,7 +82,7 @@
              let point = Point::new(x - client_top_left.x, y - client_top_left.y);
              let point = node.transform().inverse() * point;
              node.node_at_point(point, &filter).map_or_else(
-@@ -1455,7 +1456,7 @@
+@@ -1456,7 +1457,7 @@
  
          fn RangeFromPoint(&self, point: &UiaPoint) -> Result<ITextRangeProvider> {
              self.resolve_with_context_for_text_pattern(|node, context| {
@@ -101,7 +101,7 @@
  
  #![allow(non_upper_case_globals)]
  
-@@ -496,7 +497,7 @@
+@@ -497,7 +498,7 @@
              if rects.is_empty() {
                  return Ok(std::ptr::null_mut());
              }

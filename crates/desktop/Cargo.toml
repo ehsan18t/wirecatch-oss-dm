@@ -14,7 +14,7 @@ name = "wirecatch-app"
 path = "src/main.rs"
 
 [dependencies]
-gpui-kit = "=0.11.0"
+gpui-kit = "=0.13.0"
 wirecatch-core.workspace = true
 wirecatch-download-list.workspace = true
 wirecatch-engine.workspace = true
@@ -47,7 +47,7 @@ wirecatch-product.workspace = true
 
 [dev-dependencies]
 # The same gpui-pre snapshot as gpui-kit, kept as a dev-dependency so test support stays out of release builds.
-gpui-pre = { version = "=0.3.14", features = ["test-support"] }
+gpui-pre = { version = "=0.3.16", features = ["test-support"] }
 serde_json.workspace = true
 wirecatch-test-support = { path = "../test-support", features = ["downloads"] }
 

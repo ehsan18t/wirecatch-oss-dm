@@ -286,7 +286,7 @@ fn carry_out(act: Act, cx: &mut App) {
                 cx.update(|cx| match found {
                     Some(Ok(ToOpen::File(path))) => cx.open_with_system(&path),
                     Some(Ok(ToOpen::Program { path, warning })) => {
-                        main_window::bring_up_with(cx, |window, cx| {
+                        main_window::bring_up_with(cx, move |window, cx| {
                             files::ask_to_open(path, warning, window, cx);
                         });
                     }

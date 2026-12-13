@@ -1087,30 +1087,28 @@ mod tests {
     ) {
         use gpui_kit::AppContext as _;
 
-        let (window, main) = cx
-            .update(|cx| {
-                gpui_kit::component::init(cx);
-                let library = cx.new(|_| {
-                    let mut library = crate::library::Library::empty();
-                    library.downloads.replace(vec![
-                        download(1),
-                        DownloadSummary {
-                            status: DownloadStatus::Completed,
-                            ..download(2)
-                        },
-                        DownloadSummary {
-                            status: DownloadStatus::Completed,
-                            ..download(3)
-                        },
-                    ]);
-                    library
-                });
-                crate::app_update::start(&library, cx);
-                gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
-                    cx.new(|cx| MainWindow::new(library, window, cx))
-                })
+        let (window, main) = crate::tests::open_window(cx, |cx| {
+            gpui_kit::component::init(cx);
+            let library = cx.new(|_| {
+                let mut library = crate::library::Library::empty();
+                library.downloads.replace(vec![
+                    download(1),
+                    DownloadSummary {
+                        status: DownloadStatus::Completed,
+                        ..download(2)
+                    },
+                    DownloadSummary {
+                        status: DownloadStatus::Completed,
+                        ..download(3)
+                    },
+                ]);
+                library
+            });
+            crate::app_update::start(&library, cx);
+            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| MainWindow::new(library, window, cx))
             })
-            .unwrap();
+        });
         let cx = gpui_kit::VisualTestContext::from_window(window, cx).into_mut();
         cx.simulate_resize(gpui_kit::size(px(900.), px(600.)));
         cx.run_until_parked();
@@ -1204,19 +1202,17 @@ mod tests {
         cx.update(gpui_kit::component::init);
         let drawn = Rc::new(std::cell::Cell::new(0));
         let clicks = Rc::new(std::cell::Cell::new(0));
-        let (window, lines) = cx
-            .update(|cx| {
-                let (drawn, clicks) = (drawn.clone(), clicks.clone());
-                gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |_, cx| {
-                    gpui_kit::AppContext::new(cx, |_| Lines {
-                        state: ListState::new(50, ListAlignment::Top, px(OVERDRAW)),
-                        ids: (1..=50).collect(),
-                        drawn,
-                        clicks,
-                    })
+        let (window, lines) = crate::tests::open_window(cx, |cx| {
+            let (drawn, clicks) = (drawn.clone(), clicks.clone());
+            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, move |_, cx| {
+                gpui_kit::AppContext::new(cx, |_| Lines {
+                    state: ListState::new(50, ListAlignment::Top, px(OVERDRAW)),
+                    ids: (1..=50).collect(),
+                    drawn,
+                    clicks,
                 })
             })
-            .unwrap();
+        });
         let cx = gpui_kit::VisualTestContext::from_window(window, cx).into_mut();
         cx.run_until_parked();
         (lines, cx, drawn, clicks)
@@ -1357,17 +1353,15 @@ mod tests {
     ) {
         use gpui_kit::AppContext as _;
         cx.update(gpui_kit::component::init);
-        let (window, root) = cx
-            .update(|cx| {
-                gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |_, cx| {
-                    cx.new(|_| LineInRow {
-                        row,
-                        line,
-                        clicks: 0,
-                    })
+        let (window, root) = crate::tests::open_window(cx, |cx| {
+            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, move |_, cx| {
+                cx.new(|_| LineInRow {
+                    row,
+                    line,
+                    clicks: 0,
                 })
             })
-            .unwrap();
+        });
         let cx = gpui_kit::VisualTestContext::from_window(window, cx).into_mut();
         cx.run_until_parked();
         (root, cx)
