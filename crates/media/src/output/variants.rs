@@ -251,14 +251,17 @@ pub(crate) fn video_variants(
                 },
             )
         };
-        // The video format's own audio, when it fits, else the best separate audio that fits, else the original's audio re-encoded.
-        let own_audio = audio_codec(video).filter(|c| container.holds_audio(*c));
+        // When converting the picture, prefer a fitting separate track. A copied picture keeps its own audio first.
+        let own_fits = audio_fits(&video);
+        let keep_together = video_action == VideoAction::Copy && own_fits;
         let (audio, audio_action) = if container == Container::Mkv {
             (original.1, original_audio_action(original))
-        } else if own_audio.is_some() && video_action == VideoAction::Copy {
-            (None, AudioAction::Copy)
-        } else if let Some(a) = best_by_rate(audios.iter().copied().filter(audio_fits)) {
+        } else if !keep_together
+            && let Some(a) = best_by_rate(audios.iter().copied().filter(audio_fits))
+        {
             (Some(a), AudioAction::Copy)
+        } else if own_fits {
+            (None, AudioAction::Copy)
         } else {
             let source = original.1.or_else(|| video.has_audio().then_some(video));
             let target = container.audio_target();
@@ -315,9 +318,13 @@ fn variant(
         VideoAction::Encode { kbps, .. } => bytes_for(kbps, duration_ms),
         _ => stream_size(video, duration_ms),
     };
+    let audio_kbps = audio_source.and_then(audio_rate);
     let audio_size = match (audio_action, audio) {
         (AudioAction::Encode { kbps: Some(k), .. }, _) => bytes_for(k, duration_ms),
         (AudioAction::Encode { kbps: None, .. }, _) => None,
+        (AudioAction::Copy, None) if matches!(video_action, VideoAction::Encode { .. }) => {
+            audio_kbps.and_then(|kbps| bytes_for(kbps, duration_ms))
+        }
         (_, Some(a)) => stream_size(a, duration_ms),
         (_, None) => Some(0),
     };
@@ -336,7 +343,7 @@ fn variant(
             audio: audio_action.stream(),
             video_codec: video_codec.map(|c| c.label().to_string()),
             audio_codec: audio_codec.map(|c| c.label().to_string()),
-            audio_kbps: audio_source.and_then(audio_rate),
+            audio_kbps,
             lossless_source: audio_codec.is_some_and(AudioCodec::lossless),
             size: video_size.zip(audio_size).map(|(v, a)| v.saturating_add(a)),
             embeds_subtitles: known.is_some_and(|c| c.subtitle_codec().is_some()),
@@ -575,6 +582,40 @@ mod tests {
         );
         assert_eq!(webm.fit.size, None, "no length, no estimate");
         assert!(webm.fit.embeds_subtitles && webm.fit.chapters);
+    }
+
+    #[test]
+    fn converting_the_picture_copies_compatible_audio_and_counts_it_once() {
+        let mut both = listed("clip", "mkv", ("vp9", "mp4a"), Some(720), 30.0, 2192.0);
+        both.vbr = Some(2000.0);
+        let voice = listed("voice", "m4a", ("none", "mp4a"), None, 0.0, 128.0);
+        for (abr, separate, selection, audio_size) in [
+            (Some(192.0), None, "clip", Some(192 * 60_000 / 8)),
+            (None, None, "clip", None),
+            (Some(192.0), Some(&voice), "clip+voice", voice.size()),
+        ] {
+            both.abr = abr;
+            let variants = video_variants(
+                &[&both],
+                separate.as_slice(),
+                (&both, None),
+                "mkv",
+                Some(720),
+                Some(60_000),
+            );
+            let by = |format| variants.iter().find(|v| v.fit.format == format).unwrap();
+            let mp4 = by(OutputFormat::Mp4);
+            assert_eq!(sel(mp4), selection);
+            assert_eq!(mp4.audio_action, AudioAction::Copy);
+            let VideoAction::Encode { kbps, .. } = mp4.video_action else {
+                panic!("MP4 requires converting VP9");
+            };
+            assert_eq!(
+                mp4.fit.size,
+                audio_size.map(|a| u64::from(kbps) * 60_000 / 8 + a)
+            );
+            assert_eq!(by(OutputFormat::Mkv).fit.size, both.size());
+        }
     }
 
     #[test]
