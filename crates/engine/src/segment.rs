@@ -123,7 +123,7 @@ impl SegmentTable {
         }
 
         let seg = &mut self.segments[victim];
-        let mid = align_down(seg.claimed + remaining / 2, seg.claimed);
+        let mid = align_down(seg.claimed + remaining / 2, seg.claimed + self.min_split);
         let old_end = seg.end;
         seg.end = mid;
         self.segments.push(Segment {
@@ -269,11 +269,11 @@ pub fn request_end(from: u64, to: u64, limit: Option<u64>) -> u64 {
 }
 
 /// Rounds a split point down to a 64 KiB boundary so writes stay page aligned,
-/// unless that would fall at or below `floor`.
+/// unless that would leave the first worker less than its minimum share.
 fn align_down(at: u64, floor: u64) -> u64 {
     const ALIGN: u64 = 64 * crate::units::KIB;
     let aligned = at - at % ALIGN;
-    if aligned > floor { aligned } else { at }
+    if aligned >= floor { aligned } else { at }
 }
 
 #[cfg(test)]
@@ -337,11 +337,15 @@ mod tests {
         let mut short = SegmentTable::new(Some(2 * MIB - 1), MIB);
         short.acquire(0).unwrap();
         assert_eq!(short.acquire(1), None);
-        let mut t = SegmentTable::new(Some(2 * MIB), MIB);
-        t.acquire(0).unwrap();
-        let a = t.acquire(1).unwrap();
-        assert_eq!((a.from, a.to), (MIB, 2 * MIB));
-        assert_eq!(t.position(0), (0, MIB));
+        for claimed in [0, 32 * crate::units::KIB] {
+            let end = claimed + 2 * MIB;
+            let mut t = SegmentTable::new(Some(end), MIB);
+            t.acquire(0).unwrap();
+            t.claim(0, claimed);
+            let a = t.acquire(1).unwrap();
+            assert_eq!((a.from, a.to), (claimed + MIB, end));
+            assert_eq!(t.position(0), (claimed, a.from));
+        }
     }
 
     /// A `min_split` whose double does not fit in a `u64` only means nothing is split.
@@ -455,9 +459,11 @@ mod tests {
 
     #[test]
     fn split_points_are_aligned() {
-        let mut t = SegmentTable::new(Some(10 * MIB + 12345), MIB);
-        t.acquire(0).unwrap();
-        let a = t.acquire(1).unwrap();
-        assert_eq!(a.from % (64 * crate::units::KIB), 0);
+        for size in [2 * MIB + 12345, 10 * MIB + 12345] {
+            let mut t = SegmentTable::new(Some(size), MIB);
+            t.acquire(0).unwrap();
+            let a = t.acquire(1).unwrap();
+            assert_eq!(a.from % (64 * crate::units::KIB), 0);
+        }
     }
 }
