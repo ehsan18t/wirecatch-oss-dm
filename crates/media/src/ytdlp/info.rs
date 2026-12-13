@@ -271,11 +271,13 @@ const NOT_VIDEO_EXTENSIONS: [&str; 10] = [
 impl Format {
     #[must_use]
     pub fn has_video(&self) -> bool {
-        let ext = self.ext.as_deref().map(str::to_ascii_lowercase);
+        let ext = self.ext.as_deref().unwrap_or_default();
         match self.vcodec.as_deref() {
             Some("none") => false,
-            Some(_) => ext.as_deref() != Some("mhtml"),
-            None => !ext.is_some_and(|e| NOT_VIDEO_EXTENSIONS.contains(&e.as_str())),
+            Some(_) => !ext.eq_ignore_ascii_case("mhtml"),
+            None => !NOT_VIDEO_EXTENSIONS
+                .iter()
+                .any(|e| ext.eq_ignore_ascii_case(e)),
         }
     }
 
