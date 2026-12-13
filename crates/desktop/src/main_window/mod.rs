@@ -350,10 +350,10 @@ impl MainWindow {
             .queue
             .filter(|queue| library.queue(*queue).is_some())
             .map_or(View::All, View::Queue);
-        let groups: Vec<Group> = library
-            .downloads
+        let groups: Vec<Group> = reveal
+            .ids
             .iter()
-            .filter(|row| reveal.ids.contains(&row.id))
+            .filter_map(|id| library.downloads.find(*id))
             .map(|row| Group::of(row.status))
             .collect();
         self.search
