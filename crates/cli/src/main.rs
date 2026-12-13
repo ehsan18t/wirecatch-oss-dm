@@ -367,27 +367,28 @@ fn spawn_progress_bar(
     let task = {
         let bar = bar.clone();
         tokio::spawn(async move {
-            let mut has_total = false;
             let mut started = false;
+            let mut previous = None;
             let mut ticks = tokio::time::interval(PROGRESS_REFRESH);
             loop {
                 ticks.tick().await;
-                if let Some(name) = progress.file_name() {
+                // The engine publishes the name once, after the size and kept bytes.
+                if !started && let Some(name) = progress.file_name() {
                     bar.set_message(name);
-                }
-                if let Some(total) = progress.total().filter(|_| !has_total) {
-                    bar.set_style(known.clone());
-                    bar.set_length(total);
-                    has_total = true;
-                }
-                if !started && progress.file_name().is_some() {
+                    if let Some(total) = progress.total() {
+                        bar.set_style(known.clone());
+                        bar.set_length(total);
+                    }
                     start_at(&bar, progress.done());
                     started = true;
                 }
                 bar.set_position(progress.done());
                 let connections = progress.connections();
-                let plural = if connections == 1 { "" } else { "s" };
-                bar.set_prefix(format!("{connections} conn{plural}"));
+                if previous != Some(connections) {
+                    let plural = if connections == 1 { "" } else { "s" };
+                    bar.set_prefix(format!("{connections} conn{plural}"));
+                    previous = Some(connections);
+                }
             }
         })
     };
@@ -399,9 +400,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_connections_match_the_engine() {
+    fn the_cli_accepts_the_engines_default_connection_count() {
+        let args = Args::try_parse_from([
+            wirecatch_product::CLI_EXECUTABLE,
+            "https://example.com/file.zip",
+        ])
+        .unwrap();
         assert_eq!(
-            usize::from(default_connections()),
+            usize::from(args.connections),
             DownloadOptions::default().connections
         );
     }
@@ -484,11 +490,6 @@ mod tests {
         let args = Args::parse_from(["wirecatch", "not a link"]);
         let shown = printed(&build_request(args).unwrap_err());
         assert!(shown.contains("not a link"), "{shown}");
-    }
-
-    #[test]
-    fn default_connections_fit_the_accepted_range() {
-        assert!((1..=MAX_CONNECTIONS).contains(&default_connections()));
     }
 
     // A paused download used to exit 0, so `wirecatch URL && next-step` went on with an unfinished file.
