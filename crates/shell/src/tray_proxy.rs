@@ -6,21 +6,14 @@ use wirecatch_protocol::app::AppSettingsPatch;
 use wirecatch_protocol::proxy::{ProxyServer, ProxySettings, ProxyUse};
 
 use crate::api::{self, CommandResult};
+use crate::tray::Choice;
 
 const ID_PREFIX: &str = "proxy:";
-
-/// One entry of the submenu.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProxyItem {
-    pub id: String,
-    pub label: String,
-    pub checked: bool,
-}
 
 /// The submenu's entries: the computer's proxy, no proxy and each saved profile, the app's
 /// own checked.
 #[must_use]
-pub fn items(app: &ProxySettings, profiles: &[ProxyServer]) -> Vec<ProxyItem> {
+pub fn items(app: &ProxySettings, profiles: &[ProxyServer]) -> Vec<Choice> {
     let fixed = [
         (ProxyUse::System, "System proxy".to_owned()),
         (ProxyUse::Direct, "No proxy".to_owned()),
@@ -31,7 +24,7 @@ pub fn items(app: &ProxySettings, profiles: &[ProxyServer]) -> Vec<ProxyItem> {
     fixed
         .into_iter()
         .chain(saved)
-        .map(|(proxy, label)| ProxyItem {
+        .map(|(proxy, label)| Choice {
             id: id_of(proxy),
             label,
             checked: proxy == app.proxy,

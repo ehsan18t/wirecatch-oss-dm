@@ -6,6 +6,7 @@ use wirecatch_protocol::app::{AppSettingsPatch, Update};
 
 use crate::activity::format_bytes;
 use crate::api::{self, CommandResult};
+use crate::tray::Choice;
 
 const ID_PREFIX: &str = "speed:";
 const NO_LIMIT: &str = "off";
@@ -13,18 +14,10 @@ const NO_LIMIT: &str = "off";
 /// The limits offered besides none, in bytes per second.
 const OFFERED: [u64; 5] = [256 * KIB, 512 * KIB, MIB, 5 * MIB, 10 * MIB];
 
-/// One entry of the submenu.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpeedItem {
-    pub id: String,
-    pub label: String,
-    pub checked: bool,
-}
-
 /// The submenu's entries: no limit, the offered limits and the app's own when it is another,
 /// the app's checked.
 #[must_use]
-pub fn items(limit: Option<u64>) -> Vec<SpeedItem> {
+pub fn items(limit: Option<u64>) -> Vec<Choice> {
     let mut limits: Vec<Option<u64>> = std::iter::once(None)
         .chain(OFFERED.into_iter().map(Some))
         .collect();
@@ -34,7 +27,7 @@ pub fn items(limit: Option<u64>) -> Vec<SpeedItem> {
     }
     limits
         .into_iter()
-        .map(|each| SpeedItem {
+        .map(|each| Choice {
             id: id_of(each),
             label: each.map_or_else(
                 || "No limit".to_owned(),

@@ -11,6 +11,14 @@ pub const PAUSE_ALL: &str = "Pause all";
 /// Resumes every paused download, wherever Pause all is offered.
 pub const RESUME_ALL: &str = "Resume all";
 
+/// A selectable entry in the Queues, Speed limit or Proxy menu. A checked queue is running.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub id: String,
+    pub label: String,
+    pub checked: bool,
+}
+
 /// Something the tray menu can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {

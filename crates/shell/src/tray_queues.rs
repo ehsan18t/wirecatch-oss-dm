@@ -6,24 +6,16 @@ use wirecatch_protocol::QueueId;
 use wirecatch_protocol::app::Queue;
 
 use crate::api::{self, CommandResult};
+use crate::tray::Choice;
 
 const ID_PREFIX: &str = "queue:";
 
-/// One entry of the submenu.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QueueItem {
-    pub id: String,
-    pub label: String,
-    /// The queue runs: clicking pauses it.
-    pub checked: bool,
-}
-
 /// The submenu's entries, one per queue in sidebar order.
 #[must_use]
-pub fn items(queues: &[Queue]) -> Vec<QueueItem> {
+pub fn items(queues: &[Queue]) -> Vec<Choice> {
     queues
         .iter()
-        .map(|queue| QueueItem {
+        .map(|queue| Choice {
             id: format!("{ID_PREFIX}{}", queue.id.0),
             label: queue.settings.name.clone(),
             checked: !queue.status.paused,

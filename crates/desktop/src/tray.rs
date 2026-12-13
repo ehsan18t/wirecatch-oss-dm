@@ -4,19 +4,17 @@
 
 use gpui_kit::{App, Entity, Global};
 use tokio::sync::mpsc::error::SendError;
-use tray_icon::menu::{
-    CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
-};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use wirecatch_core::Manager;
 use wirecatch_download_list::Group;
 use wirecatch_protocol::wire::{ErrorCode, ProtocolError};
 use wirecatch_shell::activity::tooltip;
 use wirecatch_shell::api;
-use wirecatch_shell::tray::{Shell, TrayAction, perform, problem_tooltip, still_starting};
-use wirecatch_shell::tray_proxy::{self, ProxyItem};
-use wirecatch_shell::tray_queues::{self, QueueItem};
-use wirecatch_shell::tray_speed::{self, SpeedItem};
+use wirecatch_shell::tray::{Choice, Shell, TrayAction, perform, problem_tooltip, still_starting};
+use wirecatch_shell::tray_proxy;
+use wirecatch_shell::tray_queues;
+use wirecatch_shell::tray_speed;
 
 use crate::backend::Backend;
 use crate::library::{Asked, Library, Loaded, Revisions};
@@ -39,9 +37,9 @@ struct Tray {
 /// The menu's submenus, empty until the manager has opened.
 #[derive(Default, PartialEq, Eq)]
 struct Choices {
-    queues: Vec<QueueItem>,
-    speeds: Vec<SpeedItem>,
-    proxies: Vec<ProxyItem>,
+    queues: Vec<Choice>,
+    speeds: Vec<Choice>,
+    proxies: Vec<Choice>,
 }
 
 impl Global for Tray {}
@@ -143,56 +141,84 @@ fn menu_text(name: &str) -> String {
     name.replace('&', "&&")
 }
 
-/// The tray's menu, with `choices` in its submenus.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Queues,
+    Speed,
+    Proxy,
+}
+
+impl Section {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Queues => "Queues",
+            Self::Speed => "Speed limit",
+            Self::Proxy => "Proxy",
+        }
+    }
+
+    fn items(self, choices: &Choices) -> &[Choice] {
+        match self {
+            Self::Queues => &choices.queues,
+            Self::Speed => &choices.speeds,
+            Self::Proxy => &choices.proxies,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Entry {
+    Action(TrayAction),
+    Submenu(Section),
+}
+
+impl Entry {
+    const ALL: [Self; 9] = [
+        Self::Action(TrayAction::Open),
+        Self::Action(TrayAction::NewDownload),
+        Self::Action(TrayAction::OpenFolder),
+        Self::Action(TrayAction::PauseAll),
+        Self::Action(TrayAction::ResumeAll),
+        Self::Submenu(Section::Queues),
+        Self::Submenu(Section::Speed),
+        Self::Submenu(Section::Proxy),
+        Self::Action(TrayAction::Quit),
+    ];
+
+    fn starts_group(self) -> bool {
+        matches!(
+            self,
+            Self::Action(TrayAction::PauseAll | TrayAction::Quit) | Self::Submenu(Section::Speed)
+        )
+    }
+}
+
+/// The system menu, also kept attached on Windows as a fallback.
 fn menu(choices: &Choices) -> tray_icon::menu::Result<Menu> {
-    let item = |a: TrayAction| MenuItem::with_id(a.id(), a.label(), true, None);
-    let checks = |items: Vec<(&str, &str, bool)>| -> Vec<CheckMenuItem> {
-        items
-            .into_iter()
-            .map(|(id, label, checked)| {
-                CheckMenuItem::with_id(id, menu_text(label), true, checked, None)
-            })
-            .collect()
-    };
-    let submenu = |title: &str, items: &[CheckMenuItem]| {
-        let items: Vec<&dyn IsMenuItem> = items.iter().map(|c| c as &dyn IsMenuItem).collect();
-        Submenu::with_items(title, !items.is_empty(), &items)
-    };
-    let queues = checks(
-        choices
-            .queues
-            .iter()
-            .map(|q| (q.id.as_str(), q.label.as_str(), q.checked))
-            .collect(),
-    );
-    let speeds = checks(
-        choices
-            .speeds
-            .iter()
-            .map(|s| (s.id.as_str(), s.label.as_str(), s.checked))
-            .collect(),
-    );
-    let proxies = checks(
-        choices
-            .proxies
-            .iter()
-            .map(|p| (p.id.as_str(), p.label.as_str(), p.checked))
-            .collect(),
-    );
-    Menu::with_items(&[
-        &item(TrayAction::Open),
-        &item(TrayAction::NewDownload),
-        &item(TrayAction::OpenFolder),
-        &PredefinedMenuItem::separator(),
-        &item(TrayAction::PauseAll),
-        &item(TrayAction::ResumeAll),
-        &submenu("Queues", &queues)?,
-        &PredefinedMenuItem::separator(),
-        &submenu("Speed limit", &speeds)?,
-        &submenu("Proxy", &proxies)?,
-        &PredefinedMenuItem::separator(),
-        &item(TrayAction::Quit),
-    ])
+    let menu = Menu::new();
+    for entry in Entry::ALL {
+        if entry.starts_group() {
+            menu.append(&PredefinedMenuItem::separator())?;
+        }
+        match entry {
+            Entry::Action(a) => menu.append(&MenuItem::with_id(a.id(), a.label(), true, None))?,
+            Entry::Submenu(section) => {
+                let items = section.items(choices);
+                let submenu = Submenu::new(section.label(), !items.is_empty());
+                for item in items {
+                    submenu.append(&CheckMenuItem::with_id(
+                        item.id.as_str(),
+                        menu_text(&item.label),
+                        true,
+                        item.checked,
+                        None,
+                    ))?;
+                }
+                menu.append(&submenu)?;
+            }
+        }
+    }
+    Ok(menu)
 }
 
 /// Shows the library's speed, or why it could not open, and its queues, speed limit and proxies.
