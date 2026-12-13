@@ -399,27 +399,18 @@ fn kbps_choices(format: OutputFormat) -> Vec<OptionChoice> {
 
 fn media_group(settings: &AppSettings) -> OptionGroup {
     let media = &settings.media;
-    let quality_label = quality_choices(media.quality)
-        .into_iter()
-        .find(|c| c.value == quality_value(media.quality))
-        .map(|c| c.label);
-    let summary = [
-        quality_label,
-        Some(format_label(media.video.format).to_owned()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ");
-    let mut options = video_rows(settings);
-    options.extend(subtitle_rows(&media.video));
-    options.extend(audio_rows(&media.audio));
-    group("media", Some("Video and audio"), Some(summary), options)
-}
+    let quality = quality_value(media.quality);
+    let choices = quality_choices(media.quality);
+    let format = format_label(if media.quality == VideoQuality::AudioOnly {
+        media.audio.format
+    } else {
+        media.video.format
+    });
+    let summary = choices
+        .iter()
+        .find(|c| c.value == quality)
+        .map_or_else(|| format.to_owned(), |c| format!("{} · {format}", c.label));
 
-/// The button over videos, the shortcut, the resolution and the video format.
-fn video_rows(settings: &AppSettings) -> Vec<OptionSpec> {
-    let media = &settings.media;
     let mut options = vec![
         toggle(
             ids::MEDIA_BUTTON,
@@ -432,8 +423,8 @@ fn video_rows(settings: &AppSettings) -> Vec<OptionSpec> {
             ids::QUALITY,
             "Resolution",
             "Used for videos that download without asking, and preselected in the quality window.",
-            quality_value(media.quality),
-            quality_choices(media.quality),
+            quality,
+            choices,
         ),
     ];
     if matches!(media.quality, VideoQuality::Height(_)) {
@@ -456,7 +447,9 @@ fn video_rows(settings: &AppSettings) -> Vec<OptionSpec> {
         json!(media.video.format),
         format_choices(OutputFormat::saves_video),
     ));
-    options
+    options.extend(subtitle_rows(&media.video));
+    options.extend(audio_rows(&media.audio));
+    group("media", Some("Video and audio"), Some(summary), options)
 }
 
 /// How a video keeps its subtitles, which languages, and its chapters.
