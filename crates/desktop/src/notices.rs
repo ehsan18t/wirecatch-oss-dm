@@ -127,8 +127,8 @@ async fn watch(manager: Manager, tellers: Arc<Tellers>) {
                         UiEvent::SettingsChanged(new) => settings = *new,
                         UiEvent::QueuesChanged(queues) => teller.queues(&queues),
                         UiEvent::QueueFinished(report) => {
-                            if let Some(now) = teller.queue_finished(&report) {
-                                tell(&manager, &tellers, &settings, &now);
+                            if let Some(now) = teller.queue_finished(report) {
+                                tell(&manager, &tellers, &settings, now);
                             }
                         }
                         UiEvent::Captured(row) if teller::told_as_started(&row) => {
@@ -160,7 +160,7 @@ async fn watch(manager: Manager, tellers: Arc<Tellers>) {
             () = due(teller.due()) => {
                 let now = Instant::now();
                 for due in teller.take_due(now) {
-                    tell(&manager, &tellers, &settings, &due);
+                    tell(&manager, &tellers, &settings, due);
                 }
                 if let Some(rows) = teller.take_added(now) {
                     tell_started(&manager, &tellers, &settings, &rows);
@@ -187,12 +187,12 @@ async fn due(at: Option<Instant>) {
 }
 
 /// Tells `now` the way `settings` say.
-fn tell(manager: &Manager, tellers: &Arc<Tellers>, settings: &AppSettings, now: &Tell) {
+fn tell(manager: &Manager, tellers: &Arc<Tellers>, settings: &AppSettings, now: Tell) {
     match now.telling(settings) {
         Telling::Nothing => {}
         Telling::System(notification) => show(tellers, settings, notification),
         Telling::Window => {
-            if tellers.to_app.send(ToApp::Finished(now.clone())).is_err() {
+            if tellers.to_app.send(ToApp::Finished(now)).is_err() {
                 tracing::debug!("downloads ended while the app was closing");
             }
         }

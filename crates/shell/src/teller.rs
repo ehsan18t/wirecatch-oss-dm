@@ -161,8 +161,8 @@ impl Teller {
 
     /// A queue is done: told now when it tells once it is done.
     #[must_use]
-    pub fn queue_finished(&self, report: &QueueReport) -> Option<Tell> {
-        (!self.tells_each(report.queue)).then(|| Tell::Queue(report.clone()))
+    pub fn queue_finished(&self, report: QueueReport) -> Option<Tell> {
+        (!self.tells_each(report.queue)).then_some(Tell::Queue(report))
     }
 
     /// A browser download started without a window `now`: the downloads to tell as added now, or
@@ -530,8 +530,11 @@ mod tests {
             completed: vec![row(1, "downloads", Completed)],
             failed: Vec::new(),
         };
-        assert!(teller.queue_finished(&report(WHEN_DONE)).is_some());
-        assert!(teller.queue_finished(&report(QueueId(8))).is_none());
+        assert_eq!(
+            teller.queue_finished(report(WHEN_DONE)),
+            Some(Tell::Queue(report(WHEN_DONE)))
+        );
+        assert!(teller.queue_finished(report(QueueId(8))).is_none());
     }
 
     fn told_under(notify: NotifyOnFinish, tell: &Tell) -> Telling {

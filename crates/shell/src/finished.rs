@@ -22,7 +22,7 @@ impl FinishedBook {
             return false;
         }
         self.update_rows(|listed| !ended.iter().any(|e| e.id == listed.id));
-        let newest_first = ended.iter().rev().cloned();
+        let newest_first = ended.iter().rev().take(MAX_FINISHED_LISTED).cloned();
         match self.list.groups.first_mut() {
             Some(top) if queue.is_none() && top.queue.is_none() => {
                 let mut downloads: Vec<_> = newest_first.collect();
@@ -35,7 +35,7 @@ impl FinishedBook {
                     0,
                     FinishedGroup {
                         queue,
-                        downloads: newest_first.take(MAX_FINISHED_LISTED).collect(),
+                        downloads: newest_first.collect(),
                     },
                 );
                 self.list.groups.truncate(MAX_FINISHED_GROUPS);
