@@ -293,7 +293,7 @@ mod tests {
 
     use tokio::io::{AsyncReadExt, DuplexStream};
     use wirecatch_protocol::wire::{Call, Event, Reply};
-    use wirecatch_test_support::{PATIENCE, QUIET};
+    use wirecatch_test_support::PATIENCE;
 
     fn request(id: u64) -> RawFrame {
         RawFrame::encode(&Message::Request {
@@ -420,8 +420,13 @@ mod tests {
         for id in 1..=3 {
             h.to_relay.send(request(id)).await.unwrap();
         }
-        // Time for the requests to queue up behind the connection still being made.
-        tokio::time::sleep(QUIET).await;
+        // All slots are free only once the relay has taken every request.
+        let slots =
+            tokio::time::timeout(PATIENCE, h.to_relay.reserve_many(h.to_relay.max_capacity()))
+                .await
+                .expect("the relay takes the requests before the app connects")
+                .unwrap();
+        drop(slots);
         release.send(()).unwrap();
         for id in 1..=3 {
             assert_eq!(read_frame(&mut app).await, request(id));
