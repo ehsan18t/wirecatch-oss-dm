@@ -21,7 +21,7 @@ use gpui_kit::{
 use wirecatch_core::can_move_to_queue;
 use wirecatch_protocol::app::{DownloadStatus, DownloadSummary, FixAction};
 use wirecatch_protocol::{DownloadId, QueueId, UnixMillis};
-use wirecatch_records::activity::{Event as ActivityEvent, Happened};
+use wirecatch_records::activity::{EVENTS_KEPT, Event as ActivityEvent, Happened};
 use wirecatch_shell::api;
 
 use super::applies::RowAction;
@@ -522,15 +522,20 @@ fn activity(row: &DownloadSummary, happened: &[Happened], cx: &App) -> impl Into
 
 /// The activity's lines in time order, from its adding to its finish.
 fn activity_lines(row: &DownloadSummary, happened: &[Happened]) -> Vec<(UnixMillis, String)> {
-    // The host it was added from is the one before its first new link.
-    let first_host = happened
-        .iter()
-        .find_map(|h| match &h.event {
-            ActivityEvent::LinkChanged { from, .. } => Some(from.as_str()),
-            _ => None,
-        })
-        .unwrap_or_else(|| text::host(&row.url));
-    let mut lines = vec![(row.added_at, format!("Added from {first_host}"))];
+    // A full history may have dropped an earlier link change.
+    let added = if happened.len() >= EVENTS_KEPT {
+        "Added".to_owned()
+    } else {
+        let first_host = happened
+            .iter()
+            .find_map(|h| match &h.event {
+                ActivityEvent::LinkChanged { from, .. } => Some(from.as_str()),
+                _ => None,
+            })
+            .unwrap_or_else(|| text::host(&row.url));
+        format!("Added from {first_host}")
+    };
+    let mut lines = vec![(row.added_at, added)];
     lines.extend(happened.iter().map(|h| (h.at, said(&h.event))));
     if let Some(finished) = row.completed_at {
         lines.push((finished, "Finished".to_owned()));
@@ -777,5 +782,32 @@ mod tests {
                 "Finished"
             ]
         );
+    }
+
+    #[test]
+    fn a_full_history_does_not_guess_the_host_the_download_was_added_from() {
+        let row = DownloadSummary {
+            url: "https://files.example.org/a.bin".into(),
+            added_at: UnixMillis(1),
+            ..wirecatch_test_support::downloads::download(1)
+        };
+        let mut activity = wirecatch_records::activity::Activity::default();
+        activity.record(
+            UnixMillis(2),
+            ActivityEvent::LinkChanged {
+                from: "example.com".into(),
+                to: "files.example.org".into(),
+            },
+        );
+        for i in 0..i64::try_from(EVENTS_KEPT).unwrap() {
+            let event = if i % 2 == 0 {
+                ActivityEvent::Paused
+            } else {
+                ActivityEvent::Resumed
+            };
+            activity.record(UnixMillis(3 + i), event);
+        }
+        let lines = activity_lines(&row, activity.events());
+        assert_eq!(lines[0], (row.added_at, "Added".to_owned()));
     }
 }
