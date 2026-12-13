@@ -102,7 +102,13 @@ fn product(library: &Entity<Library>) -> SettingGroup {
                         .cloned();
                     h_flex()
                         .gap_2()
-                        .child(value(addon_versions(addon.as_ref()), cx))
+                        .child(
+                            value(addon_versions(addon.as_ref()), cx).children(
+                                addon
+                                    .as_ref()
+                                    .and_then(|a| super::addon::install_hint(a, cx)),
+                            ),
+                        )
                         .children(addon.as_ref().and_then(super::addon::main_button))
                 }),
             )
