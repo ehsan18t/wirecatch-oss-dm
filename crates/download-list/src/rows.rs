@@ -40,6 +40,7 @@ static EMPTY: Tally = Tally {
 };
 
 /// What one row adds to a tally beyond its counts.
+#[derive(Default)]
 struct Share {
     speed: u64,
     size: u64,
@@ -77,31 +78,41 @@ impl Tally {
     }
 
     fn add(&mut self, row: &DownloadSummary) {
-        let share = Share::of(row);
         let group = Group::of(row.status);
         self.count += 1;
         self.groups[group.place()] += 1;
-        self.speed += share.speed;
-        self.size += share.size;
-        self.done += share.done;
-        self.unsized_rows += share.unsized_rows;
-        self.joining += share.joining;
+        self.change_share(&Share::default(), &Share::of(row));
         if group == Group::Downloading {
             self.running.insert(row.id);
         }
     }
 
-    /// Takes back exactly what [`Self::add`] added for `row`.
     fn take(&mut self, row: &DownloadSummary) {
-        let share = Share::of(row);
+        let group = Group::of(row.status);
         self.count -= 1;
-        self.groups[Group::of(row.status).place()] -= 1;
-        self.speed -= share.speed;
-        self.size -= share.size;
-        self.done -= share.done;
-        self.unsized_rows -= share.unsized_rows;
-        self.joining -= share.joining;
-        self.running.remove(&row.id);
+        self.groups[group.place()] -= 1;
+        self.change_share(&Share::of(row), &Share::default());
+        if group == Group::Downloading {
+            self.running.remove(&row.id);
+        }
+    }
+
+    fn update(&mut self, old: &DownloadSummary, row: &DownloadSummary) {
+        if Group::of(old.status) == Group::of(row.status) {
+            // Removing and reinserting the same running id can allocate on every tick.
+            self.change_share(&Share::of(old), &Share::of(row));
+        } else {
+            self.take(old);
+            self.add(row);
+        }
+    }
+
+    fn change_share(&mut self, old: &Share, new: &Share) {
+        self.speed = self.speed - old.speed + new.speed;
+        self.size = self.size - old.size + new.size;
+        self.done = self.done - old.done + new.done;
+        self.unsized_rows = self.unsized_rows - old.unsized_rows + new.unsized_rows;
+        self.joining = self.joining - old.joining + new.joining;
     }
 }
 
@@ -147,8 +158,9 @@ impl Rows {
             let misplaced = self.list.last().is_some_and(|last| last.queue != row.queue);
             let place = self.list.len();
             self.places.insert(row.id, place);
+            self.all.add(&row);
+            self.queues.entry(row.queue).or_default().add(&row);
             self.list.push(row);
-            self.count_in(place);
             self.revision += 1;
             return misplaced;
         };
@@ -160,10 +172,15 @@ impl Rows {
         if known.path != row.path || (known.done == 0) != (row.done == 0) {
             self.folder_revision += 1;
         }
-        let queue = row.queue;
-        self.count_out(&known, Some(queue));
-        self.count_in(place);
-        known.queue != queue
+        self.all.update(&known, row);
+        let queue = self.queues.entry(row.queue).or_default();
+        if known.queue == row.queue {
+            queue.update(&known, row);
+            return false;
+        }
+        queue.add(row);
+        self.leave_queue(&known);
+        true
     }
 
     /// Puts the rows in the manager's order `ids`; rows it does not name yet stay after them.
@@ -186,7 +203,8 @@ impl Rows {
             .partition(|row| !gone.contains(&row.id));
         self.list = kept;
         for row in &removed {
-            self.count_out(row, None);
+            self.all.take(row);
+            self.leave_queue(row);
         }
         self.index();
         self.revision += 1;
@@ -249,18 +267,10 @@ impl Rows {
             .collect();
     }
 
-    fn count_in(&mut self, place: usize) {
-        let row = &self.list[place];
-        self.all.add(row);
-        self.queues.entry(row.queue).or_default().add(row);
-    }
-
-    fn count_out(&mut self, row: &DownloadSummary, replacement_queue: Option<QueueId>) {
-        self.all.take(row);
+    fn leave_queue(&mut self, row: &DownloadSummary) {
         if let Some(tally) = self.queues.get_mut(&row.queue) {
             tally.take(row);
-            // Keep a single row's tally and its running set allocated between ticks.
-            if tally.count == 0 && replacement_queue != Some(row.queue) {
+            if tally.count == 0 {
                 self.queues.remove(&row.queue);
             }
         }
@@ -338,6 +348,10 @@ mod tests {
         rows.put(row(1, 1, Downloading, 900));
         assert_in_step(&rows);
         assert_eq!(rows.tally().speed, 900);
+        rows.put(row(1, 2, Processing, 0));
+        assert_in_step(&rows);
+        rows.put(row(1, 2, Downloading, 900));
+        assert_in_step(&rows);
         rows.put(row(2, 2, Processing, 0));
         assert_in_step(&rows);
         assert_eq!(rows.tally().joining, 1);
@@ -355,7 +369,7 @@ mod tests {
         rows.remove(&[DownloadId(4), DownloadId(2)]);
         assert_in_step(&rows);
         assert_eq!(*rows.tally_of(QueueId(3)), Tally::default());
-        rows.put(row(1, 1, Paused, 0));
+        rows.put(row(1, 2, Paused, 0));
         assert_in_step(&rows);
         assert!(rows.tally().running.is_empty());
     }
