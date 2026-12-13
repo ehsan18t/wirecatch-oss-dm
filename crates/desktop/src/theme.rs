@@ -116,6 +116,7 @@ pub fn apply(setting: ThemeSetting, accent: Accent, cx: &mut App) {
     apply_scheme(accent, dark, cx);
     wirecatch_shell::appearance::set_menu_scheme(dark);
     let (tone, on_tone) = accent_colors(accent, dark);
+    let border = selection_border(accent, tone);
     let danger_fill: Hsla = rgb(if dark {
         DANGER_FILL_DARK
     } else {
@@ -150,10 +151,10 @@ pub fn apply(setting: ThemeSetting, accent: Accent, cx: &mut App) {
         theme.drop_target = tone.opacity(0.16);
         theme.selection = tone.opacity(0.32);
         theme.list_active = tone.opacity(SELECTED_ROW_TINT);
-        theme.list_active_border = tone.opacity(0.6);
+        theme.list_active_border = border;
         theme.list_highlight_foreground = tone;
         theme.table_active = tone.opacity(SELECTED_ROW_TINT);
-        theme.table_active_border = tone.opacity(0.6);
+        theme.table_active_border = border;
         theme.sidebar_accent = tone.opacity(SIDEBAR_CURRENT_TINT);
         theme.sidebar_accent_foreground = tone;
         theme.sidebar_primary = tone;
@@ -167,6 +168,15 @@ const LIGHTNESS_STEP: f32 = 0.005;
 const SELECTED_ROW_TINT: f32 = 0.14;
 /// How strongly the accent tints the current item in the sidebar.
 const SIDEBAR_CURRENT_TINT: f32 = 0.12;
+
+/// Keep the selection stripe distinct from both the tinted row and its neighbour.
+fn selection_border(accent: Accent, tone: Hsla) -> Hsla {
+    tone.opacity(if accent == Accent::GraphiteEmber {
+        0.7
+    } else {
+        0.6
+    })
+}
 
 /// The accent in this scheme and the text that goes on it, each pair at 4.5:1 contrast or more.
 /// The system accent takes the hue and saturation of the colour chosen in Windows, at Wirecatch's
@@ -366,6 +376,12 @@ mod tests {
                 let (tone, label) = fixed_colors(Accent::GraphiteEmber, dark);
                 assert!(contrast(tone, label) >= MIN_CONTRAST);
                 let selected = theme.list.blend(tone.opacity(SELECTED_ROW_TINT));
+                let stripe = selection_border(Accent::GraphiteEmber, tone);
+                for behind in [theme.list, selected] {
+                    let edge = behind.blend(stripe);
+                    assert!(contrast(edge, selected) >= 3.);
+                    assert!(contrast(edge, theme.list) >= 3.);
+                }
                 for ink in [
                     tone,
                     theme.muted_foreground,
