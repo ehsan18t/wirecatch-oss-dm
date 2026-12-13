@@ -127,6 +127,11 @@
     --wc-accent-dark: #59cf94;
   }
 
+  [data-accent='graphite_ember'] {
+    --wc-accent-light: #292b33;
+    --wc-accent-dark: #ff8d69;
+  }
+
   /* The system accent arrives as one colour; each scheme keeps its hue and chroma and moves its lightness into the range the named accents use, so text on it stays readable. Without relative colours it is used as it is. */
   [data-accent='system'] {
     --wc-accent-light: var(--accent-system, #0a6b70);

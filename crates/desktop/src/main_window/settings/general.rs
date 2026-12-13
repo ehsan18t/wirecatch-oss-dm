@@ -444,7 +444,7 @@ fn log_folder() -> Option<std::path::PathBuf> {
 /// One round swatch per accent, the chosen one ticked. Teal and indigo, too close to others,
 /// and the system's, not read yet, show only while chosen (D85.9).
 fn accent_swatches(library: &Entity<Library>, cx: &App) -> impl IntoElement + use<> {
-    let chosen = current(library, cx, |s| s.accent, Accent::default());
+    let chosen = current(library, cx, |s| s.accent, wirecatch_settings::FRESH_ACCENT);
     let dark = cx.theme().mode.is_dark();
     let system = wirecatch_shell::appearance::system_accent().is_some();
     h_flex().gap_2().children(
@@ -506,5 +506,6 @@ fn accent_name(accent: Accent) -> &'static str {
         Accent::Indigo => "Indigo",
         Accent::Amber => "Amber",
         Accent::System => "Match the system",
+        Accent::GraphiteEmber => "Graphite & Ember",
     }
 }

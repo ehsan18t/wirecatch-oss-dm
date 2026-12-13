@@ -14,6 +14,8 @@ use crate::library::{Library, SettingsChanged};
 const THEMES: &str = include_str!("../assets/theme.json");
 const LIGHT: &str = "Wirecatch Light";
 const DARK: &str = "Wirecatch Dark";
+const GRAPHITE: &str = "Graphite";
+const EMBER: &str = "Ember";
 
 /// Text on a filled accent: white on the light scheme's deep tones, near black on the dark
 /// scheme's bright ones.
@@ -36,23 +38,38 @@ fn preferred_font(cx: &App) -> Option<SharedString> {
         .then(|| PREFERRED_FONT.into())
 }
 
-/// Registers the two schemes. Call once, after `gpui_kit::init`. Should `assets/theme.json` not
+/// Registers the schemes. Call once, after `gpui_kit::init`. Should `assets/theme.json` not
 /// parse (its test catches that first), the windows keep gpui-kit's own colours.
 pub fn init(cx: &mut App) {
     let registry = ThemeRegistry::global_mut(cx);
     if let Err(e) = registry.load_themes_from_str(THEMES) {
         tracing::error!("could not read the colours: {e}");
-        return;
     }
-    let (Some(light), Some(dark)) = (registry.themes().get(LIGHT), registry.themes().get(DARK))
-    else {
-        return;
+}
+
+fn apply_scheme(accent: Accent, dark: bool, cx: &mut App) {
+    let (day, night) = if accent == Accent::GraphiteEmber {
+        (GRAPHITE, EMBER)
+    } else {
+        (LIGHT, DARK)
     };
-    let (light, dark) = (Rc::clone(light), Rc::clone(dark));
-    Theme::update(cx, |theme| {
-        theme.light_theme = light;
-        theme.dark_theme = dark;
-    });
+    let themes = ThemeRegistry::global(cx).themes();
+    if let (Some(day), Some(night)) = (themes.get(day), themes.get(night)) {
+        let (day, night) = (Rc::clone(day), Rc::clone(night));
+        // change reloads the chosen scheme even when the mode stays the same.
+        let theme = Theme::global_mut(cx);
+        theme.light_theme = day;
+        theme.dark_theme = night;
+    }
+    Theme::change(
+        if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        None,
+        cx,
+    );
 }
 
 /// The scheme and accent last applied, applied again when the system's scheme changes.
@@ -96,15 +113,7 @@ pub fn apply(setting: ThemeSetting, accent: Accent, cx: &mut App) {
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         ),
     };
-    Theme::change(
-        if dark {
-            ThemeMode::Dark
-        } else {
-            ThemeMode::Light
-        },
-        None,
-        cx,
-    );
+    apply_scheme(accent, dark, cx);
     wirecatch_shell::appearance::set_menu_scheme(dark);
     let (tone, on_tone) = accent_colors(accent, dark);
     let danger_fill: Hsla = rgb(if dark {
@@ -221,6 +230,7 @@ fn contrast(a: Hsla, b: Hsla) -> f32 {
 /// The accents Wirecatch has, the system's shown as cyan.
 fn fixed_colors(accent: Accent, dark: bool) -> (Hsla, Hsla) {
     let (light_tone, dark_tone) = match accent {
+        Accent::GraphiteEmber => (0x0029_2b33, 0x00ff_8d69),
         Accent::Cyan | Accent::System => (0x000b_7a6c, 0x004e_c9b0),
         Accent::Blue => (0x0035_71ba, 0x0092_c1fd),
         Accent::Indigo => (0x0065_68bd, 0x00b1_b7fd),
@@ -341,11 +351,47 @@ mod tests {
         }
     }
 
+    #[gpui_kit::test]
+    fn changing_accents_switches_surfaces_without_changing_mode(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::component::init(cx);
+            init(cx);
+            for dark in [false, true] {
+                apply_scheme(Accent::Cyan, dark, cx);
+                let classic = Theme::global(cx).background;
+                apply_scheme(Accent::GraphiteEmber, dark, cx);
+                let theme = Theme::global(cx);
+                assert_eq!(theme.is_dark(), dark);
+                assert_ne!(theme.background, classic);
+                let (tone, label) = fixed_colors(Accent::GraphiteEmber, dark);
+                assert!(contrast(tone, label) >= MIN_CONTRAST);
+                let selected = theme.list.blend(tone.opacity(SELECTED_ROW_TINT));
+                for ink in [
+                    tone,
+                    theme.muted_foreground,
+                    theme.warning,
+                    theme.danger,
+                    theme.success,
+                    theme.info,
+                ] {
+                    assert!(
+                        contrast(ink, selected) >= MIN_CONTRAST,
+                        "{ink:?} on {selected:?}"
+                    );
+                }
+                apply_scheme(Accent::Cyan, dark, cx);
+                assert_eq!(Theme::global(cx).background, classic);
+            }
+        });
+    }
+
     #[test]
-    fn both_schemes_parse() {
+    fn both_pairs_of_schemes_parse() {
         let mut registry = ThemeRegistry::default();
         registry.load_themes_from_str(THEMES).unwrap();
         assert!(registry.themes().contains_key(LIGHT));
         assert!(registry.themes().contains_key(DARK));
+        assert!(registry.themes().contains_key(GRAPHITE));
+        assert!(registry.themes().contains_key(EMBER));
     }
 }

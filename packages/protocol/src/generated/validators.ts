@@ -78,7 +78,8 @@ export function isAccent(value: unknown): value is Accent {
     value === 'teal' ||
     value === 'indigo' ||
     value === 'amber' ||
-    value === 'system'
+    value === 'system' ||
+    value === 'graphite_ember'
   );
 }
 

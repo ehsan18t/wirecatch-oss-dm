@@ -48,6 +48,9 @@ pub const MAX_CATEGORY_RULES: usize = 64;
 const MAX_FILE_TYPE_CHARS: usize = 32;
 const MAX_FOLDER_CHARS: usize = 1024;
 
+/// New profiles use Graphite & Ember. Missing or unknown saved accents still mean Mint.
+pub const FRESH_ACCENT: Accent = Accent::GraphiteEmber;
+
 /// Settings for a fresh install: everything works without setup (D3).
 #[must_use]
 pub fn default_settings() -> AppSettings {
@@ -110,7 +113,7 @@ pub fn default_settings() -> AppSettings {
         // The extension judges downloads by the same defaults until it first hears from the app.
         extension: ExtensionSettings::default(),
         theme: Theme::System,
-        accent: Accent::Cyan,
+        accent: FRESH_ACCENT,
         clock: ClockFormat::TwelveHour,
         list_lines: ListLines::default(),
         start_with_system: false,
@@ -776,13 +779,12 @@ mod tests {
         assert_eq!(default_queue().id, DEFAULT_QUEUE_ID);
     }
 
-    /// D36: a fresh profile follows the system's light or dark, with Wirecatch's cyan.
     #[test]
-    fn a_fresh_install_follows_the_system_theme_with_the_cyan_accent() {
+    fn a_fresh_install_follows_the_system_theme_with_graphite_and_ember() {
         let settings = default_settings();
         assert_eq!(
             (settings.theme, settings.accent),
-            (Theme::System, Accent::Cyan)
+            (Theme::System, Accent::GraphiteEmber)
         );
     }
 
