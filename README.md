@@ -172,6 +172,8 @@ Download the latest release from the [Releases page](https://github.com/ehsan18t
 - **Windows** (x64, ARM64): `.exe`
 - **Linux** (x64, ARM64): `.deb`, `.rpm`, or `.AppImage`
 
+The optional Media add-on uses x64 programs. On Linux ARM64, you may need emulation to run them.
+
 To build Wirecatch from source and load the browser extension, see [CONTRIBUTING.md](CONTRIBUTING.md). For releases, see [building desktop installers](crates/desktop/PACKAGING.md) and [publishing the extension](extension/PUBLISHING.md).
 
 ## Contributing
