@@ -1990,3 +1990,11 @@ Decided on 2026-12-13. This amends D36.5, D36.10 and D99.4.
 
 1. A new profile follows the system theme. Its accent is Graphite & Ember: graphite on paper in light mode and ember on charcoal in dark mode. Choose it in Settings > General > Accent colour. Other accents keep their original surfaces and colours.
 2. The saved value is `graphite_ember`. An existing profile keeps its choice, including Mint (`cyan`) or Match the system. Older settings with no accent and settings with an unknown one still use Mint. The swatches follow D85.9.
+
+### D299. Slipway, with a separate drawing at small sizes
+
+Decided on 2026-12-13. This replaces D108.
+
+1. An ember download arrow enters an off-white file outline on a charcoal tile. The tile stays behind the outline in every theme. Changing the accent still changes controls, not the mark.
+2. The popup and the icon generator read the two drawings in `packages/ui/src/mark.json`. At 16 px and below the wider file outline and adjusted arrow keep the opening clear. The desktop title bar uses this small drawing and About uses the regular one. The `icon` gate checks both generated SVGs.
+3. After changing the mark, run `node extension/scripts/make-icons.mjs` to regenerate the SVGs and desktop and toolbar icons. Then run `node scripts/package/wizard-assets.mjs` for the Windows installer's pictures.

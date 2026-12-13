@@ -1,5 +1,4 @@
 <script lang="ts">
-  // Wirecatch's mark: a "W" whose two points land on a bar, in the accent (D108). The desktop app and the icons draw it from the same mark.json. Decoration beside the product's name, so it is hidden from screen readers.
   import { cn } from '../lib/cn';
   import mark from '../mark.json';
   import { ICON_SIZES, type IconSize } from '../primitives/icon';
@@ -10,22 +9,25 @@
   }
 
   let { size = 'md', class: className }: Props = $props();
+  const drawing = $derived(
+    size === 'xs' || size === 'sm' || size === 'md' ? mark.small : mark.regular,
+  );
 </script>
 
 <svg
-  class={cn('shrink-0 text-accent', ICON_SIZES[size], className)}
-  viewBox={mark.viewBox.join(' ')}
+  class={cn('shrink-0', ICON_SIZES[size], className)}
+  viewBox="0 0 {mark.size} {mark.size}"
   aria-hidden="true"
   focusable="false"
 >
-  {#each mark.strokes as stroke, index (index)}
-    <polyline
-      points={stroke.points.map((point) => point.join(',')).join(' ')}
-      fill="none"
-      stroke="currentColor"
-      stroke-width={stroke.width}
-      stroke-linecap="round"
-      stroke-linejoin="round"
-    />
-  {/each}
+  <rect width={mark.size} height={mark.size} rx={mark.radius} fill={mark.tile} />
+  <path
+    d={drawing.file}
+    stroke={mark.paper}
+    fill="none"
+    stroke-width={drawing.width}
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path d={drawing.arrow} fill={mark.ember} />
 </svg>

@@ -5,33 +5,23 @@ import { test } from 'node:test';
 import { iconProblem } from './icon.mjs';
 import { ROOT } from './process.mjs';
 
-const MARK = {
-  strokes: [
-    {
-      points: [
-        [1, 2],
-        [3, 4],
-      ],
-      width: 5,
-    },
-  ],
-};
-const icon = (points, width) =>
-  `<svg><polyline points="${points}" stroke="#fff" stroke-width="${String(width)}"/></svg>`;
+const icons = join(ROOT, 'crates/desktop/assets/icons');
+const regular = readFileSync(join(icons, 'icon.svg'), 'utf8');
+const small = readFileSync(join(icons, 'icon-16.svg'), 'utf8');
 
-test("the repository's icon draws the mark", () => {
-  assert.equal(
-    iconProblem(
-      readFileSync(join(ROOT, 'crates/desktop/assets/icons/icon.svg'), 'utf8'),
-      JSON.parse(readFileSync(join(ROOT, 'packages/ui/src/mark.json'), 'utf8')),
-    ),
-    null,
-  );
+test('both desktop icons match the shared drawings and cannot be swapped', () => {
+  assert.equal(iconProblem('icon.svg', regular), null);
+  assert.equal(iconProblem('icon-16.svg', small), null);
+  assert.match(iconProblem('icon-16.svg', regular), /icon-16\.svg differs/);
+  assert.match(iconProblem('icon.svg', small), /icon\.svg differs/);
 });
 
-test('an icon drawing other strokes is reported', () => {
-  assert.equal(iconProblem(icon('1,2 3,4', 5), MARK), null);
-  assert.match(iconProblem(icon('1,2 3,9', 5), MARK), /icon\.svg draws/);
-  assert.match(iconProblem(icon('1,2 3,4', 6), MARK), /icon\.svg draws/);
-  assert.match(iconProblem('<svg></svg>', MARK), /icon\.svg draws/);
+test('a changed outline, arrow or tile is reported', () => {
+  for (const changed of [
+    regular.replace(/stroke-width="[^"]+"/, 'stroke-width="0"'),
+    regular.replace(/d="M[^"]+Z"/, 'd="M0 0Z"'),
+    regular.replace(/fill="#[^"]+"/, 'fill="none"'),
+  ]) {
+    assert.match(iconProblem('icon.svg', changed), /icon\.svg differs/);
+  }
 });
