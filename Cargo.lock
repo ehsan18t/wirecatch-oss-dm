@@ -10599,7 +10599,6 @@ dependencies = [
  "jiff 1.0.3",
  "png",
  "regex",
- "serde",
  "serde_json",
  "tokio",
  "tracing",
