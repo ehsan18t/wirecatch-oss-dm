@@ -14,6 +14,8 @@ use crate::library::{Library, SettingsChanged};
 const THEMES: &str = include_str!("../assets/theme.json");
 const LIGHT: &str = "Wirecatch Light";
 const DARK: &str = "Wirecatch Dark";
+const GRAPHITE: &str = "Graphite";
+const EMBER: &str = "Ember";
 
 /// Text on a filled accent: white on the light scheme's deep tones, near black on the dark
 /// scheme's bright ones.
@@ -36,23 +38,38 @@ fn preferred_font(cx: &App) -> Option<SharedString> {
         .then(|| PREFERRED_FONT.into())
 }
 
-/// Registers the two schemes. Call once, after `gpui_kit::init`. Should `assets/theme.json` not
+/// Registers the schemes. Call once, after `gpui_kit::init`. Should `assets/theme.json` not
 /// parse (its test catches that first), the windows keep gpui-kit's own colours.
 pub fn init(cx: &mut App) {
     let registry = ThemeRegistry::global_mut(cx);
     if let Err(e) = registry.load_themes_from_str(THEMES) {
         tracing::error!("could not read the colours: {e}");
-        return;
     }
-    let (Some(light), Some(dark)) = (registry.themes().get(LIGHT), registry.themes().get(DARK))
-    else {
-        return;
+}
+
+fn apply_scheme(accent: Accent, dark: bool, cx: &mut App) {
+    let (day, night) = if accent == Accent::GraphiteEmber {
+        (GRAPHITE, EMBER)
+    } else {
+        (LIGHT, DARK)
     };
-    let (light, dark) = (Rc::clone(light), Rc::clone(dark));
-    Theme::update(cx, |theme| {
-        theme.light_theme = light;
-        theme.dark_theme = dark;
-    });
+    let themes = ThemeRegistry::global(cx).themes();
+    if let (Some(day), Some(night)) = (themes.get(day), themes.get(night)) {
+        let (day, night) = (Rc::clone(day), Rc::clone(night));
+        // change reloads the chosen scheme even when the mode stays the same.
+        let theme = Theme::global_mut(cx);
+        theme.light_theme = day;
+        theme.dark_theme = night;
+    }
+    Theme::change(
+        if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        None,
+        cx,
+    );
 }
 
 /// The scheme and accent last applied, applied again when the system's scheme changes.
@@ -96,17 +113,10 @@ pub fn apply(setting: ThemeSetting, accent: Accent, cx: &mut App) {
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         ),
     };
-    Theme::change(
-        if dark {
-            ThemeMode::Dark
-        } else {
-            ThemeMode::Light
-        },
-        None,
-        cx,
-    );
+    apply_scheme(accent, dark, cx);
     wirecatch_shell::appearance::set_menu_scheme(dark);
     let (tone, on_tone) = accent_colors(accent, dark);
+    let border = selection_border(accent, tone);
     let danger_fill: Hsla = rgb(if dark {
         DANGER_FILL_DARK
     } else {
@@ -141,10 +151,10 @@ pub fn apply(setting: ThemeSetting, accent: Accent, cx: &mut App) {
         theme.drop_target = tone.opacity(0.16);
         theme.selection = tone.opacity(0.32);
         theme.list_active = tone.opacity(SELECTED_ROW_TINT);
-        theme.list_active_border = tone.opacity(0.6);
+        theme.list_active_border = border;
         theme.list_highlight_foreground = tone;
         theme.table_active = tone.opacity(SELECTED_ROW_TINT);
-        theme.table_active_border = tone.opacity(0.6);
+        theme.table_active_border = border;
         theme.sidebar_accent = tone.opacity(SIDEBAR_CURRENT_TINT);
         theme.sidebar_accent_foreground = tone;
         theme.sidebar_primary = tone;
@@ -158,6 +168,15 @@ const LIGHTNESS_STEP: f32 = 0.005;
 const SELECTED_ROW_TINT: f32 = 0.14;
 /// How strongly the accent tints the current item in the sidebar.
 const SIDEBAR_CURRENT_TINT: f32 = 0.12;
+
+/// Keep the selection stripe distinct from both the tinted row and its neighbour.
+fn selection_border(accent: Accent, tone: Hsla) -> Hsla {
+    tone.opacity(if accent == Accent::GraphiteEmber {
+        0.7
+    } else {
+        0.6
+    })
+}
 
 /// The accent in this scheme and the text that goes on it, each pair at 4.5:1 contrast or more.
 /// The system accent takes the hue and saturation of the colour chosen in Windows, at Wirecatch's
@@ -221,6 +240,7 @@ fn contrast(a: Hsla, b: Hsla) -> f32 {
 /// The accents Wirecatch has, the system's shown as cyan.
 fn fixed_colors(accent: Accent, dark: bool) -> (Hsla, Hsla) {
     let (light_tone, dark_tone) = match accent {
+        Accent::GraphiteEmber => (0x0029_2b33, 0x00ff_8d69),
         Accent::Cyan | Accent::System => (0x000b_7a6c, 0x004e_c9b0),
         Accent::Blue => (0x0035_71ba, 0x0092_c1fd),
         Accent::Indigo => (0x0065_68bd, 0x00b1_b7fd),
@@ -341,11 +361,54 @@ mod tests {
         }
     }
 
+    #[gpui_kit::test]
+    fn changing_accents_switches_surfaces_without_changing_mode(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::component::init(cx);
+            init(cx);
+            for dark in [false, true] {
+                apply_scheme(Accent::Cyan, dark, cx);
+                let classic = Theme::global(cx).background;
+                apply_scheme(Accent::GraphiteEmber, dark, cx);
+                let theme = Theme::global(cx);
+                assert_eq!(theme.is_dark(), dark);
+                assert_ne!(theme.background, classic);
+                let (tone, label) = fixed_colors(Accent::GraphiteEmber, dark);
+                assert!(contrast(tone, label) >= MIN_CONTRAST);
+                let list = theme.colors.list;
+                let selected = list.blend(tone.opacity(SELECTED_ROW_TINT));
+                let stripe = selection_border(Accent::GraphiteEmber, tone);
+                for behind in [list, selected] {
+                    let edge = behind.blend(stripe);
+                    assert!(contrast(edge, selected) >= 3.);
+                    assert!(contrast(edge, list) >= 3.);
+                }
+                for ink in [
+                    tone,
+                    theme.muted_foreground,
+                    theme.warning,
+                    theme.danger,
+                    theme.success,
+                    theme.info,
+                ] {
+                    assert!(
+                        contrast(ink, selected) >= MIN_CONTRAST,
+                        "{ink:?} on {selected:?}"
+                    );
+                }
+                apply_scheme(Accent::Cyan, dark, cx);
+                assert_eq!(Theme::global(cx).background, classic);
+            }
+        });
+    }
+
     #[test]
-    fn both_schemes_parse() {
+    fn both_pairs_of_schemes_parse() {
         let mut registry = ThemeRegistry::default();
         registry.load_themes_from_str(THEMES).unwrap();
         assert!(registry.themes().contains_key(LIGHT));
         assert!(registry.themes().contains_key(DARK));
+        assert!(registry.themes().contains_key(GRAPHITE));
+        assert!(registry.themes().contains_key(EMBER));
     }
 }

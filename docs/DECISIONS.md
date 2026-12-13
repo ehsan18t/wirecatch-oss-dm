@@ -1983,3 +1983,10 @@ Recorded on 2026-12-13. It amends D290.
 1. The desktop app pins gpui-kit 0.13.0 and its tests pin gpui-pre 0.3.16. A window request stays pending until GPUI opens it or reports a failure. Further requests for the same window share that opening.
 2. The Windows backports follow the default backend to gpui-pre-windows 0.3.16 and accesskit_windows 0.35.3 (`patches/README.md`). The older AccessKit adapter in the lockfile belongs to the optional GPUI Fast backend, not the app.
 3. Wirecatch and gpui-kit still use jiff 1.0. GPUI itself requires jiff 0.2, so Cargo also resolves that version. Only trash still brings in chrono.
+
+### D298. Graphite & Ember for new desktop profiles
+
+Decided on 2026-12-13. This amends D36.5, D36.10 and D99.4.
+
+1. A new profile follows the system theme. Its accent is Graphite & Ember: graphite on paper in light mode and ember on charcoal in dark mode. Choose it in Settings > General > Accent colour. Other accents keep their original surfaces and colours.
+2. The saved value is `graphite_ember`. An existing profile keeps its choice, including Mint (`cyan`) or Match the system. Older settings with no accent and settings with an unknown one still use Mint. The swatches follow D85.9.

@@ -113,6 +113,72 @@
         "base.yellow": "#f2b95a",
         "base.blue": "#92c1fd"
       }
+    },
+    {
+      "is_default": false,
+      "name": "Graphite",
+      "mode": "light",
+      "colors": {
+        "background": "#fafafb",
+        "foreground": "#202126",
+        "border": "#d9d9df",
+        "window.border": "#c8c9ce",
+        "muted.background": "#f0f0f2",
+        "muted.foreground": "#50525f",
+        "primary.foreground": "#ffffff",
+        "secondary.background": "#f0f0f2",
+        "secondary.hover.background": "#e8e8eb",
+        "secondary.active.background": "#dcdce1",
+        "popover.background": "#ffffff",
+        "input.border": "#c8c9ce",
+        "sidebar.background": "#f0f0f2",
+        "title_bar.background": "#f0f0f2",
+        "list.background": "#fafafb",
+        "list.hover.background": "#20212614",
+        "switch.background": "#c5c6ce",
+        "scrollbar.background": "#00000000",
+        "scrollbar.thumb.background": "#20212633",
+        "scrollbar.thumb.hover.background": "#20212655",
+        "overlay": "#20212647",
+        "info.background": "#285c9c",
+        "base.red": "#a32a39",
+        "base.green": "#166534",
+        "base.yellow": "#844704",
+        "base.blue": "#285c9c"
+      }
+    },
+    {
+      "is_default": false,
+      "name": "Ember",
+      "mode": "dark",
+      "colors": {
+        "background": "#202126",
+        "foreground": "#faf9f7",
+        "border": "#3d3e46",
+        "window.border": "#494a52",
+        "muted.background": "#292b33",
+        "muted.foreground": "#bfc0ca",
+        "primary.foreground": "#0f1216",
+        "secondary.background": "#292b33",
+        "secondary.hover.background": "#34353b",
+        "secondary.active.background": "#3d3e46",
+        "popover.background": "#292b33",
+        "input.border": "#54555f",
+        "sidebar.background": "#292b33",
+        "title_bar.background": "#292b33",
+        "list.background": "#202126",
+        "list.hover.background": "#ffffff17",
+        "switch.background": "#4c4d56",
+        "scrollbar.background": "#00000000",
+        "scrollbar.thumb.background": "#ffffff26",
+        "scrollbar.thumb.hover.background": "#ffffff42",
+        "overlay": "#1011168f",
+        "info.background": "#92c1fd",
+        "base.red": "#ff96ad",
+        "base.green": "#83d494",
+        "base.yellow": "#f5c958",
+        "base.blue": "#92c1fd"
+      }
     }
   ]
 }

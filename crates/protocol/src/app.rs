@@ -1070,7 +1070,7 @@ pub enum ClockFormat {
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum Accent {
-    /// Wirecatch's own colour, and the default.
+    /// Mint. Also the fallback for saved settings with no known accent.
     #[default]
     Cyan,
     /// Purple.
@@ -1093,6 +1093,8 @@ pub enum Accent {
     Amber,
     /// The accent colour chosen in Windows; [`Accent::Cyan`] where the system has none.
     System,
+    /// Graphite in light mode, ember in dark mode, each with its own neutral surfaces.
+    GraphiteEmber,
 }
 
 /// How the person is told that downloads finished or failed (D52). Each queue decides when: for
@@ -1465,6 +1467,7 @@ crate::exported::exported_consts! {
         Accent::Indigo,
         Accent::Amber,
         Accent::System,
+        Accent::GraphiteEmber,
     ];
 }
 
@@ -2466,9 +2469,14 @@ mod tests {
             (Accent::Indigo, "indigo"),
             (Accent::Amber, "amber"),
             (Accent::System, "system"),
+            (Accent::GraphiteEmber, "graphite_ember"),
         ];
         for (accent, word) in accents {
             assert_eq!(serde_json::to_value(accent).unwrap(), word);
+            assert_eq!(
+                serde_json::from_value::<Accent>(word.into()).unwrap(),
+                accent
+            );
         }
         assert_eq!(ACCENTS, accents.map(|(accent, _)| accent));
         let themes = [

@@ -68,6 +68,7 @@ export const ACCENTS: readonly Accent[] = [
   'indigo',
   'amber',
   'system',
+  'graphite_ember',
 ];
 
 /**

@@ -15,4 +15,5 @@ export type Accent =
   | 'teal'
   | 'indigo'
   | 'amber'
-  | 'system';
+  | 'system'
+  | 'graphite_ember';
