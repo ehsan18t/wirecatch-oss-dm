@@ -17,14 +17,14 @@ const CACHE = join(ROOT, '.cache', 'rust-backports');
 const BACKPORTS = [
   {
     name: 'gpui-pre-windows',
-    version: '0.3.14',
-    sha256: '8badbaa4129a88e4d2fdaa1615fc61b2a59d4ebb2ac36e5de51f75598f0dd992',
+    version: '0.3.16',
+    sha256: '04e1ede9f667cf0963cd268c308f547e66a23b66f756ef55bf638c097b516504',
     licences: [],
   },
   {
     name: 'accesskit_windows',
-    version: '0.34.0',
-    sha256: '106c2b961215864d1c2e703ee63269c25c4e80a577ffb2c1017b9c17dcdf83a1',
+    version: '0.35.3',
+    sha256: '2cf48dbd04039df6029473f97881c7302010896ff48fa1d967422f312f44a12c',
     licences: ['LICENSE-APACHE', 'LICENSE-MIT'],
   },
 ];

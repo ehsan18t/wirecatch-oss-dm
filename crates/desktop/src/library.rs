@@ -112,6 +112,7 @@ impl EventEmitter<SettingsChanged> for Library {}
 
 /// Something outside the window asked to see the app: the browser, a second launch (D103), or a
 /// notification (D98).
+#[derive(Clone)]
 pub enum Asked {
     Window,
     Links(Vec<String>),

@@ -36,6 +36,7 @@ const MARGIN: f32 = 16.;
 #[derive(Default)]
 struct Finished {
     book: FinishedBook,
+    opening: bool,
     window: Option<(AnyWindowHandle, WeakEntity<FinishedView>)>,
 }
 
@@ -68,7 +69,8 @@ pub fn add(tell: Tell, cx: &mut App) {
         Some((_, view)) if view.upgrade().is_some() => {
             crate::closing::may_have_closed(view.update(cx, |_, cx| cx.notify()));
         }
-        _ => open(cx),
+        _ if !cx.global::<Finished>().opening => open(cx),
+        _ => {}
     }
 }
 
@@ -114,20 +116,32 @@ fn open(cx: &mut App) {
         ..crate::popup_window_options(Bounds::new(origin, size(px(WIDTH), px(HEIGHT))))
     };
     let library = cx.global::<super::Windows>().library.clone();
-    let built = gpui_kit::open_window(options, cx, |window, cx| {
+    cx.global_mut::<Finished>().opening = true;
+    let built = gpui_kit::open_window(options, cx, move |window, cx| {
         crate::closing::on_close(window, cx, |_, cx| {
             cx.set_global(Finished::default());
             true
         });
-        cx.new(|cx| {
+        let view = cx.new(|cx| {
             cx.observe(&library, |_, _, cx| cx.notify()).detach();
             FinishedView
-        })
+        });
+        let finished = cx.global_mut::<Finished>();
+        finished.opening = false;
+        if finished.book.list().groups.is_empty() || crate::lifecycle::is_quitting(cx) {
+            window.defer(cx, |window, _| window.remove_window());
+        } else {
+            cx.global_mut::<Finished>().window = Some((window.window_handle(), view.downgrade()));
+        }
+        view
     });
-    match built {
-        Ok((handle, view)) => cx.global_mut::<Finished>().window = Some((handle, view.downgrade())),
-        Err(e) => tracing::error!("could not open the download complete window: {e}"),
-    }
+    cx.spawn(async move |cx| {
+        if let Err(e) = built.await {
+            cx.update(|cx| cx.global_mut::<Finished>().opening = false);
+            tracing::error!("could not open the download complete window: {e}");
+        }
+    })
+    .detach();
 }
 
 /// The window's content, read from the list on each draw.
@@ -377,6 +391,21 @@ mod tests {
             .update(cx, |_, window, _| window.is_resizable())
             .unwrap();
         assert!(!resizable);
+    }
+
+    #[gpui_kit::test]
+    fn completions_share_one_opening_and_removed_rows_stay_gone(cx: &mut TestAppContext) {
+        windows_over(vec![failed(1), failed(2)], cx);
+        cx.update(|cx| {
+            add(Tell::Failed(vec![failed(1)]), cx);
+            add(Tell::Failed(vec![failed(2)]), cx);
+            follow(&UiEvent::DownloadsRemoved(vec![DownloadId(1)]), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1);
+        cx.update(|cx| follow(&UiEvent::DownloadsRemoved(vec![DownloadId(2)]), cx));
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 0);
     }
 
     #[gpui_kit::test]

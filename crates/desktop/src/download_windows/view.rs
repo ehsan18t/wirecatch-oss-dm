@@ -120,7 +120,7 @@ impl DownloadWindow {
                 }
             }
         });
-        let mut view = Self {
+        Self {
             library,
             window: window.window_handle(),
             label,
@@ -143,9 +143,7 @@ impl DownloadWindow {
             _tick: tick,
             _follow: follow,
             _follow_system: crate::theme::follow_system(window, cx),
-        };
-        view.reload(cx);
-        view
+        }
     }
 
     /// Reads the question again: it moved on to its next step, or closed.
@@ -193,9 +191,9 @@ impl DownloadWindow {
     }
 
     /// The core started reading `url`. A read can end before this window first asks about it.
-    pub fn reading_from(&mut self, url: &str, cx: &App) {
-        self.reading = Some(url.to_owned());
-        self.earlier = newest_attempt(&self.library.read(cx).downloads, url);
+    pub fn reading_from(&mut self, url: String, earlier: Option<DownloadId>) {
+        self.reading = Some(url);
+        self.earlier = earlier;
     }
 
     /// Runs `work` on the manager; the answer turns the window into the download's progress, or
@@ -1348,7 +1346,7 @@ fn button(id: &'static str, label: &'static str, variant: ButtonVariant, busy: b
         .disabled(busy)
 }
 
-fn newest_attempt(downloads: &[DownloadSummary], link: &str) -> Option<DownloadId> {
+pub(super) fn newest_attempt(downloads: &[DownloadSummary], link: &str) -> Option<DownloadId> {
     downloads
         .iter()
         .filter(|row| row.url == link)

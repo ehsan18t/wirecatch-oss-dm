@@ -249,13 +249,12 @@ mod tests {
     #[gpui_kit::test]
     fn a_completed_download_window_closes_after_file_handoff(cx: &mut TestAppContext) {
         let handed_off = Rc::new(Cell::new(false));
-        let window = cx.update(|cx| {
-            cx.open_window(WindowOptions::default(), |window, cx| {
-                let handed_off = handed_off.clone();
+        let window = crate::tests::open_window(cx, |cx| {
+            let handed_off = handed_off.clone();
+            cx.open_window(WindowOptions::default(), move |window, cx| {
                 crate::closing::on_close(window, cx, move |_, _| handed_off.get());
                 cx.new(|_| Empty)
             })
-            .unwrap()
         });
         window
             .update(cx, |_, window, cx| {

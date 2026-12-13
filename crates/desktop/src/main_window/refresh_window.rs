@@ -45,6 +45,15 @@ struct RefreshWindow {
     _edited: Subscription,
 }
 
+/// The most recent request owns the one opening, before any watch starts.
+struct OpeningWatch {
+    id: DownloadId,
+    library: Entity<Library>,
+    parent: AnyWindowHandle,
+}
+
+impl Global for OpeningWatch {}
+
 struct OpenWatch {
     id: DownloadId,
     window: AnyWindowHandle,
@@ -97,13 +106,23 @@ pub fn open(library: &Entity<Library>, id: DownloadId, window: &mut Window, cx: 
             window.remove_window();
         }));
     }
-    let options = options(cx);
-    let opened = gpui_kit::open_window(options, cx, |window, cx| {
-        let view = cx.new(|cx| {
-            let mut view = RefreshWindow::new(library, id, window, cx);
-            view.watch(window, cx);
-            view
-        });
+    let opening = cx.has_global::<OpeningWatch>();
+    cx.set_global(OpeningWatch {
+        id,
+        library: library.clone(),
+        parent: window.window_handle(),
+    });
+    if opening {
+        return;
+    }
+    let opened = gpui_kit::open_window(options(cx), cx, |window, cx| {
+        let OpeningWatch { id, library, .. } = cx.remove_global::<OpeningWatch>();
+        let view = cx.new(|cx| RefreshWindow::new(&library, id, window, cx));
+        if crate::lifecycle::is_quitting(cx) {
+            window.defer(cx, |window, _| window.remove_window());
+            return view;
+        }
+        view.update(cx, |view, cx| view.watch(window, cx));
         let closing = view.downgrade();
         crate::closing::on_close(window, cx, move |_, cx| {
             if let Some(view) = closing.upgrade() {
@@ -111,25 +130,27 @@ pub fn open(library: &Entity<Library>, id: DownloadId, window: &mut Window, cx: 
             }
             true
         });
+        cx.set_global(OpenWatch {
+            id,
+            window: window.window_handle(),
+            view: view.downgrade(),
+        });
+        window.defer(cx, |window, _| window.activate_window());
         view
     });
-    match opened {
-        Ok((handle, view)) => {
-            cx.set_global(OpenWatch {
-                id,
-                window: handle,
-                view: view.downgrade(),
-            });
-            crate::closing::may_have_closed(
-                handle.update(cx, |_, window, _| window.activate_window()),
-            );
-        }
-        Err(error) => {
+    cx.spawn(async move |cx| {
+        if let Err(error) = opened.await {
             use gpui_kit::component::WindowExt as _;
             tracing::warn!("could not open the refresh window: {error}");
-            window.push_notification("The refresh window could not open.", cx);
+            cx.update(|cx| {
+                let parent = cx.remove_global::<OpeningWatch>().parent;
+                crate::closing::may_have_closed(parent.update(cx, |_, window, cx| {
+                    window.push_notification("The refresh window could not open.", cx);
+                }));
+            });
         }
-    }
+    })
+    .detach();
 }
 
 impl RefreshWindow {
@@ -428,29 +449,44 @@ mod tests {
             if cfg!(windows) {
                 assert_eq!(options(cx).kind, WindowKind::PopUp);
             }
-            let library = cx.new(|_| Library::empty());
-            let (parent, _) =
-                gpui_kit::open_window(crate::window_options(), cx, |_, cx| cx.new(|_| Parent))
-                    .unwrap();
-            let id = DownloadId(1);
-            parent
-                .update(cx, |_, window, cx| {
-                    open(&library, id, window, cx);
-                    assert!(!window.has_active_dialog(cx));
-                    open(&library, id, window, cx);
-                })
-                .unwrap();
-            assert_eq!(cx.windows().len(), 2);
-            assert_ne!(cx.global::<OpenWatch>().window, parent);
-            let previous = cx.global::<OpenWatch>().window;
-            let view = cx.global::<OpenWatch>().view.upgrade().unwrap();
-            view.update(cx, |view, _| view.watch = Watch::Over);
-            parent
-                .update(cx, |_, window, cx| open(&library, id, window, cx))
-                .unwrap();
-            assert_ne!(cx.global::<OpenWatch>().window, previous);
         });
+        let library = cx.update(|cx| cx.new(|_| Library::empty()));
+        let (parent, _) = crate::tests::open_window(cx, |cx| {
+            gpui_kit::open_window(crate::window_options(), cx, |_, cx| cx.new(|_| Parent))
+        });
+        let id = DownloadId(1);
+        parent
+            .update(cx, |_, window, cx| {
+                open(&library, id, window, cx);
+                assert!(!window.has_active_dialog(cx));
+                open(&library, id, window, cx);
+            })
+            .unwrap();
         cx.run_until_parked();
         assert_eq!(cx.windows().len(), 2);
+        let previous = cx.update(|cx| {
+            let watch = cx.global::<OpenWatch>();
+            assert_ne!(watch.window, parent);
+            let previous = watch.window;
+            let view = watch.view.upgrade().unwrap();
+            view.update(cx, |view, _| view.watch = Watch::Over);
+            previous
+        });
+        parent
+            .update(cx, |_, window, cx| open(&library, id, window, cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 2);
+        assert_ne!(cx.read(|cx| cx.global::<OpenWatch>().window), previous);
+
+        parent
+            .update(cx, |_, window, cx| {
+                open(&library, DownloadId(2), window, cx);
+                open(&library, DownloadId(3), window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 2);
+        assert_eq!(cx.read(|cx| cx.global::<OpenWatch>().id), DownloadId(3));
     }
 }

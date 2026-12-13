@@ -176,6 +176,14 @@ fn main() {
 mod tests {
     use super::*;
 
+    /// Run the opening task outside the app update so its builder can borrow the app.
+    pub(super) fn open_window<T>(
+        cx: &gpui_kit::TestAppContext,
+        open: impl FnOnce(&mut gpui_kit::App) -> gpui_kit::Task<gpui_kit::Result<T>>,
+    ) -> T {
+        cx.foreground_executor.block_test(cx.update(open)).unwrap()
+    }
+
     #[test]
     fn every_window_has_a_name_for_the_system_to_show() {
         let title = window_options()

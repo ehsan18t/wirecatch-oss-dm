@@ -145,30 +145,28 @@ mod tests {
         downloads: Vec<DownloadSummary>,
         cx: &mut TestAppContext,
     ) -> (gpui_kit::Entity<MainWindow>, &mut VisualTestContext) {
-        let (window, main) = cx
-            .update(|cx| {
-                gpui_kit::component::init(cx);
-                let library = cx.new(|_| {
-                    let mut library = crate::library::Library::empty();
-                    library.downloads.replace(downloads);
-                    library.queues = ["Main", "Later"]
-                        .into_iter()
-                        .zip([QueueId(1), QueueId(2)])
-                        .map(|(name, id)| Queue {
-                            id,
-                            is_default: id == QueueId(1),
-                            settings: QueueSettings::new(name),
-                            status: QueueStatus::default(),
-                        })
-                        .collect();
-                    library
-                });
-                crate::app_update::start(&library, cx);
-                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                    cx.new(|cx| MainWindow::new(library, window, cx))
-                })
+        let (window, main) = crate::tests::open_window(cx, |cx| {
+            gpui_kit::component::init(cx);
+            let library = cx.new(|_| {
+                let mut library = crate::library::Library::empty();
+                library.downloads.replace(downloads);
+                library.queues = ["Main", "Later"]
+                    .into_iter()
+                    .zip([QueueId(1), QueueId(2)])
+                    .map(|(name, id)| Queue {
+                        id,
+                        is_default: id == QueueId(1),
+                        settings: QueueSettings::new(name),
+                        status: QueueStatus::default(),
+                    })
+                    .collect();
+                library
+            });
+            crate::app_update::start(&library, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| MainWindow::new(library, window, cx))
             })
-            .unwrap();
+        });
         let cx = VisualTestContext::from_window(window, cx).into_mut();
         cx.simulate_resize(size(px(720.), px(600.)));
         (main, cx)

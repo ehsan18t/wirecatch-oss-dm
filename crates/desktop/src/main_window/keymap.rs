@@ -314,24 +314,19 @@ mod tests {
             gpui_kit::component::init(cx);
             bind(cx);
         });
-        let (window, root) = cx
-            .update(|cx| {
-                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                    cx.new(|cx| RowInWindow {
-                        focus: cx.focus_handle(),
-                        command: cx.focus_handle(),
-                        held: false,
-                        dismissals: 0,
-                        _focus_lost: cx.on_focus_lost(
-                            window,
-                            |this: &mut RowInWindow, window, cx| {
-                                super::super::list_takes_lost_focus(&this.focus, window, cx);
-                            },
-                        ),
-                    })
+        let (window, root) = crate::tests::open_window(cx, |cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| RowInWindow {
+                    focus: cx.focus_handle(),
+                    command: cx.focus_handle(),
+                    held: false,
+                    dismissals: 0,
+                    _focus_lost: cx.on_focus_lost(window, |this: &mut RowInWindow, window, cx| {
+                        super::super::list_takes_lost_focus(&this.focus, window, cx);
+                    }),
                 })
             })
-            .unwrap();
+        });
         let cx = VisualTestContext::from_window(window, cx).into_mut();
         cx.run_until_parked();
         let command = root.read_with(cx, |root, _| root.command.clone());

@@ -104,6 +104,29 @@ mod tests {
     use super::*;
 
     #[gpui_kit::test]
+    fn finishing_an_earlier_open_is_not_a_launch_during_quit(cx: &mut TestAppContext) {
+        use crate::{app_update, library::Library, main_window};
+        use gpui_kit::AppContext as _;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let library = cx.new(|_| Library::empty());
+            app_update::start(&library, cx);
+            main_window::run(library, cx);
+            main_window::bring_up(&Asked::Window, cx);
+            cx.set_global(Quitting::default());
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 0);
+        cx.update(|cx| {
+            assert_eq!(cx.global::<Quitting>().again, None);
+            let links = vec!["https://example.com/new".to_owned()];
+            main_window::bring_up(&Asked::Links(links.clone()), cx);
+            assert_eq!(cx.global::<Quitting>().again, Some(links));
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_window_request_during_quit_restarts_without_discarding_links(cx: &mut TestAppContext) {
         cx.update(|cx| {
             assert!(!start_again_later(&Asked::Window, cx));
