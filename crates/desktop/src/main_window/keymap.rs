@@ -379,6 +379,7 @@ mod tests {
         let field = cx.update(|_, cx| cx.focus_handle());
         let field_shown = Rc::new(Cell::new(true));
         cx.update(|window, cx| {
+            cx.set_reduce_motion(true);
             let (field, field_shown) = (field.clone(), field_shown.clone());
             crate::ui::dialog::open_headless(window, cx, move |dialog, _, _| {
                 dialog.when(field_shown.get(), |dialog| {
@@ -389,15 +390,19 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| field.focus(window, cx));
         cx.run_until_parked();
+        cx.update(|window, _| assert!(field.is_focused(window)));
 
         field_shown.set(false);
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
         take_the_row(&root, cx);
-        cx.update(WindowExt::close_dialog);
-        cx.run_until_parked();
-        cx.simulate_keystrokes("escape");
 
+        assert!(cx.update(Window::has_active_dialog));
+        cx.simulate_keystrokes("escape");
+        assert!(!cx.update(Window::has_active_dialog));
+        assert_eq!(root.read_with(cx, |root, _| root.dismissals), 0);
+
+        cx.simulate_keystrokes("escape");
         assert_eq!(root.read_with(cx, |root, _| root.dismissals), 1);
     }
 
