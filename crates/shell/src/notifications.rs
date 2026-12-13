@@ -131,13 +131,13 @@ fn downloads(n: usize) -> String {
     }
 }
 
-/// The folder every one of `rows` is in, when they share one.
-fn shared_folder<'a>(rows: &[&'a DownloadSummary]) -> Option<&'a Path> {
+/// The first file to show when every completed download is in the same folder.
+fn file_in_shared_folder(rows: &[&DownloadSummary]) -> Option<DownloadId> {
     let (first, rest) = rows.split_first()?;
     let folder = Path::new(&first.path).parent()?;
     rest.iter()
         .all(|r| Path::new(&r.path).parent() == Some(folder))
-        .then_some(folder)
+        .then_some(first.id)
 }
 
 /// Whether trying again could fix the failure from the notification. Other fixes (a fresh link,
@@ -193,6 +193,7 @@ pub fn finished(rows: &[&DownloadSummary]) -> Option<Notification> {
 }
 
 fn finished_in(queue: Option<QueueId>, rows: &[&DownloadSummary]) -> Option<Notification> {
+    let click = show(queue, rows);
     let notification = match rows {
         [] => return None,
         [one] => Notification {
@@ -208,16 +209,16 @@ fn finished_in(queue: Option<QueueId>, rows: &[&DownloadSummary]) -> Option<Noti
                     act: Act::ShowInFolder(one.id),
                 },
             ],
-            click: show(queue, rows),
+            click,
             lasts: lasting(rows),
             important: true,
             private: is_private(rows),
         },
-        [first, ..] => Notification {
+        _ => Notification {
             title: format!("{} finished", downloads(rows.len())),
             body: names(rows),
-            buttons: vec![folder_or_app(rows, first.id, queue)],
-            click: show(queue, rows),
+            buttons: vec![folder_or_app(rows, &click)],
+            click,
             lasts: lasting(rows),
             important: true,
             private: is_private(rows),
@@ -244,9 +245,9 @@ fn lasting(rows: &[&DownloadSummary]) -> Lasts {
     }
 }
 
-/// Show in folder when every file is in one folder, else Show in the app.
-fn folder_or_app(rows: &[&DownloadSummary], first: DownloadId, queue: Option<QueueId>) -> Button {
-    if shared_folder(rows).is_some() {
+/// Only completed files determine the folder. The app shows the whole report, including failures.
+fn folder_or_app(completed: &[&DownloadSummary], click: &Act) -> Button {
+    if let Some(first) = file_in_shared_folder(completed) {
         Button {
             label: SHOW_IN_FOLDER,
             act: Act::ShowInFolder(first),
@@ -254,7 +255,7 @@ fn folder_or_app(rows: &[&DownloadSummary], first: DownloadId, queue: Option<Que
     } else {
         Button {
             label: SHOW_IN_APP.as_str(),
-            act: show(queue, rows),
+            act: click.clone(),
         }
     }
 }
@@ -319,18 +320,12 @@ pub fn queue_done(report: &QueueReport) -> Option<Notification> {
                 (c, 0) => format!("{}: {} finished", report.name, downloads(c)),
                 (c, f) => format!("{}: {} finished and {f} failed", report.name, downloads(c)),
             };
-            let button = match completed.first() {
-                Some(first) => folder_or_app(&completed, first.id, queue),
-                None => Button {
-                    label: SHOW_IN_APP.as_str(),
-                    act: show(queue, &all),
-                },
-            };
+            let click = show(queue, &all);
             Some(Notification {
                 title,
                 body: names(&all),
-                buttons: vec![button],
-                click: show(queue, &all),
+                buttons: vec![folder_or_app(&completed, &click)],
+                click,
                 lasts: lasting(&all),
                 important: true,
                 private: is_private(&all),
@@ -517,6 +512,17 @@ pub(crate) mod tests {
         assert_eq!(all_failed.title, "Night: 2 downloads failed");
         assert_eq!(labels(&all_failed), [SHOW_IN_APP.as_str()]);
         assert_eq!(queue_done(&report(vec![], vec![])), None);
+    }
+
+    #[test]
+    fn showing_a_queue_in_the_app_includes_failed_downloads() {
+        let other = row(2, "videos", DownloadStatus::Completed);
+        let notification =
+            queue_done(&report(vec![done(1), other], vec![broken(3, None)])).unwrap();
+        assert_eq!(
+            chosen(&notification, Some(0)),
+            Some(reveal(Some(QueueId(3)), &[1, 2, 3]))
+        );
     }
 
     #[test]
