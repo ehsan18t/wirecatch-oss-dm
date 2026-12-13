@@ -70,7 +70,8 @@ fn card(library: &Entity<Library>, id: AddonId, cx: &App) -> AnyElement {
                             div()
                                 .text_role(Role::Secondary, cx)
                                 .child(addon.description.clone()),
-                        ),
+                        )
+                        .children(install_hint(&addon, cx)),
                 )
                 .child(
                     v_flex()
@@ -82,6 +83,15 @@ fn card(library: &Entity<Library>, id: AddonId, cx: &App) -> AnyElement {
         )
         .child(standing(&addon, cx))
         .into_any_element()
+}
+
+pub(super) fn install_hint(addon: &AddonInfo, cx: &App) -> Option<gpui_kit::Div> {
+    let offered = !addon.usable
+        && matches!(
+            addon.state,
+            AddonState::NotInstalled | AddonState::Failed { .. }
+        );
+    text::media_install_hint(offered).map(|hint| div().text_role(Role::Meta, cx).child(hint))
 }
 
 /// The strip along the card's foot, edge to edge: where the add-on stands, and how far an install
