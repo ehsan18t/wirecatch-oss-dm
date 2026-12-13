@@ -74,7 +74,7 @@ impl MainWindow {
         name: &str,
         cx: &gpui_kit::App,
     ) -> DraggedRows {
-        if self.selected.contains(&id) {
+        if self.selected.len() > 1 && self.selected.contains(&id) {
             let shown = self.selection_facts(cx).ids.clone();
             if shown.len() > 1 {
                 return DraggedRows {

@@ -138,13 +138,18 @@ impl MainWindow {
             return facts.clone();
         }
         let rows = self.chosen(&from.laid, cx);
-        let ids: Vec<DownloadId> = rows.iter().map(|row| row.id).collect();
+        let ids: Rc<[DownloadId]> = rows.iter().map(|row| row.id).collect();
+        let folded = if from.laid.under_commands(self.picked).len() == from.laid.ids.len() {
+            Rc::default()
+        } else {
+            folded_among(&ids, &from.laid.ids).into()
+        };
         let facts = Rc::new(Facts {
             count: rows.len(),
             can: Applicable::to(&rows),
             folder: RefCell::default(),
-            ids: ids.clone().into(),
-            folded: folded_among(&ids, &from.laid.ids).into(),
+            ids,
+            folded,
             queues: library
                 .queues
                 .iter()
@@ -161,6 +166,9 @@ impl MainWindow {
 
     /// How much of `ids`, a list kept by the lines, is ticked.
     pub(super) fn kept_pick(&self, ids: &Rc<[DownloadId]>, cx: &App) -> Picked {
+        if !self.picked {
+            return Picked::None;
+        }
         let facts = self.selection_facts(cx);
         let mut picks = facts.picks.borrow_mut();
         *picks
@@ -341,6 +349,8 @@ impl MainWindow {
     /// row only clicked has its details instead.
     pub(super) fn selection_held(&self, cx: &App) -> bool {
         if self.selected.len() < 2 && !self.picked {
+            // The headings no longer need the facts, which keep the previous layout alive.
+            self.selection_facts.take();
             return false;
         }
         holds_on_purpose(self.selection_facts(cx).count, self.picked)
