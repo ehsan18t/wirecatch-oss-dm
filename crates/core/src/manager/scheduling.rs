@@ -184,9 +184,7 @@ impl Manager {
             }
         }
         if !changed.is_empty() {
-            for id in changed {
-                state.touch(id);
-            }
+            state.dirty.extend(changed);
             self.inner.rows_changed.notify_one();
         }
     }

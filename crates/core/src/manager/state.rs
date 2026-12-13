@@ -784,7 +784,6 @@ impl State {
             .any(|s| Some(s.queue.id) != except && s.queue.settings.name.eq_ignore_ascii_case(name))
     }
 
-    /// Records that `id` changed, for the next batched event.
     /// Ends the watch for a fresh link if `id` is the download it waits for.
     pub fn stop_watching_link(&mut self, id: DownloadId) {
         if self
@@ -796,7 +795,11 @@ impl State {
         }
     }
 
+    /// The UI needs only the latest saved row, but a batch needs every outcome in finish order.
     pub fn touch(&mut self, id: DownloadId) {
+        if let Some(entry) = self.downloads.get(&id) {
+            self.batches.observe(&entry.row);
+        }
         self.dirty.insert(id);
     }
 }
@@ -1027,6 +1030,36 @@ pub(super) fn idle_entry(url: &str, chosen_by: ChosenBy) -> Entry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_batches_keep_each_change_between_ticks() {
+        use DownloadStatus::{Completed, Failed, Paused, Queued};
+
+        let mut state = crate::manager::restore::first_start();
+        for id in 1..=3 {
+            let row = wirecatch_test_support::downloads::download(id);
+            let mut entry = idle_entry(&row.url, ChosenBy::Person);
+            entry.row = row;
+            state.insert_entry(entry);
+            state.touch(DownloadId(id));
+        }
+        let change = |state: &mut State, id, status| {
+            let id = DownloadId(id);
+            state.entry_mut(id).unwrap().row.status = status;
+            state.touch(id);
+        };
+        change(&mut state, 3, Failed);
+        assert_eq!(state.batches.settle(), Vec::new());
+
+        change(&mut state, 3, Queued);
+        change(&mut state, 3, Paused);
+        change(&mut state, 2, Completed);
+        change(&mut state, 1, Completed);
+        let done = state.batches.settle();
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].1.completed, [DownloadId(2), DownloadId(1)]);
+        assert_eq!(done[0].1.failed, Vec::new());
+    }
 
     fn running() -> Entry {
         Entry {
