@@ -4,10 +4,11 @@
 
 use std::fmt::Write as _;
 use std::sync::Arc;
+use std::time::Duration;
 
 use roxmltree::Node;
 use url::Url;
-use wirecatch_engine::numeric::{approx_f64, f64_to_u64};
+use wirecatch_engine::numeric::saturating_cast;
 
 use super::{child, children, join};
 use crate::error::{ManifestError, excerpt};
@@ -109,9 +110,15 @@ fn attribute_number<T: std::str::FromStr>(
         .transpose()
 }
 
-/// A period of `seconds` (finite and not negative, as [`iso_duration`] gives) in ticks of `timescale` per second, rounded. A period too long to count in ticks is counted as the most there can be, so its segments are too many.
+/// The first tick whose time, rounded to nanoseconds like the period, reaches its end.
 fn period_ticks(seconds: f64, timescale: u64) -> u64 {
-    f64_to_u64((seconds * approx_f64(timescale)).round()).unwrap_or(u64::MAX)
+    let nanos = Duration::try_from_secs_f64(seconds)
+        .unwrap_or(Duration::MAX)
+        .as_nanos();
+    let scale = u128::from(timescale);
+    // A tick up to half a nanosecond before the end rounds to it, not into another segment.
+    let end = nanos.saturating_mul(scale).saturating_sub(scale / 2);
+    saturating_cast(end.div_ceil(1_000_000_000))
 }
 
 impl TemplateSegments {
@@ -419,7 +426,12 @@ mod tests {
     fn period_lengths_are_counted_in_ticks() {
         assert_eq!(period_ticks(9.6, 1000), 9600);
         assert_eq!(period_ticks(0.0, 48_000), 0);
-        // Rounded to the nearest tick, not cut off.
+        assert_eq!(period_ticks(0.25, 1), 1);
+        // Floating-point multiplication and subtraction can put an exact end just past a tick.
+        assert_eq!(period_ticks(8.06, 1000), 8060);
+        assert_eq!(period_ticks(32.02 - 24.02, 1), 8);
+        assert_eq!(period_ticks(0.666_666_666_6, 3), 2);
+        assert_eq!(period_ticks(8.000_000_001, 1), 9);
         assert_eq!(period_ticks(1.000_01, 90_000), 90_001);
         assert_eq!(period_ticks(1e30, 1000), u64::MAX);
         assert_eq!(period_ticks(f64::MAX, u64::MAX), u64::MAX);

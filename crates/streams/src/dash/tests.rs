@@ -108,6 +108,27 @@ fn number_templates_inherit_and_count_from_the_duration() {
 }
 
 #[test]
+fn templates_include_the_last_segment_even_for_a_fraction_of_a_tick() {
+    let text = r#"<MPD><Period duration="PT8.25S"><AdaptationSet mimeType="video/mp4">
+        <Representation id="fixed" bandwidth="1">
+          <SegmentTemplate duration="4" media="$Number$.m4s"/>
+        </Representation>
+        <Representation id="timeline" bandwidth="2">
+          <SegmentTemplate presentationTimeOffset="2" media="$Number$.m4s">
+            <SegmentTimeline><S t="2" d="4" r="-1"/></SegmentTimeline>
+          </SegmentTemplate>
+        </Representation>
+      </AdaptationSet></Period></MPD>"#;
+    let mpd = parse(text, &base()).unwrap();
+    assert_eq!(mpd.reps.len(), 2);
+    for rep in &mpd.reps {
+        let track = pieces(&rep.segments).unwrap();
+        assert_eq!(track.len(), 3, "{}", rep.id);
+        assert_eq!(track[2].url.path(), "/dash/3.m4s");
+    }
+}
+
+#[test]
 fn timelines_give_times_and_numbers() {
     let text = r#"<MPD type="static" mediaPresentationDuration="PT10S"><Period>
           <AdaptationSet mimeType="audio/mp4">
