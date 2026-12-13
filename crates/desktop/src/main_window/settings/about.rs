@@ -5,9 +5,7 @@ use std::path::PathBuf;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
-use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
     App, ClipboardItem, Entity, ParentElement as _, SharedString, Styled as _, div, px,
 };
@@ -52,7 +50,7 @@ fn product(library: &Entity<Library>) -> SettingGroup {
                 h_flex()
                     .gap_4()
                     .py_2()
-                    .child(mark::mark(px(MARK_HEIGHT), cx.theme().primary))
+                    .child(mark::mark(px(MARK_HEIGHT)))
                     .child(
                         v_flex()
                             .flex_1()

@@ -1983,3 +1983,11 @@ Recorded on 2026-12-13. It amends D290.
 1. The desktop app pins gpui-kit 0.13.0 and its tests pin gpui-pre 0.3.16. A window request stays pending until GPUI opens it or reports a failure. Further requests for the same window share that opening.
 2. The Windows backports follow the default backend to gpui-pre-windows 0.3.16 and accesskit_windows 0.35.3 (`patches/README.md`). The older AccessKit adapter in the lockfile belongs to the optional GPUI Fast backend, not the app.
 3. Wirecatch and gpui-kit still use jiff 1.0. GPUI itself requires jiff 0.2, so Cargo also resolves that version. Only trash still brings in chrono.
+
+### D298. One Slipstream mark for the app and the extension
+
+Decided on 2026-12-13. This replaces D108.
+
+1. Four rising strokes alternate off-white and ember on a rounded charcoal tile. The tile stays behind the strokes even on light backgrounds. This is the product mark, not a control: the theme and the chosen accent still apply to the interface, not to the mark.
+2. The extension's `AppMark` and the icon generator read the same geometry and colours from `packages/ui/src/mark.json`. The desktop title bar and About page use the generated `crates/desktop/assets/icons/icon.svg`, which the `icon` gate checks against the shared mark.
+3. After changing the mark, run `node extension/scripts/make-icons.mjs` to render the SVG and the desktop and extension icons. Then run `node scripts/package/wizard-assets.mjs` to refresh the Windows installer's pictures.

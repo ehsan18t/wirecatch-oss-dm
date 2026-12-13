@@ -5,33 +5,20 @@ import { test } from 'node:test';
 import { iconProblem } from './icon.mjs';
 import { ROOT } from './process.mjs';
 
-const MARK = {
-  strokes: [
-    {
-      points: [
-        [1, 2],
-        [3, 4],
-      ],
-      width: 5,
-    },
-  ],
-};
-const icon = (points, width) =>
-  `<svg><polyline points="${points}" stroke="#fff" stroke-width="${String(width)}"/></svg>`;
+const icon = readFileSync(join(ROOT, 'crates/desktop/assets/icons/icon.svg'), 'utf8');
 
 test("the repository's icon draws the mark", () => {
-  assert.equal(
-    iconProblem(
-      readFileSync(join(ROOT, 'crates/desktop/assets/icons/icon.svg'), 'utf8'),
-      JSON.parse(readFileSync(join(ROOT, 'packages/ui/src/mark.json'), 'utf8')),
-    ),
-    null,
-  );
+  assert.equal(iconProblem(icon), null);
 });
 
-test('an icon drawing other strokes is reported', () => {
-  assert.equal(iconProblem(icon('1,2 3,4', 5), MARK), null);
-  assert.match(iconProblem(icon('1,2 3,9', 5), MARK), /icon\.svg draws/);
-  assert.match(iconProblem(icon('1,2 3,4', 6), MARK), /icon\.svg draws/);
-  assert.match(iconProblem('<svg></svg>', MARK), /icon\.svg draws/);
+test('a stale path, tile or stroke is reported', () => {
+  for (const changed of [
+    icon.replace(/d="M[^"]+"/, 'd="M0 0H1"'),
+    icon.replace(/fill="#[^"]+"/, 'fill="none"'),
+    icon.replace(/stroke="#[^"]+"/, 'stroke="none"'),
+    icon.replace('stroke-linecap="round"', 'stroke-linecap="butt"'),
+    icon.replace(/stroke-width="[^"]+"/, 'stroke-width="0"'),
+  ]) {
+    assert.match(iconProblem(changed), /icon\.svg differs/);
+  }
 });
