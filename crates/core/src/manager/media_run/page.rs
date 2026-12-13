@@ -268,7 +268,12 @@ async fn formats_now(
             .map_err(|e| disk(&e, &job.output))?;
         return Ok(None);
     }
-    let now = choice::formats_of_quality(info, &job.quality, page.output.as_ref())?;
+    let now = choice::formats_of_quality(
+        info,
+        &job.quality,
+        page.output.as_ref(),
+        page.audio.is_some(),
+    )?;
     let ids = ytdlp::ids(now.video.as_ref(), now.audio.as_ref());
     warn!(%ids, "the saved tracks are missing or incompatible; taking tracks of the same quality");
     workdir::claim_for_formats(work, &job.url, Some(&ids))

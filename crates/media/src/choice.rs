@@ -99,6 +99,11 @@ pub fn formats_fit(
     joined: Container,
 ) -> bool {
     let Some(job) = saved else {
+        if video.is_some_and(|v| !v.has_video())
+            || audio.is_some_and(|a| !a.has_audio() || a.has_video())
+        {
+            return false;
+        }
         // A typed extension need not match the source. Override it only for a pair the shared policy requires in MKV.
         return video.is_none()
             || audio.is_none()
@@ -143,6 +148,7 @@ pub fn formats_of_quality(
     info: &Info,
     quality: &str,
     saved: Option<&OutputJob>,
+    had_separate_audio: bool,
 ) -> Result<RenewedFormats, UserError> {
     let (_, plan) = from_page(info)
         .ok()
@@ -160,8 +166,9 @@ pub fn formats_of_quality(
         // An embedded selection doesn't say whether to skip subtitles or save separate files if they no longer fit.
         .filter(|v| v.fit.embeds_subtitles || !saved.is_some_and(OutputJob::embedded_subtitles))
         .ok_or_else(|| crate::describe::output_gone(quality))?;
+    // A plain Original records a separate audio id, but not whether a single video had sound.
     if variant.audio_action == AudioAction::None
-        && saved.is_some_and(|job| job.audio != AudioAction::None)
+        && saved.map_or(had_separate_audio, |job| job.audio != AudioAction::None)
     {
         return Err(crate::describe::audio_gone(quality));
     }
@@ -1380,19 +1387,44 @@ mod tests {
     }
 
     #[test]
+    fn a_plain_original_still_requires_the_named_track_kinds() {
+        use output::test_support::listed;
+
+        let picture = listed("v", "mp4", ("avc1", "none"), Some(720), 30.0, 1600.0);
+        let sound = listed("a", "m4a", ("none", "mp4a"), None, 0.0, 200.0);
+        let both = listed("a", "mp4", ("avc1", "mp4a"), Some(720), 30.0, 1800.0);
+        let fits = |v, a| formats_fit(v, a, None, Container::Mp4);
+        assert!(fits(Some(&picture), Some(&sound)));
+        assert!(fits(None, Some(&sound)));
+        assert!(!fits(Some(&sound), None));
+        assert!(!fits(None, Some(&both)));
+        assert!(!fits(Some(&picture), Some(&both)));
+    }
+
+    #[test]
     fn a_relisted_quality_cannot_silently_drop_the_audio() {
         let silent = info(
             r#"{"formats":[{"format_id":"new","ext":"mp4","vcodec":"avc1","acodec":"none","height":720,"url":"u"}]}"#,
         );
         let mut saved =
             output::test_support::job(Container::Mp4, VideoAction::Copy, AudioAction::Copy);
-        let Err(error) = formats_of_quality(&silent, "720p", Some(&saved)) else {
-            panic!("the replacement would have no audio");
-        };
-        assert!(error.message.contains("audio") && error.message.contains("720p"));
+        for (output, separate) in [(Some(&saved), false), (None, true)] {
+            let Err(error) = formats_of_quality(&silent, "720p", output, separate) else {
+                panic!("the replacement would have no audio");
+            };
+            assert!(error.message.contains("audio") && error.message.contains("720p"));
+        }
         saved.audio = AudioAction::None;
-        let renewed = formats_of_quality(&silent, "720p", Some(&saved)).unwrap();
-        assert_eq!(renewed.output.audio, AudioAction::None);
+        for output in [Some(&saved), None] {
+            let renewed = formats_of_quality(&silent, "720p", output, false).unwrap();
+            assert_eq!(renewed.output.audio, AudioAction::None);
+        }
+
+        let mut combined = silent;
+        combined.formats[0].acodec = Some("mp4a".into());
+        let renewed = formats_of_quality(&combined, "720p", None, true).unwrap();
+        assert!(renewed.audio.is_none());
+        assert_eq!(renewed.output.audio, AudioAction::Copy);
     }
 
     #[test]
@@ -1407,7 +1439,8 @@ mod tests {
             else {
                 panic!("expected an Original with extras");
             };
-            formats_of_quality(&info(listing), &plan.quality, Some(&saved)).map(|now| now.output)
+            formats_of_quality(&info(listing), &plan.quality, Some(&saved), false)
+                .map(|now| now.output)
         };
 
         let (audio, plan) = offers.last().unwrap();
