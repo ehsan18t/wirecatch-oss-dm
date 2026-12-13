@@ -128,12 +128,12 @@ impl ResumeSaver {
                     shared.request.total,
                     shared.request.ranged,
                     &self.validators,
-                    remaining.clone(),
+                    remaining,
                 );
-                state.ended_at =
-                    (shared.request.total.is_none() && remaining.is_empty()).then_some(file_len);
+                state.ended_at = (shared.request.total.is_none() && state.remaining.is_empty())
+                    .then_some(file_len);
                 state.save(&self.path, &self.abandoned)?;
-                *saved = Some(remaining);
+                *saved = Some(state.remaining);
                 Ok(())
             },
         );
