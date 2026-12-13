@@ -132,8 +132,7 @@ impl MainWindow {
         if rows.is_empty() {
             return Vec::new();
         }
-        let refs: Vec<_> = rows.iter().collect();
-        let can = Applicable::to(&refs);
+        let can = Applicable::to(&rows);
         let ids: Vec<DownloadId> = rows.iter().map(|row| row.id).collect();
         let named = match rows.as_slice() {
             [only] => format!("\u{201c}{}\u{201d}", only.file_name),
@@ -141,10 +140,9 @@ impl MainWindow {
         };
         let mut entries = Vec::new();
         let each = |title: String, takes: fn(&_) -> bool, command: super::selection::Command| {
-            let rows = rows.clone();
+            let ids = super::selection::eligible(&rows, takes);
             entry(title, "", move |_, window, cx| {
-                let rows: Vec<_> = rows.iter().collect();
-                super::selection::each(&rows, takes, command, window, cx);
+                super::selection::each_id(ids.clone(), command, window, cx);
             })
         };
         if can.pause > 0 {
@@ -171,7 +169,7 @@ impl MainWindow {
         if let [only] = rows.as_slice() {
             entries.extend(about_one(only, &named));
         }
-        entries.extend(self.moves(&refs, &ids, &named, cx));
+        entries.extend(self.moves(&rows, &ids, &named, cx));
         let removed = ids.clone();
         entries.push(entry(
             format!("Remove {named} from the list"),

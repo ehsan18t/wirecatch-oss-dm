@@ -27,7 +27,7 @@ impl MainWindow {
     /// What the menu of row `id` acts on: the selection when it holds the row, else the row.
     fn menu_rows(&self, id: DownloadId, cx: &App) -> Vec<DownloadSummary> {
         if self.selected.contains(&id) {
-            return self.selected_rows(cx);
+            return self.selected_rows(cx).into_iter().cloned().collect();
         }
         self.library
             .read(cx)
@@ -152,10 +152,9 @@ fn fill(menu: PopupMenu, target: Target, cx: &App) -> PopupMenu {
 
 /// The fix, Open, Pause, Resume, Try again and the details.
 fn actions(menu: PopupMenu, target: &Target) -> PopupMenu {
-    let refs: Vec<&DownloadSummary> = target.rows.iter().collect();
-    let can = Applicable::to(&refs);
+    let rows: Vec<&DownloadSummary> = target.rows.iter().collect();
+    let can = Applicable::to(&rows);
     let fix = target.fix();
-    let rows = &target.rows;
     let finished = target
         .only
         .as_ref()
@@ -179,7 +178,7 @@ fn actions(menu: PopupMenu, target: &Target) -> PopupMenu {
         menu.item(each_item(
             "Pause",
             IconName::Pause,
-            rows,
+            &rows,
             applies::can_pause,
             api::pause,
         ))
@@ -188,7 +187,7 @@ fn actions(menu: PopupMenu, target: &Target) -> PopupMenu {
         menu.item(each_item(
             "Resume",
             IconName::Play,
-            rows,
+            &rows,
             applies::can_resume,
             api::resume,
         ))
@@ -199,7 +198,7 @@ fn actions(menu: PopupMenu, target: &Target) -> PopupMenu {
             menu.item(each_item(
                 can.retry_word,
                 IconName::RotateCw,
-                rows,
+                &rows,
                 applies::can_retry,
                 api::retry,
             ))
@@ -337,16 +336,15 @@ fn ending(menu: PopupMenu, target: Target, cx: &App) -> PopupMenu {
 fn each_item(
     label: &'static str,
     icon: IconName,
-    rows: &[DownloadSummary],
+    rows: &[&DownloadSummary],
     takes: fn(&DownloadSummary) -> bool,
     command: super::selection::Command,
 ) -> PopupMenuItem {
-    let rows = rows.to_vec();
+    let ids = super::selection::eligible(rows, takes);
     PopupMenuItem::new(label)
         .icon(icon)
         .on_click(move |_, window, cx| {
-            let rows: Vec<&DownloadSummary> = rows.iter().collect();
-            super::selection::each(&rows, takes, command, window, cx);
+            super::selection::each_id(ids.clone(), command, window, cx);
         })
 }
 

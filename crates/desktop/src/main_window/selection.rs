@@ -111,11 +111,8 @@ impl MainWindow {
     }
 
     /// The selected downloads, in the list's order.
-    pub(super) fn selected_rows(&self, cx: &App) -> Vec<DownloadSummary> {
+    pub(super) fn selected_rows<'a>(&self, cx: &'a App) -> Vec<&'a DownloadSummary> {
         self.chosen(&self.laid(cx), cx)
-            .into_iter()
-            .cloned()
-            .collect()
     }
 
     /// The rows of `laid` the selection's commands reach.
@@ -281,11 +278,12 @@ impl MainWindow {
     /// Space: pauses what of the selection runs or waits, else resumes what is paused.
     pub(super) fn pause_or_resume(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let rows = self.selected_rows(cx);
-        let rows: Vec<&DownloadSummary> = rows.iter().collect();
-        if Applicable::to(&rows).pause > 0 {
-            each(&rows, applies::can_pause, api::pause, window, cx);
+        let pause = eligible(&rows, applies::can_pause);
+        if pause.is_empty() {
+            let resume = eligible(&rows, applies::can_resume);
+            each_id(resume, api::resume, window, cx);
         } else {
-            each(&rows, applies::can_resume, api::resume, window, cx);
+            each_id(pause, api::pause, window, cx);
         }
     }
 
@@ -470,9 +468,8 @@ fn state_buttons(can: &Applicable, compact: bool, cx: &mut Context<'_, MainWindo
              }| {
                 bar_button(id, label, Icon::new(icon), compact).on_click(cx.listener(
                     move |this, _, window, cx| {
-                        let rows = this.selected_rows(cx);
-                        let rows: Vec<&DownloadSummary> = rows.iter().collect();
-                        each(&rows, takes, command, window, cx);
+                        let ids = eligible(&this.selected_rows(cx), takes);
+                        each_id(ids, command, window, cx);
                     },
                 ))
             },
@@ -522,16 +519,12 @@ fn bar_button(
     }
 }
 
-/// Runs `command` on each of `rows` that `takes` it; the first refusal shows in the window.
-pub(super) fn each(
+/// The downloads that take a command, in the selection's order.
+pub(super) fn eligible(
     rows: &[&DownloadSummary],
     takes: fn(&DownloadSummary) -> bool,
-    command: Command,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let ids: Vec<DownloadId> = rows.iter().filter(|r| takes(r)).map(|r| r.id).collect();
-    each_id(ids, command, window, cx);
+) -> Vec<DownloadId> {
+    rows.iter().filter(|r| takes(r)).map(|r| r.id).collect()
 }
 
 /// Runs `command` on each of `ids`; the first refusal shows in the window.
@@ -579,7 +572,7 @@ pub(super) fn folded_among(ids: &[DownloadId], shown: &[DownloadId]) -> Vec<Down
 }
 
 /// What Enter opens: the one selected download, when it finished and is on show.
-fn to_open(rows: &[DownloadSummary], shown: &[DownloadId]) -> Option<DownloadId> {
+fn to_open(rows: &[&DownloadSummary], shown: &[DownloadId]) -> Option<DownloadId> {
     match rows {
         [row]
             if row.status == wirecatch_protocol::app::DownloadStatus::Completed
@@ -730,12 +723,12 @@ mod tests {
         };
         let done = row(1, DownloadStatus::Completed);
         let id = done.id;
-        assert_eq!(to_open(std::slice::from_ref(&done), &[id]), Some(id));
-        assert_eq!(to_open(std::slice::from_ref(&done), &[]), None, "collapsed");
+        assert_eq!(to_open(&[&done], &[id]), Some(id));
+        assert_eq!(to_open(&[&done], &[]), None, "collapsed");
         let running = row(1, DownloadStatus::Downloading);
-        assert_eq!(to_open(&[running], &[id]), None, "not finished");
+        assert_eq!(to_open(&[&running], &[id]), None, "not finished");
         let other = row(2, DownloadStatus::Completed);
-        assert_eq!(to_open(&[done, other], &[id, DownloadId(2)]), None, "two");
+        assert_eq!(to_open(&[&done, &other], &[id, DownloadId(2)]), None, "two");
     }
 
     #[test]
