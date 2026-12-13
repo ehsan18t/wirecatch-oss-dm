@@ -54,14 +54,16 @@ pub fn find<K: Copy + PartialEq>(
     link: &Link<'_>,
     is_local: &dyn Fn(&Url) -> bool,
 ) -> Matched<K> {
-    let on: Vec<RuleQueue<'_, K>> = queues.iter().copied().filter(|q| q.rules.enabled).collect();
-    let matched = first_rule(&on, link, is_local);
-    let any = first_rule(queues, link, is_local);
-    let switched_off = any.filter(|found| {
+    let mut matched = first_rule(queues, link, is_local);
+    let switched_off = matched.take_if(|found| {
         queues
             .iter()
             .any(|q| q.id == found.queue && !q.rules.enabled)
     });
+    if switched_off.is_some() {
+        let on: Vec<_> = queues.iter().copied().filter(|q| q.rules.enabled).collect();
+        matched = first_rule(&on, link, is_local);
+    }
     Matched {
         matched,
         switched_off,
