@@ -68,6 +68,12 @@ pub fn list_downloads(m: &Manager) -> Vec<DownloadSummary> {
     m.list_downloads()
 }
 
+/// The download ids in the same order as [`list_downloads`].
+#[must_use]
+pub fn download_order(m: &Manager) -> Vec<DownloadId> {
+    m.download_order()
+}
+
 /// Adds a download from the app (paste, Add dialog, a link passed on the command line).
 ///
 /// # Errors

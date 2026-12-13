@@ -98,14 +98,21 @@ impl Manager {
     /// The UI may rely on this order.
     #[must_use]
     pub fn list_downloads(&self) -> Vec<DownloadSummary> {
+        self.in_download_order(Entry::summary)
+    }
+
+    /// The ids in [`list_downloads`](Self::list_downloads) order, without copying the rows.
+    #[must_use]
+    pub fn download_order(&self) -> Vec<DownloadId> {
+        self.in_download_order(|entry| entry.row.id)
+    }
+
+    fn in_download_order<T>(&self, project: impl Fn(&Entry) -> T) -> Vec<T> {
         let state = self.lock();
         let mut entries: Vec<&Entry> = state.visible().collect();
         let queue_index = |id: QueueId| state.queues.iter().position(|s| s.queue.id == id);
         entries.sort_by_key(|e| (queue_index(e.row.queue), e.position));
-        entries
-            .into_iter()
-            .map(super::state::Entry::summary)
-            .collect()
+        entries.into_iter().map(project).collect()
     }
 
     /// One download, as [`list_downloads`](Self::list_downloads) shows it.
