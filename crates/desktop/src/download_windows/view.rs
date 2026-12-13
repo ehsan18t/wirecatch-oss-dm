@@ -1215,6 +1215,10 @@ impl DownloadWindow {
                 cx,
             ))
             .child(said)
+            .children(
+                crate::text::media_install_hint(!installing)
+                    .map(|hint| div().text_role(Role::Meta, cx).child(hint)),
+            )
             .child(actions(vec![
                 button("addon-cancel", "Cancel", ButtonVariant::Ghost, false).on_click(
                     cx.listener(move |view, _, _, cx| {
