@@ -84,14 +84,14 @@ impl Source {
         let mut info = match self {
             Source::HlsMaster { url, master } => hls_master_info(fetcher, url, master).await?,
             Source::HlsMedia { url, media } => hls_media_info(url, media),
-            Source::Dash { url, mpd } => dash_info(url, mpd),
+            Source::Dash { url, mpd } => return dash_info(url, mpd),
         };
-        info.auto = self.auto_picks(&info);
+        info.auto = self.hls_auto_picks(&info);
         Ok(info)
     }
 
     /// What [`Choice::Auto`] picks for each kind, by track id.
-    fn auto_picks(&self, info: &StreamInfo) -> AutoPicks {
+    fn hls_auto_picks(&self, info: &StreamInfo) -> AutoPicks {
         let ids = self.ids();
         let id = |pick: Option<Pick>| pick.and_then(|p| ids.of(p)).map(str::to_string);
         // A choice that cannot be made picks nothing, as the download would refuse it.
@@ -310,15 +310,30 @@ fn hls_media_info(url: &Url, media: &Media) -> StreamInfo {
 }
 
 /// What a DASH manifest offers.
-fn dash_info(url: &Url, mpd: &Mpd) -> StreamInfo {
+fn dash_info(url: &Url, mpd: &Mpd) -> Result<StreamInfo> {
     let ids = Ids::of_mpd(mpd);
     let tracks = |kind: Kind| {
         mpd.reps
             .iter()
-            .zip(ids.representations.iter().cloned())
+            .zip(&ids.representations)
             .filter(move |(r, _)| r.kind == kind)
+            .map(|(r, id)| (r, id.clone()))
     };
-    StreamInfo {
+    // Unlike HLS audio groups, DASH picks the same audio with every video and on its own.
+    let picked = select::from_mpd(mpd, &ids, &Choice::Auto, &Choice::Auto)?;
+    let id = |pick: Option<Pick>| pick.and_then(|p| ids.of(p)).map(str::to_owned);
+    let video = id(picked.video);
+    let audio_alone = id(picked.audio);
+    let others = tracks(Kind::Video)
+        .map(|(_, id)| id)
+        .filter(|id| Some(id) != video.as_ref());
+    let audio_with = video
+        .iter()
+        .cloned()
+        .chain(others)
+        .map(|id| (id, audio_alone.clone()))
+        .collect();
+    Ok(StreamInfo {
         kind: StreamKind::Dash,
         url: url.clone(),
         duration: mpd.duration.and_then(seconds),
@@ -353,8 +368,12 @@ fn dash_info(url: &Url, mpd: &Mpd) -> StreamInfo {
                 name: r.label.as_deref().map(String::from),
             })
             .collect(),
-        auto: AutoPicks::default(),
-    }
+        auto: AutoPicks {
+            video,
+            audio_with,
+            audio_alone,
+        },
+    })
 }
 
 /// The playlist and codecs of what `pick` names in `master`: a variant's playlist with its codecs, or a rendition's playlist (renditions name none).
