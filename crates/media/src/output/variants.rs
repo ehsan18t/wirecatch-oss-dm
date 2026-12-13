@@ -219,13 +219,16 @@ pub(crate) fn video_variants(
         return as_it_comes(kept);
     }
     variants.push(kept);
+    let needs_embedded_audio = original.1.is_none() && original.0.has_audio();
     for (format, container) in [
         (OutputFormat::Mp4, Container::Mp4),
         (OutputFormat::Mkv, Container::Mkv),
         (OutputFormat::Webm, Container::Webm),
     ] {
         let fits = |f: &&Format| {
-            ffmpeg_may_read(f) && video_codec(f).is_some_and(|c| container.holds_video(c))
+            (!needs_embedded_audio || f.has_audio())
+                && ffmpeg_may_read(f)
+                && video_codec(f).is_some_and(|c| container.holds_video(c))
         };
         let audio_fits = |f: &&Format| audio_codec(f).is_some_and(|c| container.holds_audio(c));
         // MKV holds anything, so it keeps the original streams.
@@ -574,13 +577,19 @@ mod tests {
         assert!(webm.fit.embeds_subtitles && webm.fit.chapters);
     }
 
-    /// A single file with video and audio (no separate streams).
     #[test]
-    fn a_file_with_video_and_audio_is_kept_together_when_it_fits() {
-        let both = format(serde_json::json!({
-            "format_id": "18", "ext": "mp4", "vcodec": "avc1", "acodec": "mp4a.40.2", "height": 360, "url": "u"
-        }));
-        let variants = video_variants(&[&both], &[], (&both, None), "mp4", Some(360), None);
+    fn save_as_keeps_sound_when_the_other_videos_are_silent() {
+        let both = listed("18", "mp4", ("avc1", "mp4a.40.2"), Some(720), 30.0, 1300.0);
+        let avc = listed("136", "mp4", ("avc1", "none"), Some(720), 30.0, 2100.0);
+        let vp9 = listed("247", "webm", ("vp9", "none"), Some(720), 30.0, 2100.0);
+        let variants = video_variants(
+            &[&both, &avc, &vp9],
+            &[],
+            (&both, None),
+            "mp4",
+            Some(720),
+            None,
+        );
         let mp4 = variants
             .iter()
             .find(|v| v.fit.format == OutputFormat::Mp4)
