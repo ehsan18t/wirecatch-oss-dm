@@ -62,6 +62,21 @@ fn the_speed_limit_is_a_limit_in_megabytes_with_a_value_to_start_from() {
 }
 
 #[test]
+fn the_media_summary_shows_the_format_for_the_selected_quality() {
+    let mut settings = default_settings();
+    settings.media.video.format = OutputFormat::Mp4;
+    settings.media.audio.format = OutputFormat::Mp3;
+    for (quality, expected) in [
+        (VideoQuality::AudioOnly, "Audio only · MP3"),
+        (VideoQuality::Best, "Best available · MP4"),
+        (VideoQuality::Height(900), "900p · MP4"),
+    ] {
+        settings.media.quality = quality;
+        assert_eq!(media_group(&settings).summary.as_deref(), Some(expected));
+    }
+}
+
+#[test]
 fn a_new_audio_format_keeps_the_nearest_quality_it_offers() {
     let mut settings = default_settings();
     settings.media.audio.format = OutputFormat::Mp3;
