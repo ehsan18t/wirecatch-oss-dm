@@ -177,7 +177,7 @@ mod tests {
     use super::*;
 
     /// Run the opening task outside the app update so its builder can borrow the app.
-    pub(super) fn open_window<T>(
+    pub(super) fn open_window<T: 'static>(
         cx: &gpui_kit::TestAppContext,
         open: impl FnOnce(&mut gpui_kit::App) -> gpui_kit::Task<gpui_kit::Result<T>>,
     ) -> T {
