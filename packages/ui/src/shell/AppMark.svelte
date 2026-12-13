@@ -9,6 +9,9 @@
   }
 
   let { size = 'md', class: className }: Props = $props();
+  const drawing = $derived(
+    size === 'xs' || size === 'sm' || size === 'md' ? mark.small : mark.regular,
+  );
 </script>
 
 <svg
@@ -18,14 +21,13 @@
   focusable="false"
 >
   <rect width={mark.size} height={mark.size} rx={mark.radius} fill={mark.tile} />
-  {#each mark.strokes as stroke (stroke.d)}
-    <path
-      d={stroke.d}
-      fill="none"
-      stroke={stroke.color}
-      stroke-width={mark.strokeWidth}
-      stroke-linecap="round"
-      stroke-linejoin="round"
-    />
-  {/each}
+  <path
+    d={drawing.file}
+    stroke={mark.paper}
+    fill="none"
+    stroke-width={drawing.width}
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path d={drawing.arrow} fill={mark.ember} />
 </svg>

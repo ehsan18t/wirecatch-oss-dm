@@ -155,11 +155,15 @@ describe('Media on this page', () => {
     expect(within(region).getByText('Video stream (HLS)')).toBeTruthy();
     expect(within(region).getByText('song.mp3, 3.50 MB')).toBeTruthy();
     expect(
-      within(region).getByRole('button', { name: 'Download Video stream (HLS): cdn.example.com' }),
-    ).toBeTruthy();
+      within(region)
+        .getByRole('button', { name: 'Download Video stream (HLS): cdn.example.com' })
+        .textContent.trim(),
+    ).toBe('Download');
     expect(
-      within(region).getByRole('button', { name: 'Download Audio file: song.mp3' }),
-    ).toBeTruthy();
+      within(region)
+        .getByRole('button', { name: 'Download Audio file: song.mp3' })
+        .textContent.trim(),
+    ).toBe('Download');
   });
 
   it('counts many items and lists every one, each with its own button', async () => {

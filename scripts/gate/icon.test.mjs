@@ -5,20 +5,23 @@ import { test } from 'node:test';
 import { iconProblem } from './icon.mjs';
 import { ROOT } from './process.mjs';
 
-const icon = readFileSync(join(ROOT, 'crates/desktop/assets/icons/icon.svg'), 'utf8');
+const icons = join(ROOT, 'crates/desktop/assets/icons');
+const regular = readFileSync(join(icons, 'icon.svg'), 'utf8');
+const small = readFileSync(join(icons, 'icon-16.svg'), 'utf8');
 
-test("the repository's icon draws the mark", () => {
-  assert.equal(iconProblem(icon), null);
+test('both desktop icons match the shared drawings and cannot be swapped', () => {
+  assert.equal(iconProblem('icon.svg', regular), null);
+  assert.equal(iconProblem('icon-16.svg', small), null);
+  assert.match(iconProblem('icon-16.svg', regular), /icon-16\.svg differs/);
+  assert.match(iconProblem('icon.svg', small), /icon\.svg differs/);
 });
 
-test('a stale path, tile or stroke is reported', () => {
+test('a changed outline, arrow or tile is reported', () => {
   for (const changed of [
-    icon.replace(/d="M[^"]+"/, 'd="M0 0H1"'),
-    icon.replace(/fill="#[^"]+"/, 'fill="none"'),
-    icon.replace(/stroke="#[^"]+"/, 'stroke="none"'),
-    icon.replace('stroke-linecap="round"', 'stroke-linecap="butt"'),
-    icon.replace(/stroke-width="[^"]+"/, 'stroke-width="0"'),
+    regular.replace(/stroke-width="[^"]+"/, 'stroke-width="0"'),
+    regular.replace(/d="M[^"]+Z"/, 'd="M0 0Z"'),
+    regular.replace(/fill="#[^"]+"/, 'fill="none"'),
   ]) {
-    assert.match(iconProblem(changed), /icon\.svg differs/);
+    assert.match(iconProblem('icon.svg', changed), /icon\.svg differs/);
   }
 });

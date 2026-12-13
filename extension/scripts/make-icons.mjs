@@ -36,6 +36,7 @@ function ico(images) {
 }
 
 writeFileSync(join(ICON_DIR, 'icon.svg'), iconSvg());
+writeFileSync(join(ICON_DIR, 'icon-16.svg'), iconSvg('small'));
 await withIconPage(async ({ png }) => {
   const images = new Map();
   for (const size of new Set([...TOOLBAR, ...DESKTOP.keys(), ...WINDOWS])) {

@@ -1,4 +1,4 @@
-// Renders the Windows installer's high-DPI PNG wizard assets from the single sources of truth: config/product.toml, crates/desktop/assets/icons/icon.svg, and crates/desktop/assets/theme.json (D29, D298). Run after changing any of those files.
+// Renders the Windows installer's high-DPI PNG wizard assets from the single sources of truth: config/product.toml, crates/desktop/assets/icons/icon.svg, and crates/desktop/assets/theme.json (D29, D299). Run after changing any of those files.
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,6 +16,7 @@ const WAVE_HEIGHT_RATIO = 0.22;
 
 const ACCENTS = {
   light: {
+    name: 'Graphite',
     bottomBg: '#e8e8eb',
     accent: '#292b33',
     accentFade: 'rgba(41, 43, 51, 0)',
@@ -26,6 +27,7 @@ const ACCENTS = {
     waveFillBottom: 'rgba(41, 43, 51, 0.01)',
   },
   dark: {
+    name: 'Ember',
     bottomBg: '#202126',
     accent: '#ff8d69',
     accentFade: 'rgba(255, 141, 105, 0)',
@@ -48,14 +50,14 @@ function escapeHtml(text) {
 function loadThemePalettes() {
   const parsed = JSON.parse(readFileSync(THEME_PATH, 'utf8'));
   const palettes = {};
-  for (const mode of ['light', 'dark']) {
-    const scheme = parsed.themes.find((theme) => theme.mode === mode);
-    if (!scheme) throw new Error(`Missing ${mode} theme in ${THEME_PATH}.`);
+  for (const [mode, palette] of Object.entries(ACCENTS)) {
+    const scheme = parsed.themes.find((theme) => theme.name === palette.name);
+    if (!scheme) throw new Error(`Missing ${palette.name} theme in ${THEME_PATH}.`);
     const { colors } = scheme;
     palettes[mode] = {
-      ...ACCENTS[mode],
+      ...palette,
       topBg: colors['sidebar.background'],
-      edge: colors['sidebar.border'],
+      edge: colors.border,
       title: colors.foreground,
       subtitle: colors['muted.foreground'],
       dotRing: mode === 'light' ? colors['sidebar.background'] : ACCENTS.dark.bottomBg,

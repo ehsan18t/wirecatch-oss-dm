@@ -12,13 +12,19 @@ describe('AppMark', () => {
     expect(svg?.getAttribute('class')).toContain('size-icon-lg');
   });
 
-  it('keeps the shared tile and stroke colours on any theme', () => {
-    const { container } = render(AppMark);
+  it('switches both paths from the small drawing to the popup drawing', async () => {
+    const { container, rerender } = render(AppMark, { size: 'md' });
+    const paths = () => Array.from(container.querySelectorAll('path'), (p) => p.getAttribute('d'));
+    expect(paths()).toEqual([mark.small.file, mark.small.arrow]);
+    expect(container.querySelector('path')?.getAttribute('stroke-width')).toBe(
+      String(mark.small.width),
+    );
+
+    await rerender({ size: '2xl' });
+    expect(paths()).toEqual([mark.regular.file, mark.regular.arrow]);
+    expect(container.querySelector('path')?.getAttribute('stroke-width')).toBe(
+      String(mark.regular.width),
+    );
     expect(container.querySelector('rect')?.getAttribute('fill')).toBe(mark.tile);
-    const paths = Array.from(container.querySelectorAll('path'), (path) => ({
-      d: path.getAttribute('d'),
-      color: path.getAttribute('stroke'),
-    }));
-    expect(paths).toEqual(mark.strokes);
   });
 });

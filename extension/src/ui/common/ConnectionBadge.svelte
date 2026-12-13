@@ -14,5 +14,11 @@
 </script>
 
 <p aria-live="polite">
-  <Badge tone={badge.tone} dot>{badge.label}</Badge>
+  <Badge
+    tone={status.state === 'connected' ? 'neutral' : badge.tone}
+    class={status.state === 'connected'
+      ? 'h-control-sm rounded-sm bg-control px-2.5 text-ink'
+      : 'h-control-sm rounded-sm'}
+    dot>{badge.label}</Badge
+  >
 </p>
