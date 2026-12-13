@@ -375,12 +375,13 @@ mod tests {
                 assert_ne!(theme.background, classic);
                 let (tone, label) = fixed_colors(Accent::GraphiteEmber, dark);
                 assert!(contrast(tone, label) >= MIN_CONTRAST);
-                let selected = theme.list.blend(tone.opacity(SELECTED_ROW_TINT));
+                let list = theme.colors.list;
+                let selected = list.blend(tone.opacity(SELECTED_ROW_TINT));
                 let stripe = selection_border(Accent::GraphiteEmber, tone);
-                for behind in [theme.list, selected] {
+                for behind in [list, selected] {
                     let edge = behind.blend(stripe);
                     assert!(contrast(edge, selected) >= 3.);
-                    assert!(contrast(edge, theme.list) >= 3.);
+                    assert!(contrast(edge, list) >= 3.);
                 }
                 for ink in [
                     tone,
