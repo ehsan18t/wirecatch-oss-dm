@@ -71,6 +71,10 @@ pub fn plan(
         running_total += 1;
     }
 
+    if running_total >= global_max {
+        return out;
+    }
+
     let mut waiting: HashMap<QueueId, Vec<&DownloadView>> = HashMap::new();
     for d in downloads.iter().filter(|d| d.activity == Activity::Waiting) {
         waiting.entry(d.queue).or_default().push(d);
