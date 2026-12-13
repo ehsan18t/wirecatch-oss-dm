@@ -13,6 +13,8 @@ const PRODUCT_PATH = join(ROOT, 'config', 'product.toml');
 const SUBTITLE = 'Download manager';
 const BASE_SIDEBAR_WIDTH = 202;
 const WAVE_HEIGHT_RATIO = 0.22;
+// Inno fills the top-right square edge to edge. Centre a 40px mark in its 58px header at 100%.
+const SMALL_IMAGE_INSET = 9 / 58;
 
 const ACCENTS = {
   light: {
@@ -160,7 +162,8 @@ await withIconPage(async ({ page, iconDataUri, png }) => {
   const product = readProduct(readFileSync(PRODUCT_PATH, 'utf8'));
   const palettes = loadThemePalettes();
   for (const [dpi, [size]] of WIZARD_SMALL_TIERS) {
-    writeFileSync(join(OUT_DIR, `wizard-small-${dpi}.png`), await png(size));
+    const inset = Math.round(size * SMALL_IMAGE_INSET);
+    writeFileSync(join(OUT_DIR, `wizard-small-${dpi}.png`), await png(size, inset));
   }
   for (const [mode, palette] of Object.entries(palettes)) {
     for (const [dpi, [width, height]] of WIZARD_SIDEBAR_TIERS) {

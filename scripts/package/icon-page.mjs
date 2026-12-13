@@ -29,11 +29,12 @@ export async function withIconPage(render) {
   const browser = await launchBrowser();
   try {
     const page = await browser.newPage({ deviceScaleFactor: 1 });
-    const png = async (size) => {
-      const src = size === 16 ? dataUri('icon-16.svg') : iconDataUri;
+    const png = async (size, inset = 0) => {
+      const iconSize = size - 2 * inset;
+      const src = iconSize === 16 ? dataUri('icon-16.svg') : iconDataUri;
       await page.setViewportSize({ width: size, height: size });
-      await page.setContent(`<!doctype html><body style="margin:0">
-        <img style="display:block" width="${size}" height="${size}" src="${src}">`);
+      await page.setContent(`<!doctype html><body style="margin:${inset}px">
+        <img style="display:block" width="${iconSize}" height="${iconSize}" src="${src}">`);
       return page.screenshot({ omitBackground: true });
     };
     await render({ page, iconDataUri, png });
