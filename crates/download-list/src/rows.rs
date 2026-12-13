@@ -1,7 +1,7 @@
 //! The downloads as the windows keep them, in the manager's order, with what a window asks on
 //! every progress tick kept ready, so a tick costs what changed and not the whole list.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Deref;
 
 use wirecatch_protocol::app::{DownloadStatus, DownloadSummary, ProcessingStep};
@@ -197,30 +197,51 @@ impl Rows {
     }
 
     pub fn remove(&mut self, ids: &[DownloadId]) {
-        let gone: HashSet<DownloadId> = ids.iter().copied().collect();
-        let (kept, removed): (Vec<_>, Vec<_>) = std::mem::take(&mut self.list)
-            .into_iter()
-            .partition(|row| !gone.contains(&row.id));
-        self.list = kept;
-        for row in &removed {
-            self.all.take(row);
-            self.leave_queue(row);
+        for id in ids {
+            self.places.remove(id);
         }
-        self.index();
+        let mut list = std::mem::take(&mut self.list);
+        let mut next = 0;
+        list.retain(|row| {
+            if let Some(place) = self.places.get_mut(&row.id) {
+                *place = next;
+                next += 1;
+                true
+            } else {
+                self.all.take(row);
+                self.leave_queue(row);
+                false
+            }
+        });
+        // At exactly half full, alternating one add and one removal could resize every time.
+        if 2 * list.len() < list.capacity() {
+            list.shrink_to_fit();
+            self.places.shrink_to_fit();
+        }
+        self.list = list;
         self.revision += 1;
     }
 
     /// Puts `ids_in_order` in that order among the places they hold.
     pub fn reorder(&mut self, ids_in_order: &[DownloadId]) {
-        let mut places: Vec<usize> = ids_in_order
-            .iter()
-            .filter_map(|id| self.places.get(id).copied())
-            .collect();
-        let rows: Vec<DownloadSummary> = places.iter().map(|at| self.list[*at].clone()).collect();
+        let mut places = Vec::with_capacity(ids_in_order.len());
+        places.extend(
+            ids_in_order
+                .iter()
+                .filter_map(|id| self.places.get(id).copied()),
+        );
         places.sort_unstable();
-        for (place, row) in places.into_iter().zip(rows) {
-            self.places.insert(row.id, place);
-            self.list[place] = row;
+        let mut targets = places.into_iter();
+        for id in ids_in_order {
+            // A row may have left since the order was requested. It takes no place.
+            if let Some(place) = self.places.get_mut(id)
+                && let Some(target) = targets.next()
+                && *place != target
+            {
+                let from = std::mem::replace(place, target);
+                self.list.swap(from, target);
+                self.places.insert(self.list[from].id, from);
+            }
         }
         self.revision += 1;
     }
@@ -379,12 +400,14 @@ mod tests {
         let mut rows = rows(vec![
             row(1, 1, DownloadStatus::Queued, 0),
             row(2, 1, DownloadStatus::Queued, 0),
+            row(4, 2, DownloadStatus::Queued, 0),
             row(3, 1, DownloadStatus::Queued, 0),
         ]);
-        rows.remove(&[DownloadId(1)]);
-        rows.reorder(&[DownloadId(3), DownloadId(2)]);
+        rows.remove(&[DownloadId(1), DownloadId(1)]);
+        rows.reorder(&[DownloadId(1), DownloadId(3), DownloadId(2)]);
         let order: Vec<i64> = rows.iter().map(|row| row.id.0).collect();
-        assert_eq!(order, [3, 2]);
+        assert_eq!(order, [3, 4, 2]);
+        assert_in_step(&rows);
         assert_eq!(rows.find(DownloadId(2)).map(|row| row.id.0), Some(2));
         assert!(rows.find(DownloadId(1)).is_none());
     }
