@@ -283,6 +283,12 @@ pub const REMEMBER_CHOICES: &str = "Remember these choices";
 /// The quality window's switch and its setting (D50).
 pub const ASK_EACH_VIDEO: &str = "Ask before each video";
 
+/// The optional media programs are x64 even in the Linux ARM64 desktop build.
+pub fn media_install_hint(offered: bool) -> Option<&'static str> {
+    (offered && cfg!(all(target_os = "linux", target_arch = "aarch64")))
+        .then_some("On Linux ARM64, you may need emulation to run the add-on's x64 programs.")
+}
+
 /// The formats a video can be saved as, in the order a menu lists them (`OutputFormat::saves_video`).
 pub const VIDEO_FORMATS: &[(OutputFormat, &str)] = &[
     (OutputFormat::Original, "Original"),
