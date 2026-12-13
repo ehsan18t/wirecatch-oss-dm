@@ -15,11 +15,8 @@ pub enum VideoCodec {
     H264,
     /// H.265 (HEVC), Dolby Vision included.
     H265,
-    /// VP8.
     Vp8,
-    /// VP9.
     Vp9,
-    /// AV1.
     Av1,
     /// Any other video codec, such as MPEG-4 Part 2 or Theora.
     Other,
@@ -76,15 +73,11 @@ impl VideoCodec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioCodec {
-    /// AAC.
     Aac,
     /// MPEG audio layer 3.
     Mp3,
-    /// Opus.
     Opus,
-    /// Vorbis.
     Vorbis,
-    /// FLAC.
     Flac,
     /// Apple Lossless.
     Alac,
@@ -333,16 +326,6 @@ impl Container {
         matches!(self, Container::Mp4 | Container::Mkv | Container::Webm)
     }
 
-    /// The same kind of file for audio alone: M4A for MP4, MKA for Matroska.
-    #[must_use]
-    pub fn for_audio_only(self) -> Container {
-        match self {
-            Container::Mp4 => Container::M4a,
-            Container::Mkv => Container::Mka,
-            other => other,
-        }
-    }
-
     /// Whether a video in `codec` goes in as is. MP4 takes H.264 and H.265 only: VP9 and AV1 in MP4 are valid but many players and editors refuse them, and MP4 is chosen for those players (D24).
     #[must_use]
     pub fn holds_video(self, codec: VideoCodec) -> bool {
@@ -534,7 +517,6 @@ mod tests {
         assert_eq!(Container::Mp4.fallback(), Some(Container::Mkv));
         assert_eq!(Container::M4a.fallback(), Some(Container::Mka));
         assert_eq!(Container::Mkv.fallback(), None);
-        assert_eq!(Container::Mp4.for_audio_only(), Container::M4a);
     }
 
     #[test]
