@@ -442,9 +442,7 @@ fn ftp_reply(code: u16, message: &str) -> UserError {
             FixAction::Retry,
         ),
         _ => fix(
-            format!(
-                "The FTP server refused the download (\"{code} {said}\"). Try again, or refresh the link if it keeps happening."
-            ),
+            format!("The FTP server refused the download (\"{code} {said}\"). Try again."),
             FixAction::Retry,
         ),
     }
@@ -483,9 +481,7 @@ fn http_status(status: u16, worked: Worked) -> UserError {
             FixAction::Retry,
         ),
         _ => fix(
-            format!(
-                "The server rejected the download (error {status}). Try again, or refresh the link if it keeps happening."
-            ),
+            format!("The server rejected the download (error {status}). Try again."),
             FixAction::Retry,
         ),
     }
@@ -892,6 +888,19 @@ mod tests {
         assert!(vanished(Worked::Before).contains(KEPT));
         assert!(!vanished(Worked::BeforeStartsOver).contains(KEPT));
         assert!(!vanished(Worked::Never).contains(KEPT));
+    }
+
+    #[test]
+    fn a_rejected_download_suggests_retry_without_a_link_refresh() {
+        for (error, code) in [
+            (http_status(400, Worked::Never), "400"),
+            (ftp_reply(502, "Command not implemented"), "502"),
+        ] {
+            assert_eq!(error.fix, Some(FixAction::Retry));
+            assert!(error.message.contains(code), "{}", error.message);
+            assert!(error.message.contains("Try again"), "{}", error.message);
+            assert!(!error.message.contains("refresh"), "{}", error.message);
+        }
     }
 
     #[test]
