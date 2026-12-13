@@ -98,6 +98,16 @@ pub struct Updates {
 }
 
 impl Updates {
+    fn set_stage(&mut self, stage: Stage) {
+        if let Stage::Downloading { update, .. } = &stage
+            && self.dismissed.as_ref() == Some(&update.version)
+        {
+            self.dismissed = None;
+        }
+        self.refresh = None;
+        self.stage = stage;
+    }
+
     /// Whether to look now. Never interrupt an update the person already chose.
     fn choice_changed(&mut self) -> bool {
         self.look_again = self.stage.busy();
@@ -161,8 +171,7 @@ pub fn entity(cx: &App) -> Entity<Updates> {
 
 fn set(stage: Stage, cx: &mut App) {
     entity(cx).update(cx, |updates, cx| {
-        updates.refresh = None;
-        updates.stage = stage;
+        updates.set_stage(stage);
         cx.notify();
     });
 }
@@ -387,6 +396,28 @@ mod tests {
         changed.page = "https://example.test/another".parse()?;
         let fresh = failed.offer(changed.clone());
         assert!(matches!(fresh, Stage::Available(update) if update == changed));
+        Ok(())
+    }
+
+    #[test]
+    fn an_install_overrides_later_for_its_version_only() -> Result<(), Box<dyn std::error::Error>> {
+        let update = release()?;
+        let same = Some(update.version.clone());
+        let other = Some("1.9.0".to_owned());
+        for (dismissed, expected) in [(same, None), (other.clone(), other)] {
+            let mut updates = Updates {
+                dismissed: dismissed.clone(),
+                ..Updates::default()
+            };
+            updates.set_stage(Stage::Available(update.clone()));
+            assert_eq!(updates.dismissed, dismissed);
+            updates.set_stage(Stage::Downloading {
+                update: update.clone(),
+                progress: Arc::default(),
+                cancel: CancellationToken::new(),
+            });
+            assert_eq!(updates.dismissed, expected);
+        }
         Ok(())
     }
 
