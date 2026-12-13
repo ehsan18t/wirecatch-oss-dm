@@ -1,5 +1,26 @@
 //! What the system says about how the app should look.
 
+/// The monitor under a physical tray point and its effective scale. GPUI identifies Windows
+/// displays by their `HMONITOR` but does not expose their scale before opening a window.
+#[cfg(windows)]
+#[must_use]
+pub fn tray_monitor(x: i32, y: i32) -> Option<(u64, f64)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+
+    // SAFETY: the point is passed by value. The returned monitor is borrowed from the system.
+    let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
+    if monitor.is_null() {
+        return None;
+    }
+    let (mut horizontal, mut vertical) = (0, 0);
+    // SAFETY: the system monitor is non-null and both outputs are writable for the call.
+    let status =
+        unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut horizontal, &mut vertical) };
+    (status >= 0 && horizontal > 0).then_some((monitor as u64, f64::from(horizontal) / 96.))
+}
+
 /// The accent colour chosen in Windows, as red, green and blue; `None` when the system does not
 /// say.
 #[cfg(windows)]

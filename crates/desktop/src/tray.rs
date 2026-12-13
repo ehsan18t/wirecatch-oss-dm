@@ -2,7 +2,10 @@
 //! all, Queues, Speed limit, Proxy, Quit), a left click that opens the window, and a tooltip with
 //! the live speed or why the download list could not open.
 
-use gpui_kit::{App, Entity, Global};
+#[cfg(any(windows, test))]
+mod popup;
+
+use gpui_kit::{App, AppContext as _, Entity, Global};
 use tokio::sync::mpsc::error::SendError;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -29,7 +32,11 @@ struct Tray {
     icon: TrayIcon,
     library: Entity<Library>,
     tooltip: String,
-    choices: Choices,
+    choices: Entity<Choices>,
+    #[cfg(windows)]
+    clicks: tokio::sync::mpsc::UnboundedSender<Clicked>,
+    #[cfg(windows)]
+    opening: bool,
     /// What `choices` were read from.
     read_from: Option<Revisions>,
 }
@@ -48,6 +55,41 @@ impl Global for Tray {}
 enum Clicked {
     Icon,
     Menu(String),
+    #[cfg(any(windows, test))]
+    Context(tray_icon::dpi::PhysicalPosition<f64>),
+}
+
+fn icon_click(event: &TrayIconEvent) -> Option<Clicked> {
+    match event {
+        TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } => Some(Clicked::Icon),
+        #[cfg(any(windows, test))]
+        TrayIconEvent::Click {
+            button: MouseButton::Right,
+            button_state: MouseButtonState::Up,
+            position,
+            rect,
+            ..
+        } => {
+            // Keyboard invocation can leave the cursor on another monitor.
+            let origin = rect.position;
+            let (w, h) = (f64::from(rect.size.width), f64::from(rect.size.height));
+            let mut anchor = *position;
+            if w > 0.
+                && h > 0.
+                && (!(origin.x..origin.x + w).contains(&position.x)
+                    || !(origin.y..origin.y + h).contains(&position.y))
+            {
+                anchor.x = origin.x + w / 2.;
+                anchor.y = origin.y + h / 2.;
+            }
+            Some(Clicked::Context(anchor))
+        }
+        _ => None,
+    }
 }
 
 /// Puts the icon in the tray, following `library`. Without one, closing the window quits.
@@ -64,21 +106,23 @@ pub fn start(library: &Entity<Library>, cx: &mut App) {
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         app_may_be_quitting(&menu_clicks.send(Clicked::Menu(event.id.0)));
     }));
+    #[cfg(windows)]
+    let commands = clicks.clone();
     TrayIconEvent::set_event_handler(Some(move |event| {
-        if let TrayIconEvent::Click {
-            button: MouseButton::Left,
-            button_state: MouseButtonState::Up,
-            ..
-        } = event
-        {
-            app_may_be_quitting(&clicks.send(Clicked::Icon));
+        if let Some(click) = icon_click(&event) {
+            app_may_be_quitting(&clicks.send(click));
         }
     }));
+    let choices = cx.new(|_| Choices::default());
     cx.set_global(Tray {
         icon,
         library: library.clone(),
         tooltip: String::new(),
-        choices: Choices::default(),
+        choices,
+        #[cfg(windows)]
+        clicks: commands,
+        #[cfg(windows)]
+        opening: false,
         read_from: None,
     });
     cx.spawn(async move |cx| {
@@ -116,6 +160,7 @@ fn build() -> Result<TrayIcon, String> {
         .with_tooltip(tooltip(0, 0))
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
+        .with_menu_on_right_click(!cfg!(windows))
         .build()
         .map_err(|e| e.to_string())
 }
@@ -246,7 +291,7 @@ fn follow(library: &Entity<Library>, cx: &mut App) {
             })
     });
     let new_tooltip = tray.tooltip != tooltip;
-    let new_choices = choices.filter(|choices| tray.choices != *choices);
+    let new_choices = choices.filter(|choices| tray.choices.read(cx) != choices);
     let tray = cx.global_mut::<Tray>();
     tray.read_from = Some(revisions);
     if new_tooltip {
@@ -260,7 +305,11 @@ fn follow(library: &Entity<Library>, cx: &mut App) {
             Ok(menu) => tray.icon.set_menu(Some(Box::new(menu))),
             Err(e) => tracing::debug!("could not change the tray menu: {e}"),
         }
-        tray.choices = choices;
+        let model = tray.choices.clone();
+        model.update(cx, |current, cx| {
+            *current = choices;
+            cx.notify();
+        });
     }
 }
 
@@ -306,7 +355,14 @@ impl Shell for AppShell<'_> {
 }
 
 fn on_click(click: Clicked, cx: &mut App) {
+    if !exists(cx) || lifecycle::is_quitting(cx) {
+        return;
+    }
     let id = match click {
+        #[cfg(windows)]
+        Clicked::Context(anchor) => return popup::show(anchor, cx),
+        #[cfg(all(test, not(windows)))]
+        Clicked::Context(_) => return,
         Clicked::Icon => return main_window::bring_up(&Asked::Window, cx),
         Clicked::Menu(id) => id,
     };
@@ -346,7 +402,7 @@ fn put_ticks_back(cx: &mut App) {
     let Some(tray) = cx.try_global::<Tray>() else {
         return;
     };
-    match menu(&tray.choices) {
+    match menu(tray.choices.read(cx)) {
         Ok(menu) => cx.global_mut::<Tray>().icon.set_menu(Some(Box::new(menu))),
         Err(e) => tracing::debug!("could not change the tray menu: {e}"),
     }
@@ -375,6 +431,37 @@ mod tests {
     fn a_name_shows_its_ampersand() {
         assert_eq!(menu_text("Work & play"), "Work && play");
         assert_eq!(menu_text("Plain"), "Plain");
+    }
+
+    #[tokio::test]
+    async fn choosing_a_high_speed_limit_saves_the_exact_rate_and_checks_only_that_preset() {
+        use wirecatch_core::{ComputerProxy, KnownFolders, ManagerConfig};
+
+        let dir = wirecatch_test_support::private_dir("tray-speed").unwrap();
+        let mut config = ManagerConfig::new(
+            dir.path().join("data"),
+            KnownFolders::under_home(dir.path()),
+        )
+        .with_computer_proxy(ComputerProxy::Given(None));
+        config.addon_sources.ytdlp_releases = None;
+        let mut manager = Manager::open(config.clone()).await.unwrap();
+        for (label, bytes) in [("50.0 MB/s", 52_428_800), ("100 MB/s", 104_857_600)] {
+            let menu = tray_speed::items(manager.get_settings().global_speed_limit);
+            let preset = menu.iter().find(|item| item.label == label).unwrap();
+            choose(&preset.id, Some(&manager)).unwrap().unwrap();
+            manager.shutdown().await;
+            drop(manager);
+            manager = Manager::open(config.clone()).await.unwrap();
+            let saved = manager.get_settings().global_speed_limit;
+            assert_eq!(saved, Some(bytes));
+            let checked: Vec<_> = tray_speed::items(saved)
+                .into_iter()
+                .filter(|item| item.checked)
+                .map(|item| item.label)
+                .collect();
+            assert_eq!(checked, [label]);
+        }
+        manager.shutdown().await;
     }
 
     #[test]
