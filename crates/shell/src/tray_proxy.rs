@@ -1,26 +1,18 @@
 //! The tray menu's Proxy submenu (D73.4): the app's proxy, switched with one click.
 
-use wirecatch_core::Manager;
+use wirecatch_core::{Manager, SettingEdit};
 use wirecatch_protocol::ProxyServerId;
-use wirecatch_protocol::app::AppSettingsPatch;
 use wirecatch_protocol::proxy::{ProxyServer, ProxySettings, ProxyUse};
 
 use crate::api::{self, CommandResult};
+use crate::tray::Choice;
 
 const ID_PREFIX: &str = "proxy:";
-
-/// One entry of the submenu.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProxyItem {
-    pub id: String,
-    pub label: String,
-    pub checked: bool,
-}
 
 /// The submenu's entries: the computer's proxy, no proxy and each saved profile, the app's
 /// own checked.
 #[must_use]
-pub fn items(app: &ProxySettings, profiles: &[ProxyServer]) -> Vec<ProxyItem> {
+pub fn items(app: &ProxySettings, profiles: &[ProxyServer]) -> Vec<Choice> {
     let fixed = [
         (ProxyUse::System, "System proxy".to_owned()),
         (ProxyUse::Direct, "No proxy".to_owned()),
@@ -31,7 +23,7 @@ pub fn items(app: &ProxySettings, profiles: &[ProxyServer]) -> Vec<ProxyItem> {
     fixed
         .into_iter()
         .chain(saved)
-        .map(|(proxy, label)| ProxyItem {
+        .map(|(proxy, label)| Choice {
             id: id_of(proxy),
             label,
             checked: proxy == app.proxy,
@@ -63,15 +55,7 @@ pub fn proxy_of(id: &str) -> Option<ProxyUse> {
 ///
 /// The profile is gone, or the manager has shut down.
 pub fn switch(manager: &Manager, proxy: ProxyUse) -> CommandResult<()> {
-    let mut settings = manager.get_settings().proxy;
-    settings.proxy = proxy;
-    api::change_settings(
-        manager,
-        AppSettingsPatch {
-            proxy: Some(settings),
-            ..AppSettingsPatch::default()
-        },
-    )
+    api::edit_setting(manager, SettingEdit::Proxy(proxy))
 }
 
 #[cfg(test)]

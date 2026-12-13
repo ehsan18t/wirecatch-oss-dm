@@ -2,21 +2,22 @@
 //! all, Queues, Speed limit, Proxy, Quit), a left click that opens the window, and a tooltip with
 //! the live speed or why the download list could not open.
 
-use gpui_kit::{App, Entity, Global};
+#[cfg(any(windows, test))]
+mod popup;
+
+use gpui_kit::{App, AppContext as _, Entity, Global};
 use tokio::sync::mpsc::error::SendError;
-use tray_icon::menu::{
-    CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
-};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use wirecatch_core::Manager;
 use wirecatch_download_list::Group;
 use wirecatch_protocol::wire::{ErrorCode, ProtocolError};
 use wirecatch_shell::activity::tooltip;
 use wirecatch_shell::api;
-use wirecatch_shell::tray::{Shell, TrayAction, perform, problem_tooltip, still_starting};
-use wirecatch_shell::tray_proxy::{self, ProxyItem};
-use wirecatch_shell::tray_queues::{self, QueueItem};
-use wirecatch_shell::tray_speed::{self, SpeedItem};
+use wirecatch_shell::tray::{Choice, Shell, TrayAction, perform, problem_tooltip, still_starting};
+use wirecatch_shell::tray_proxy;
+use wirecatch_shell::tray_queues;
+use wirecatch_shell::tray_speed;
 
 use crate::backend::Backend;
 use crate::library::{Asked, Library, Loaded, Revisions};
@@ -31,7 +32,11 @@ struct Tray {
     icon: TrayIcon,
     library: Entity<Library>,
     tooltip: String,
-    choices: Choices,
+    choices: Entity<Choices>,
+    #[cfg(windows)]
+    clicks: tokio::sync::mpsc::UnboundedSender<Clicked>,
+    #[cfg(windows)]
+    opening: bool,
     /// What `choices` were read from.
     read_from: Option<Revisions>,
 }
@@ -39,9 +44,9 @@ struct Tray {
 /// The menu's submenus, empty until the manager has opened.
 #[derive(Default, PartialEq, Eq)]
 struct Choices {
-    queues: Vec<QueueItem>,
-    speeds: Vec<SpeedItem>,
-    proxies: Vec<ProxyItem>,
+    queues: Vec<Choice>,
+    speeds: Vec<Choice>,
+    proxies: Vec<Choice>,
 }
 
 impl Global for Tray {}
@@ -50,6 +55,41 @@ impl Global for Tray {}
 enum Clicked {
     Icon,
     Menu(String),
+    #[cfg(any(windows, test))]
+    Context(tray_icon::dpi::PhysicalPosition<f64>),
+}
+
+fn icon_click(event: &TrayIconEvent) -> Option<Clicked> {
+    match event {
+        TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } => Some(Clicked::Icon),
+        #[cfg(any(windows, test))]
+        TrayIconEvent::Click {
+            button: MouseButton::Right,
+            button_state: MouseButtonState::Up,
+            position,
+            rect,
+            ..
+        } => {
+            // Keyboard invocation can leave the cursor on another monitor.
+            let origin = rect.position;
+            let (w, h) = (f64::from(rect.size.width), f64::from(rect.size.height));
+            let mut anchor = *position;
+            if w > 0.
+                && h > 0.
+                && (!(origin.x..origin.x + w).contains(&position.x)
+                    || !(origin.y..origin.y + h).contains(&position.y))
+            {
+                anchor.x = origin.x + w / 2.;
+                anchor.y = origin.y + h / 2.;
+            }
+            Some(Clicked::Context(anchor))
+        }
+        _ => None,
+    }
 }
 
 /// Puts the icon in the tray, following `library`. Without one, closing the window quits.
@@ -66,21 +106,23 @@ pub fn start(library: &Entity<Library>, cx: &mut App) {
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         app_may_be_quitting(&menu_clicks.send(Clicked::Menu(event.id.0)));
     }));
+    #[cfg(windows)]
+    let commands = clicks.clone();
     TrayIconEvent::set_event_handler(Some(move |event| {
-        if let TrayIconEvent::Click {
-            button: MouseButton::Left,
-            button_state: MouseButtonState::Up,
-            ..
-        } = event
-        {
-            app_may_be_quitting(&clicks.send(Clicked::Icon));
+        if let Some(click) = icon_click(&event) {
+            app_may_be_quitting(&clicks.send(click));
         }
     }));
+    let choices = cx.new(|_| Choices::default());
     cx.set_global(Tray {
         icon,
         library: library.clone(),
         tooltip: String::new(),
-        choices: Choices::default(),
+        choices,
+        #[cfg(windows)]
+        clicks: commands,
+        #[cfg(windows)]
+        opening: false,
         read_from: None,
     });
     cx.spawn(async move |cx| {
@@ -118,6 +160,7 @@ fn build() -> Result<TrayIcon, String> {
         .with_tooltip(tooltip(0, 0))
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
+        .with_menu_on_right_click(!cfg!(windows))
         .build()
         .map_err(|e| e.to_string())
 }
@@ -143,56 +186,84 @@ fn menu_text(name: &str) -> String {
     name.replace('&', "&&")
 }
 
-/// The tray's menu, with `choices` in its submenus.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Queues,
+    Speed,
+    Proxy,
+}
+
+impl Section {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Queues => "Queues",
+            Self::Speed => "Speed limit",
+            Self::Proxy => "Proxy",
+        }
+    }
+
+    fn items(self, choices: &Choices) -> &[Choice] {
+        match self {
+            Self::Queues => &choices.queues,
+            Self::Speed => &choices.speeds,
+            Self::Proxy => &choices.proxies,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Entry {
+    Action(TrayAction),
+    Submenu(Section),
+}
+
+impl Entry {
+    const ALL: [Self; 9] = [
+        Self::Action(TrayAction::Open),
+        Self::Action(TrayAction::NewDownload),
+        Self::Action(TrayAction::OpenFolder),
+        Self::Action(TrayAction::PauseAll),
+        Self::Action(TrayAction::ResumeAll),
+        Self::Submenu(Section::Queues),
+        Self::Submenu(Section::Speed),
+        Self::Submenu(Section::Proxy),
+        Self::Action(TrayAction::Quit),
+    ];
+
+    fn starts_group(self) -> bool {
+        matches!(
+            self,
+            Self::Action(TrayAction::PauseAll | TrayAction::Quit) | Self::Submenu(Section::Speed)
+        )
+    }
+}
+
+/// The system menu, also kept attached on Windows as a fallback.
 fn menu(choices: &Choices) -> tray_icon::menu::Result<Menu> {
-    let item = |a: TrayAction| MenuItem::with_id(a.id(), a.label(), true, None);
-    let checks = |items: Vec<(&str, &str, bool)>| -> Vec<CheckMenuItem> {
-        items
-            .into_iter()
-            .map(|(id, label, checked)| {
-                CheckMenuItem::with_id(id, menu_text(label), true, checked, None)
-            })
-            .collect()
-    };
-    let submenu = |title: &str, items: &[CheckMenuItem]| {
-        let items: Vec<&dyn IsMenuItem> = items.iter().map(|c| c as &dyn IsMenuItem).collect();
-        Submenu::with_items(title, !items.is_empty(), &items)
-    };
-    let queues = checks(
-        choices
-            .queues
-            .iter()
-            .map(|q| (q.id.as_str(), q.label.as_str(), q.checked))
-            .collect(),
-    );
-    let speeds = checks(
-        choices
-            .speeds
-            .iter()
-            .map(|s| (s.id.as_str(), s.label.as_str(), s.checked))
-            .collect(),
-    );
-    let proxies = checks(
-        choices
-            .proxies
-            .iter()
-            .map(|p| (p.id.as_str(), p.label.as_str(), p.checked))
-            .collect(),
-    );
-    Menu::with_items(&[
-        &item(TrayAction::Open),
-        &item(TrayAction::NewDownload),
-        &item(TrayAction::OpenFolder),
-        &PredefinedMenuItem::separator(),
-        &item(TrayAction::PauseAll),
-        &item(TrayAction::ResumeAll),
-        &submenu("Queues", &queues)?,
-        &PredefinedMenuItem::separator(),
-        &submenu("Speed limit", &speeds)?,
-        &submenu("Proxy", &proxies)?,
-        &PredefinedMenuItem::separator(),
-        &item(TrayAction::Quit),
-    ])
+    let menu = Menu::new();
+    for entry in Entry::ALL {
+        if entry.starts_group() {
+            menu.append(&PredefinedMenuItem::separator())?;
+        }
+        match entry {
+            Entry::Action(a) => menu.append(&MenuItem::with_id(a.id(), a.label(), true, None))?,
+            Entry::Submenu(section) => {
+                let items = section.items(choices);
+                let submenu = Submenu::new(section.label(), !items.is_empty());
+                for item in items {
+                    submenu.append(&CheckMenuItem::with_id(
+                        item.id.as_str(),
+                        menu_text(&item.label),
+                        true,
+                        item.checked,
+                        None,
+                    ))?;
+                }
+                menu.append(&submenu)?;
+            }
+        }
+    }
+    Ok(menu)
 }
 
 /// Shows the library's speed, or why it could not open, and its queues, speed limit and proxies.
@@ -220,7 +291,7 @@ fn follow(library: &Entity<Library>, cx: &mut App) {
             })
     });
     let new_tooltip = tray.tooltip != tooltip;
-    let new_choices = choices.filter(|choices| tray.choices != *choices);
+    let new_choices = choices.filter(|choices| tray.choices.read(cx) != choices);
     let tray = cx.global_mut::<Tray>();
     tray.read_from = Some(revisions);
     if new_tooltip {
@@ -234,7 +305,11 @@ fn follow(library: &Entity<Library>, cx: &mut App) {
             Ok(menu) => tray.icon.set_menu(Some(Box::new(menu))),
             Err(e) => tracing::debug!("could not change the tray menu: {e}"),
         }
-        tray.choices = choices;
+        let model = tray.choices.clone();
+        model.update(cx, |current, cx| {
+            *current = choices;
+            cx.notify();
+        });
     }
 }
 
@@ -280,7 +355,14 @@ impl Shell for AppShell<'_> {
 }
 
 fn on_click(click: Clicked, cx: &mut App) {
+    if !exists(cx) || lifecycle::is_quitting(cx) {
+        return;
+    }
     let id = match click {
+        #[cfg(windows)]
+        Clicked::Context(anchor) => return popup::show(anchor, cx),
+        #[cfg(all(test, not(windows)))]
+        Clicked::Context(_) => return,
         Clicked::Icon => return main_window::bring_up(&Asked::Window, cx),
         Clicked::Menu(id) => id,
     };
@@ -320,7 +402,7 @@ fn put_ticks_back(cx: &mut App) {
     let Some(tray) = cx.try_global::<Tray>() else {
         return;
     };
-    match menu(&tray.choices) {
+    match menu(tray.choices.read(cx)) {
         Ok(menu) => cx.global_mut::<Tray>().icon.set_menu(Some(Box::new(menu))),
         Err(e) => tracing::debug!("could not change the tray menu: {e}"),
     }
@@ -349,6 +431,77 @@ mod tests {
     fn a_name_shows_its_ampersand() {
         assert_eq!(menu_text("Work & play"), "Work && play");
         assert_eq!(menu_text("Plain"), "Plain");
+    }
+
+    fn isolated(dir: &std::path::Path) -> wirecatch_core::ManagerConfig {
+        use wirecatch_core::{ComputerProxy, KnownFolders, ManagerConfig};
+
+        let mut config = ManagerConfig::new(dir.join("data"), KnownFolders::under_home(dir))
+            .with_computer_proxy(ComputerProxy::Given(None));
+        config.addon_sources.ytdlp_releases = None;
+        config
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_proxy_choice_preserves_concurrent_exception_and_ftp_edits() {
+        use std::sync::Arc;
+        use tokio::sync::Barrier;
+        use wirecatch_core::SettingEdit;
+        use wirecatch_protocol::proxy::ProxyUse;
+
+        let dir = wirecatch_test_support::private_dir("tray-proxy").unwrap();
+        let manager = Manager::open(isolated(dir.path())).await.unwrap();
+        let menu = tray_proxy::items(&manager.get_settings().proxy, &[]);
+        let direct = menu.iter().find(|item| item.label == "No proxy").unwrap();
+        let start = Arc::new(Barrier::new(2));
+        let settings = manager.clone();
+        let ready = start.clone();
+        let edits = tokio::spawn(async move {
+            ready.wait().await;
+            for edit in [
+                SettingEdit::SystemExceptions(false),
+                SettingEdit::UseGlobalHosts(false),
+                SettingEdit::GlobalHosts(vec!["media.example".into()]),
+                SettingEdit::FtpBypass(true),
+            ] {
+                api::edit_setting(&settings, edit).unwrap();
+            }
+        });
+        start.wait().await;
+        choose(&direct.id, Some(&manager)).unwrap().unwrap();
+        edits.await.unwrap();
+
+        let saved = manager.get_settings().proxy;
+        assert_eq!(saved.proxy, ProxyUse::Direct);
+        assert!(!saved.exceptions.system);
+        assert!(!saved.exceptions.use_hosts);
+        assert_eq!(saved.exceptions.hosts, ["media.example"]);
+        assert!(saved.ftp_bypass_proxy);
+        manager.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn choosing_a_high_speed_limit_saves_the_exact_rate_and_checks_only_that_preset() {
+        let dir = wirecatch_test_support::private_dir("tray-speed").unwrap();
+        let config = isolated(dir.path());
+        let mut manager = Manager::open(config.clone()).await.unwrap();
+        for (label, bytes) in [("50.0 MB/s", 52_428_800), ("100 MB/s", 104_857_600)] {
+            let menu = tray_speed::items(manager.get_settings().global_speed_limit);
+            let preset = menu.iter().find(|item| item.label == label).unwrap();
+            choose(&preset.id, Some(&manager)).unwrap().unwrap();
+            manager.shutdown().await;
+            drop(manager);
+            manager = Manager::open(config.clone()).await.unwrap();
+            let saved = manager.get_settings().global_speed_limit;
+            assert_eq!(saved, Some(bytes));
+            let checked: Vec<_> = tray_speed::items(saved)
+                .into_iter()
+                .filter(|item| item.checked)
+                .map(|item| item.label)
+                .collect();
+            assert_eq!(checked, [label]);
+        }
+        manager.shutdown().await;
     }
 
     #[test]

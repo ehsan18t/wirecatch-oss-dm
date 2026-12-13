@@ -1998,3 +1998,10 @@ Decided on 2026-12-13. This replaces D108.
 1. An ember download arrow enters an off-white file outline on a charcoal tile. The tile stays behind the outline in every theme. Changing the accent still changes controls, not the mark.
 2. The popup and the icon generator read the two drawings in `packages/ui/src/mark.json`. At 16 px and below the wider file outline and adjusted arrow keep the opening clear. The desktop title bar uses this small drawing and About uses the regular one. The `icon` gate checks both generated SVGs.
 3. After changing the mark, run `node extension/scripts/make-icons.mjs` to regenerate the SVGs and desktop and toolbar icons. Then run `node scripts/package/wizard-assets.mjs` for the Windows installer's pictures.
+
+### D300. The Windows tray menu follows the desktop theme
+
+Decided on 2026-12-13. This amends D104.1.
+
+1. A right click on Windows opens one GPUI menu on the tray icon's display. Queues, Speed limit and Proxy replace its contents rather than reserving a window beside the menu that would cover other apps. The back row, Left and Escape return to the main menu. Escape there or clicking away closes the window.
+2. The system menu stays attached as a fallback if the app cannot place or open the window. Linux keeps the system menu because the StatusNotifier host opens it. Both menus use the same order, choices and commands. Left click still opens Wirecatch.

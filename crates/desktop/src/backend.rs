@@ -216,11 +216,14 @@ pub fn command_saying<T, F, Fut>(
 }
 
 /// The window to tell something in. None is active while the app is in the background, as when a
-/// system dialog has just closed, so any open window does.
+/// system dialog has just closed. Only Kit roots host notifications, not the tray popup.
 #[must_use]
 pub fn window_in_front(cx: &App) -> Option<AnyWindowHandle> {
+    let hosts_notifications =
+        |window: &AnyWindowHandle| window.downcast::<gpui_kit::base::Root>().is_some();
     cx.active_window()
-        .or_else(|| cx.windows().into_iter().next())
+        .filter(hosts_notifications)
+        .or_else(|| cx.windows().into_iter().find(hosts_notifications))
 }
 
 /// [`command`] for work that does not wait.

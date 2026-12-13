@@ -6,35 +6,40 @@ use wirecatch_protocol::app::{AppSettingsPatch, Update};
 
 use crate::activity::format_bytes;
 use crate::api::{self, CommandResult};
+use crate::tray::Choice;
 
 const ID_PREFIX: &str = "speed:";
 const NO_LIMIT: &str = "off";
 
-/// The limits offered besides none, in bytes per second.
-const OFFERED: [u64; 5] = [256 * KIB, 512 * KIB, MIB, 5 * MIB, 10 * MIB];
+/// Disambiguates a rounded value only where it appears alongside a matching preset.
+pub const CUSTOM_SUFFIX: &str = " (custom)";
 
-/// One entry of the submenu.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpeedItem {
-    pub id: String,
-    pub label: String,
-    pub checked: bool,
-}
+/// The limits offered besides none, in bytes per second.
+const OFFERED: [u64; 7] = [
+    256 * KIB,
+    512 * KIB,
+    MIB,
+    5 * MIB,
+    10 * MIB,
+    50 * MIB,
+    100 * MIB,
+];
 
 /// The submenu's entries: no limit, the offered limits and the app's own when it is another,
 /// the app's checked.
 #[must_use]
-pub fn items(limit: Option<u64>) -> Vec<SpeedItem> {
+pub fn items(limit: Option<u64>) -> Vec<Choice> {
     let mut limits: Vec<Option<u64>> = std::iter::once(None)
         .chain(OFFERED.into_iter().map(Some))
         .collect();
-    if !limits.contains(&limit) {
+    let custom = !limits.contains(&limit);
+    if custom {
         limits.push(limit);
         limits[1..].sort_unstable();
     }
-    limits
+    let mut items: Vec<_> = limits
         .into_iter()
-        .map(|each| SpeedItem {
+        .map(|each| Choice {
             id: id_of(each),
             label: each.map_or_else(
                 || "No limit".to_owned(),
@@ -42,7 +47,17 @@ pub fn items(limit: Option<u64>) -> Vec<SpeedItem> {
             ),
             checked: each == limit,
         })
-        .collect()
+        .collect();
+    // Three significant digits can make a person's limit look exactly like a preset.
+    if custom
+        && let Some(index) = items.iter().position(|item| item.checked)
+        && items
+            .iter()
+            .any(|item| !item.checked && item.label == items[index].label)
+    {
+        items[index].label.push_str(CUSTOM_SUFFIX);
+    }
+    items
 }
 
 fn id_of(limit: Option<u64>) -> String {
@@ -97,6 +112,8 @@ mod tests {
                 ("1.00 MB/s", true),
                 ("5.00 MB/s", false),
                 ("10.0 MB/s", false),
+                ("50.0 MB/s", false),
+                ("100 MB/s", false),
             ]
         );
         for item in &items {
@@ -111,6 +128,23 @@ mod tests {
         assert!(items[4].checked);
         assert_eq!(items.iter().filter(|i| i.checked).count(), 1);
         assert!(super::items(None)[0].checked);
+    }
+
+    #[test]
+    fn a_rounded_custom_limit_is_distinct_from_the_preset() {
+        let custom = 104_962_458; // 100.1 MB/s
+        let menu = items(Some(custom));
+        let last_two: Vec<_> = menu[menu.len() - 2..]
+            .iter()
+            .map(|item| (item.label.as_str(), item.checked, limit_of(&item.id)))
+            .collect();
+        assert_eq!(
+            last_two,
+            [
+                ("100 MB/s", false, Some(Some(100 * MIB))),
+                ("100 MB/s (custom)", true, Some(Some(custom))),
+            ]
+        );
     }
 
     #[test]
