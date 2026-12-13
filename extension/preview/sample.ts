@@ -121,7 +121,8 @@ const ALERTS: Alert[] = [
     untilResumed: false,
     urgent: false,
     tone: 'warning',
-    message: 'setup.exe stayed in the browser: Wirecatch could not be reached in time.',
+    message:
+      'expedition_research_station_winter_campaign_2026_12_profile.ovpn stayed in the browser: Wirecatch could not be reached in time.',
     at: 0,
   },
 ];

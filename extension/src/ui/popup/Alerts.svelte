@@ -33,7 +33,7 @@
       {const messageId = $derived(`${uid}-alert-${String(index)}`)}
       <li>
         <Callout tone={alert.tone === 'error' ? 'danger' : 'warning'}>
-          <p id={messageId} class="text-ink">{alert.message}</p>
+          <p id={messageId} class="wrap-anywhere text-ink">{alert.message}</p>
           {#snippet actions()}
             <Button
               variant="ghost"
