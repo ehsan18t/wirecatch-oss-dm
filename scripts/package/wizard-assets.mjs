@@ -1,43 +1,39 @@
-// Renders the Windows installer's high-DPI PNG wizard assets from the single sources of truth: config/product.toml, crates/desktop/assets/icons/icon.svg, and crates/desktop/assets/theme.json (D29, D108.3). Run after changing any of those files.
+// Renders the Windows installer's high-DPI PNG wizard assets from the single sources of truth: config/product.toml, crates/desktop/assets/icons/icon.svg, and crates/desktop/assets/theme.json (D29, D298). Run after changing any of those files.
 
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT } from '../gate/process.mjs';
 import { readProduct } from '../product/read.mjs';
+import { withIconPage } from './icon-page.mjs';
 import { WIZARD_SIDEBAR_TIERS, WIZARD_SMALL_TIERS } from './windows.mjs';
 
 const OUT_DIR = join(ROOT, 'crates', 'desktop', 'packaging', 'windows');
-const ICON_PATH = join(ROOT, 'crates', 'desktop', 'assets', 'icons', 'icon.svg');
 const THEME_PATH = join(ROOT, 'crates', 'desktop', 'assets', 'theme.json');
 const PRODUCT_PATH = join(ROOT, 'config', 'product.toml');
-const EXTENSION_PACKAGE = join(ROOT, 'extension', 'package.json');
 const SUBTITLE = 'Download manager';
 const BASE_SIDEBAR_WIDTH = 202;
 const WAVE_HEIGHT_RATIO = 0.22;
-// Disable Windows ClearType RGB subpixel text so PNGs stay free of color fringes across DPI scales and display layouts.
-const BROWSER_ARGS = ['--disable-lcd-text'];
 
 const ACCENTS = {
   light: {
-    bottomBg: '#e5eaf0',
-    accent: '#0b7a6c',
-    accentFade: 'rgba(11, 122, 108, 0)',
-    glow: 'rgba(20, 168, 173, 0.16)',
-    gridDot: 'rgba(26, 29, 35, 0.065)',
-    iconShadow: 'rgba(10, 62, 68, 0.22)',
-    waveFillTop: 'rgba(11, 122, 108, 0.18)',
-    waveFillBottom: 'rgba(11, 122, 108, 0.01)',
+    bottomBg: '#e8e8eb',
+    accent: '#292b33',
+    accentFade: 'rgba(41, 43, 51, 0)',
+    glow: 'rgba(41, 43, 51, 0.10)',
+    gridDot: 'rgba(41, 43, 51, 0.065)',
+    iconShadow: 'rgba(32, 33, 38, 0.22)',
+    waveFillTop: 'rgba(41, 43, 51, 0.18)',
+    waveFillBottom: 'rgba(41, 43, 51, 0.01)',
   },
   dark: {
-    bottomBg: '#10141a',
-    accent: '#4ec9b0',
-    accentFade: 'rgba(78, 201, 176, 0)',
-    glow: 'rgba(20, 168, 173, 0.20)',
-    gridDot: 'rgba(228, 232, 238, 0.055)',
+    bottomBg: '#202126',
+    accent: '#ff8d69',
+    accentFade: 'rgba(255, 141, 105, 0)',
+    glow: 'rgba(255, 141, 105, 0.14)',
+    gridDot: 'rgba(250, 249, 247, 0.055)',
     iconShadow: 'rgba(0, 0, 0, 0.50)',
-    waveFillTop: 'rgba(78, 201, 176, 0.22)',
-    waveFillBottom: 'rgba(78, 201, 176, 0.01)',
+    waveFillTop: 'rgba(255, 141, 105, 0.22)',
+    waveFillBottom: 'rgba(255, 141, 105, 0.01)',
   },
 };
 
@@ -158,60 +154,20 @@ function sidebarHtml({ width, height, palette, iconDataUri, productName }) {
 </html>`;
 }
 
-function smallHtml(size, iconDataUri) {
-  return `<!doctype html>
-<html>
-<head>
-<style>
-  * { margin: 0; padding: 0; }
-  html, body { width: ${size}px; height: ${size}px; background: transparent; overflow: hidden; }
-  img { width: ${size}px; height: ${size}px; display: block; }
-</style>
-</head>
-<body><img src="${iconDataUri}" /></body>
-</html>`;
-}
-
-async function launchBrowser() {
-  const requireFromExtension = createRequire(EXTENSION_PACKAGE);
-  const { chromium } = requireFromExtension('@playwright/test');
-  try {
-    return await chromium.launch({ channel: 'msedge', args: BROWSER_ARGS });
-  } catch {
-    return chromium.launch({ args: BROWSER_ARGS });
-  }
-}
-
-async function main() {
+await withIconPage(async ({ page, iconDataUri, png }) => {
   const product = readProduct(readFileSync(PRODUCT_PATH, 'utf8'));
-  const iconSvg = readFileSync(ICON_PATH, 'utf8');
-  const iconDataUri = `data:image/svg+xml;base64,${Buffer.from(iconSvg).toString('base64')}`;
   const palettes = loadThemePalettes();
-
-  const browser = await launchBrowser();
-  try {
-    const page = await browser.newPage({ deviceScaleFactor: 1 });
-    for (const [dpi, [size]] of WIZARD_SMALL_TIERS) {
-      await page.setViewportSize({ width: size, height: size });
-      await page.setContent(smallHtml(size, iconDataUri));
-      await page.screenshot({
-        path: join(OUT_DIR, `wizard-small-${dpi}.png`),
-        omitBackground: true,
-      });
-    }
-    for (const [mode, palette] of Object.entries(palettes)) {
-      for (const [dpi, [width, height]] of WIZARD_SIDEBAR_TIERS) {
-        await page.setViewportSize({ width, height });
-        await page.setContent(
-          sidebarHtml({ width, height, palette, iconDataUri, productName: product.product.name }),
-        );
-        await page.screenshot({ path: join(OUT_DIR, `wizard-sidebar-${mode}-${dpi}.png`) });
-      }
-    }
-  } finally {
-    await browser.close();
+  for (const [dpi, [size]] of WIZARD_SMALL_TIERS) {
+    writeFileSync(join(OUT_DIR, `wizard-small-${dpi}.png`), await png(size));
   }
-  console.log(`Rendered Windows wizard PNG assets in ${OUT_DIR}.`);
-}
-
-await main();
+  for (const [mode, palette] of Object.entries(palettes)) {
+    for (const [dpi, [width, height]] of WIZARD_SIDEBAR_TIERS) {
+      await page.setViewportSize({ width, height });
+      await page.setContent(
+        sidebarHtml({ width, height, palette, iconDataUri, productName: product.product.name }),
+      );
+      await page.screenshot({ path: join(OUT_DIR, `wizard-sidebar-${mode}-${dpi}.png`) });
+    }
+  }
+});
+console.log(`Rendered Windows wizard PNG assets in ${OUT_DIR}.`);
