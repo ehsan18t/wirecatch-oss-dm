@@ -1,10 +1,11 @@
-//! What a resumed download asks for, against what its earlier run kept.
+//! What a download saved in its resume file and, with `servers`, which saved bytes it asked for again.
 //!
 //! A test that bounds the bytes a server wrote while a download resumes counts what socket buffers took in before a connection was broken off, which grows with the machine's load. These compare the ranges the resumed run asked for with the ranges the engine's resume file says are already on disk, which no load changes.
 
 use std::path::Path;
 
 use crate::TestResult;
+#[cfg(feature = "servers")]
 use crate::http::Seen;
 
 /// What an earlier run of a download saved in its resume file.
@@ -78,6 +79,7 @@ pub fn kept_ranges(state: &Path, len: u64) -> TestResult<Vec<(u64, u64)>> {
 }
 
 /// The ranges among `asked`, in a file of `len` bytes, that overlap a range in `kept`: bytes asked for again. A request without a `Range` header asks for the whole file.
+#[cfg(feature = "servers")]
 #[must_use]
 pub fn asked_again(asked: &[Seen], kept: &[(u64, u64)], len: u64) -> Vec<(u64, u64)> {
     asked

@@ -582,12 +582,7 @@ impl Scratch {
     /// When the folder cannot be read.
     #[must_use]
     pub fn files(&self) -> Vec<String> {
-        let mut names: Vec<_> = std::fs::read_dir(&self.downloads)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        names
+        crate::files_in(&self.downloads)
     }
 }
 
