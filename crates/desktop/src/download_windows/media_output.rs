@@ -2,6 +2,8 @@
 //! does to it, and where the window starts. The core decides what is offered (D50); this presents
 //! it.
 
+use std::borrow::Cow;
+
 use gpui_kit::component::button::ToggleGroup;
 use gpui_kit::{App, ElementId, Window};
 use wirecatch_protocol::app::{
@@ -355,38 +357,32 @@ pub fn size_for(
 /// given its language's name, auto-generated ones marked, and two that read alike told apart by
 /// their code.
 pub fn shown_subtitles(subtitles: &[MediaSubtitle]) -> Vec<(String, String)> {
-    let mut seen: Vec<(&str, bool)> = Vec::new();
-    let kept: Vec<&MediaSubtitle> = subtitles
-        .iter()
-        .filter(|subtitle| {
-            let key = (subtitle.language.as_str(), subtitle.auto);
-            let new = !seen.contains(&key);
-            seen.push(key);
-            new
-        })
-        .collect();
-    let base = |subtitle: &MediaSubtitle| {
-        let name = language_name(subtitle);
-        if subtitle.auto {
-            format!("{name} (auto-generated)")
-        } else {
-            name
+    let mut kept: Vec<(&MediaSubtitle, &str, Cow<'_, str>)> = Vec::with_capacity(subtitles.len());
+    for subtitle in subtitles {
+        if kept
+            .iter()
+            .any(|(s, _, _)| s.language == subtitle.language && s.auto == subtitle.auto)
+        {
+            continue;
         }
-    };
+        let name = language_name(subtitle);
+        let label = if subtitle.auto {
+            Cow::Owned(format!("{name} (auto-generated)"))
+        } else {
+            Cow::Borrowed(name)
+        };
+        kept.push((subtitle, name, label));
+    }
     kept.iter()
-        .map(|subtitle| {
-            let label = base(subtitle);
-            let alike = kept.iter().filter(|other| base(other) == label).count();
-            let shown = if alike > 1 {
-                let name = language_name(subtitle);
-                let code = &subtitle.language;
-                if subtitle.auto {
-                    format!("{name} (auto-generated, {code})")
-                } else {
-                    format!("{name} ({code})")
-                }
+        .map(|(subtitle, name, label)| {
+            let alike = kept.iter().filter(|(_, _, other)| other == label).count();
+            let code = &subtitle.language;
+            let shown = if alike == 1 {
+                label.to_string()
+            } else if subtitle.auto {
+                format!("{name} (auto-generated, {code})")
             } else {
-                label
+                format!("{name} ({code})")
             };
             (subtitle.id.clone(), shown)
         })
@@ -394,18 +390,15 @@ pub fn shown_subtitles(subtitles: &[MediaSubtitle]) -> Vec<(String, String)> {
 }
 
 /// The subtitle's name, or its language's when the site gave only a code.
-fn language_name(subtitle: &MediaSubtitle) -> String {
+fn language_name(subtitle: &MediaSubtitle) -> &str {
     if !subtitle.name.eq_ignore_ascii_case(&subtitle.language) {
-        return subtitle.name.clone();
+        return &subtitle.name;
     }
     let code = subtitle.language.split('-').next().unwrap_or_default();
     LANGUAGES
         .iter()
         .find(|language| language.code.eq_ignore_ascii_case(code))
-        .map_or_else(
-            || subtitle.name.clone(),
-            |language| language.name.to_owned(),
-        )
+        .map_or(subtitle.name.as_str(), |language| language.name)
 }
 
 #[cfg(test)]
