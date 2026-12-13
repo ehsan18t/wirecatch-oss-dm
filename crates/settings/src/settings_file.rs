@@ -279,7 +279,8 @@ fn merge_queues(
     let mut ids = HashMap::with_capacity(incoming.len());
     let (mut added, mut updated) = (Vec::new(), Vec::new());
     let mut default_updated = false;
-    for profile in incoming {
+    let mut incoming = incoming.into_iter();
+    while let Some(profile) = incoming.next() {
         let mut settings = crate::validate_queue(profile.settings, folders)?;
         if let Setting::Own(proxy) = settings.proxy {
             settings.proxy = local_proxy(proxy).map_or(Setting::Global, Setting::Own);
@@ -305,7 +306,7 @@ fn merge_queues(
             existing.settings = settings;
             existing.id
         } else {
-            settings.name = free_queue_name(&queues, settings.name);
+            settings.name = free_queue_name(&queues, incoming.as_slice(), settings.name);
             added.push(settings.name.clone());
             let id = next_id();
             queues.push(Queue {
@@ -326,8 +327,8 @@ fn merge_queues(
     })
 }
 
-/// `name`, or while a queue in `queues` has it, the first free `name (2)`, `name (3)`... within the limit on a name's length.
-fn free_queue_name(queues: &[Queue], name: String) -> String {
+/// A generated name must not match a later queue in the file, or that queue would overwrite this one.
+fn free_queue_name(queues: &[Queue], pending: &[SettingsFileQueue], name: String) -> String {
     let taken = |name: &str| {
         queues
             .iter()
@@ -337,14 +338,19 @@ fn free_queue_name(queues: &[Queue], name: String) -> String {
         return name;
     }
     // One more number than queues, so one of them is free.
-    (2..=queues.len() + 2)
+    (2..=queues.len() + pending.len() + 2)
         .map(|n| {
             let suffix = format!(" ({n})");
             let room = crate::MAX_QUEUE_NAME_CHARS.saturating_sub(suffix.len());
             let base: String = name.chars().take(room).collect();
             format!("{}{suffix}", base.trim_end())
         })
-        .find(|candidate| !taken(candidate))
+        .find(|candidate| {
+            !taken(candidate)
+                && !pending
+                    .iter()
+                    .any(|q| q.settings.name.trim().eq_ignore_ascii_case(candidate))
+        })
         .unwrap_or(name)
 }
 
@@ -1187,13 +1193,56 @@ mod tests {
     }
 
     #[test]
+    fn renaming_an_imported_queue_preserves_the_other_queues_in_the_file() {
+        let mut current = [default_queue(), queue(2, "Videos")];
+        current[0].settings.name = "Main".into();
+        for reverse in [false, true] {
+            let mut videos = default_queue();
+            videos.settings.name = "Videos".into();
+            let mut main = queue(11, "Main");
+            main.settings.max_concurrent = Setting::Own(3);
+            let mut second = queue(12, " main (2) ");
+            second.settings.max_concurrent = Setting::Own(5);
+            let mut profile = profile_with_queues(vec![videos, main, second]);
+            if reverse {
+                profile.queues.reverse();
+            }
+            profile.settings.extension.default_queue = QueueId(11);
+            let mut next = 2;
+            let imported = merge(profile, &current, &folders(), || {
+                next += 1;
+                QueueId(next)
+            })
+            .unwrap();
+
+            assert_eq!(imported.queues.len(), 4);
+            let added = &imported.queues[2..];
+            let named = |name| added.iter().find(|q| q.settings.name == name).unwrap();
+            let renamed = named("Main (3)");
+            let other = named("main (2)");
+            assert_ne!(renamed.id, other.id);
+            assert_eq!(renamed.settings.max_concurrent, Setting::Own(3));
+            assert_eq!(other.settings.max_concurrent, Setting::Own(5));
+            assert_eq!(imported.settings.extension.default_queue, renamed.id);
+        }
+    }
+
+    #[test]
     fn a_name_made_free_stays_within_the_limit() {
-        let long = "n".repeat(crate::MAX_QUEUE_NAME_CHARS);
-        let taken = queue(2, &long);
-        let free = free_queue_name(&[taken], long.clone());
+        let long = "é".repeat(crate::MAX_QUEUE_NAME_CHARS);
+        let taken = [queue(2, &long)];
+        let free = free_queue_name(&taken, &[], long.clone());
         assert_eq!(free.chars().count(), crate::MAX_QUEUE_NAME_CHARS);
         assert!(free.ends_with(" (2)"), "{free}");
-        assert_eq!(free_queue_name(&[], long.clone()), long);
+        assert_eq!(free_queue_name(&[], &[], long.clone()), long);
+
+        let base = free.trim_end_matches(" (2)");
+        let pending: Vec<_> = (2..=9)
+            .map(|n| in_profile(queue(n + 1, &format!("{base} ({n})"))))
+            .collect();
+        let free = free_queue_name(&taken, &pending, long);
+        assert_eq!(free.chars().count(), crate::MAX_QUEUE_NAME_CHARS);
+        assert!(free.ends_with(" (10)"), "{free}");
     }
 
     // The default queue goes first whatever the file's order, so the name it had here is free
