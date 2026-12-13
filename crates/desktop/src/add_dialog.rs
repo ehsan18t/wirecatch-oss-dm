@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::select::{Select, SelectItem, SelectState};
 use gpui_kit::component::{Disableable as _, IndexPath, WindowExt as _, h_flex, v_flex};
@@ -66,7 +67,7 @@ pub struct AddForm {
     problem: Option<(String, String)>,
     busy: bool,
     /// An exit transition can keep a dismissed form alive.
-    closed: bool,
+    owner: Option<DialogId>,
     /// Where Automatic sends the links, once the rules were tried on them.
     routes: Vec<Route>,
     read_links: links::Kept,
@@ -103,7 +104,7 @@ pub fn open(
     cx: &mut App,
 ) -> WeakEntity<AddForm> {
     let form = cx.new(|cx| AddForm::new(library, urls, queue, window, cx));
-    let opened = form.downgrade();
+    let opened = form.clone();
     let links = form.read(cx).links.clone();
     let empty = urls.is_empty();
     let counted = form.clone();
@@ -113,7 +114,7 @@ pub fn open(
             _ => "New download".into(),
         }
     };
-    crate::ui::dialog::open(window, cx, title, move |dialog, _, cx| {
+    let owner = crate::ui::dialog::open(window, cx, title, move |dialog, _, cx| {
         let count = form.read(cx).link_count(cx);
         let send = form.clone();
         let paused = form.clone();
@@ -124,7 +125,7 @@ pub fn open(
             .w(px(560.))
             .child(form.clone())
             .on_close(move |_, _, cx| {
-                dismissed.update(cx, |form, _| form.closed = true);
+                dismissed.update(cx, |form, _| form.owner = None);
             })
             .on_ok(move |_, window, cx| {
                 confirmed.update(cx, |form, cx| form.submit(true, window, cx));
@@ -158,11 +159,12 @@ pub fn open(
                     ),
             )
     });
+    opened.update(cx, |form, _| form.owner = Some(owner));
     // With links in it, the dialog keeps the keyboard so Enter downloads them.
     if empty {
         crate::ui::dialog::focus_after_opening(&links, window, cx);
     }
-    opened
+    opened.downgrade()
 }
 
 impl AddForm {
@@ -220,7 +222,7 @@ impl AddForm {
             invalid: None,
             problem: None,
             busy: false,
-            closed: false,
+            owner: None,
             routes: Vec::new(),
             read_links: links::Kept::default(),
             tried: 0,
@@ -231,7 +233,7 @@ impl AddForm {
     }
 
     pub fn is_open(&self) -> bool {
-        !self.closed
+        self.owner.is_some()
     }
 
     /// Adds what brings links not in the box yet: from a second launch while it is open.
@@ -368,7 +370,7 @@ impl AddForm {
 
     /// Sends every link, started now or paused. Links that fail stay in the box with why.
     fn submit(&mut self, start: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.busy || self.closed {
+        if self.busy || !self.is_open() {
             return;
         }
         let batch = self.submission(cx);
@@ -450,9 +452,9 @@ impl AddForm {
     ) {
         let form = self;
         form.busy = false;
-        if form.closed {
+        let Some(owner) = form.owner else {
             return;
-        }
+        };
         if added > 0 {
             window.push_notification(
                 if added == 1 {
@@ -478,8 +480,8 @@ impl AddForm {
             }
         }
         if left.is_empty() {
-            form.closed = true;
-            window.close_dialog(cx);
+            form.owner = None;
+            window.close_dialog_by_id(owner, cx);
             return;
         }
         let sent = batch.urls.len();
@@ -658,8 +660,10 @@ mod tests {
         }
     }
 
-    #[gpui_kit::test]
-    fn a_second_launch_keeps_its_links_in_the_open_dialog(cx: &mut gpui_kit::TestAppContext) {
+    fn open_add(
+        first: String,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (Entity<AddForm>, &mut gpui_kit::VisualTestContext) {
         struct Host;
         impl Render for Host {
             fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
@@ -669,7 +673,7 @@ mod tests {
 
         cx.update(|cx| {
             gpui_kit::component::init(cx);
-            // No worker runs. Deliver the answer only after the second launch.
+            // No worker runs. Each test delivers the answer itself.
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .unwrap();
@@ -679,20 +683,47 @@ mod tests {
             let host = cx.new(|_| Host);
             gpui_kit::component::Root::new(host, window, cx)
         });
-        let first = "https://example.test/one.zip".to_owned();
-        let second = "https://example.test/two.zip".to_owned();
         let form = cx.update(|window, cx| {
             let library = cx.new(|_| Library::empty());
-            open(library, std::slice::from_ref(&first), None, window, cx)
+            open(library, &[first], None, window, cx)
         });
         cx.run_until_parked();
-        let form = form.upgrade().unwrap();
+        (form.upgrade().unwrap(), cx)
+    }
+
+    #[gpui_kit::test]
+    fn a_successful_add_closes_only_its_own_dialog(cx: &mut gpui_kit::TestAppContext) {
+        let (form, cx) = open_add("https://example.test/one.zip".to_owned(), cx);
+        let batch = form.update(cx, |form, cx| {
+            form.busy = true;
+            form.submission(cx)
+        });
+        let upper = cx.update(|window, cx| {
+            crate::ui::dialog::open_headless(window, cx, |dialog, _, _| {
+                dialog.child("Second dialog")
+            })
+        });
+        cx.run_until_parked();
+
+        form.update_in(cx, |form, window, cx| form.sent(&batch, 1, &[], window, cx));
+        cx.run_until_parked();
+        assert!(!form.read_with(cx, |form, _| form.is_open()));
+        assert!(cx.update(Window::has_active_dialog));
+        cx.update(|window, cx| window.close_dialog_by_id(upper, cx));
+        assert!(!cx.update(Window::has_active_dialog));
+    }
+
+    #[gpui_kit::test]
+    fn a_second_launch_keeps_its_links_in_the_open_dialog(cx: &mut gpui_kit::TestAppContext) {
+        let first = "https://example.test/one.zip".to_owned();
+        let second = "https://example.test/two.zip".to_owned();
+        let (form, cx) = open_add(first.clone(), cx);
         form.update_in(cx, |form, window, cx| {
             form.file_name
                 .update(cx, |name, cx| name.set_value("custom.zip", window, cx));
             let batch = form.submission(cx);
             form.submit(false, window, cx);
-            form.add_links(&[first.clone(), second.clone()], window, cx);
+            form.add_links(&[first, second.clone()], window, cx);
             form.sent(&batch, 1, &[], window, cx);
         });
         cx.run_until_parked();

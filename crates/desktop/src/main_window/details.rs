@@ -56,7 +56,7 @@ pub struct Details {
     activity: Vec<Happened>,
     /// Reads asked and the newest applied, so an earlier read that ends later is dropped.
     reads: (u64, u64),
-    _subscriptions: Vec<Subscription>,
+    follow: Option<Subscription>,
 }
 
 impl Details {
@@ -104,32 +104,39 @@ impl Details {
 /// download is removed.
 pub(super) fn open(library: Entity<Library>, id: DownloadId, window: &mut Window, cx: &mut App) {
     let details = cx.new(|cx| {
-        let follow = cx.observe_in(
-            &library,
-            window,
-            |details: &mut Details, library, window, cx| {
-                let Some(row) = library.read(cx).downloads.find(details.id) else {
-                    window.close_dialog(cx);
-                    return;
-                };
-                details.record.watch(row, Instant::now());
-                details.read_activity(cx);
-                cx.notify();
-            },
-        );
         let mut details = Details {
             library,
             id,
             record: RunRecord::default(),
             activity: Vec::new(),
             reads: (0, 0),
-            _subscriptions: vec![follow],
+            follow: None,
         };
         details.read_activity(cx);
         details
     });
-    crate::ui::dialog::open_headless(window, cx, move |dialog, _, cx| {
-        frame(dialog, details.clone(), cx)
+    show(&details, window, cx);
+}
+
+fn show(details: &Entity<Details>, window: &mut Window, cx: &mut App) {
+    let view = details.clone();
+    let owner = crate::ui::dialog::open_headless(window, cx, move |dialog, _, cx| {
+        frame(dialog, view.clone(), cx)
+    });
+    details.update(cx, |details, cx| {
+        details.follow = Some(cx.observe_in(
+            &details.library,
+            window,
+            move |details, library, window, cx| {
+                let Some(row) = library.read(cx).downloads.find(details.id) else {
+                    window.close_dialog_by_id(owner, cx);
+                    return;
+                };
+                details.record.watch(row, Instant::now());
+                details.read_activity(cx);
+                cx.notify();
+            },
+        ));
     });
 }
 
@@ -674,12 +681,11 @@ mod tests {
                 })
                 .collect(),
             reads: (0, 0),
-            _subscriptions: Vec::new(),
+            follow: None,
         })
     }
 
-    #[gpui_kit::test]
-    fn the_details_keep_their_footer_inside_a_short_window(cx: &mut TestAppContext) {
+    fn details_window(cx: &mut TestAppContext) -> &mut gpui_kit::VisualTestContext {
         struct Host;
         impl Render for Host {
             fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
@@ -695,6 +701,40 @@ mod tests {
             gpui_kit::component::Root::new(host, window, cx)
         });
         cx.simulate_resize(size(px(720.), px(600.)));
+        cx
+    }
+
+    #[gpui_kit::test]
+    fn removing_a_download_closes_only_its_details(cx: &mut TestAppContext) {
+        let cx = details_window(cx);
+        let (library, id) = cx.update(|window, cx| {
+            let details = details_with_history(DownloadStatus::Paused, cx);
+            show(&details, window, cx);
+            let view = details.read(cx);
+            (view.library.clone(), view.id)
+        });
+        cx.run_until_parked();
+        assert!(cx.update(Window::has_active_dialog));
+        let upper = cx.update(|window, cx| {
+            crate::ui::dialog::open_headless(window, cx, |dialog, _, _| {
+                dialog.child("Second dialog")
+            })
+        });
+        cx.run_until_parked();
+
+        library.update(cx, |library, cx| {
+            library.downloads.remove(&[id]);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.update(Window::has_active_dialog));
+        cx.update(|window, cx| window.close_dialog_by_id(upper, cx));
+        assert!(!cx.update(Window::has_active_dialog));
+    }
+
+    #[gpui_kit::test]
+    fn the_details_keep_their_footer_inside_a_short_window(cx: &mut TestAppContext) {
+        let cx = details_window(cx);
         for status in [
             DownloadStatus::Downloading,
             DownloadStatus::Paused,
@@ -703,9 +743,7 @@ mod tests {
         ] {
             cx.update(|window, cx| {
                 let details = details_with_history(status, cx);
-                crate::ui::dialog::open_headless(window, cx, move |dialog, _, cx| {
-                    frame(dialog, details.clone(), cx)
-                });
+                show(&details, window, cx);
             });
             cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear(cx));
