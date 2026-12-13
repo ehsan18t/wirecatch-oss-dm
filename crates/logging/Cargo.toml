@@ -37,3 +37,4 @@ workspace = true
 [[test]]
 name = "panics"
 harness = false
+required-features = ["setup"]
