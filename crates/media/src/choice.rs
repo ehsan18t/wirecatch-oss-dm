@@ -90,7 +90,7 @@ fn offer(id: String, label: String, height: Option<u32>, size: Option<u64>, plan
     )
 }
 
-/// Whether the listed tracks still fit the saved output. A page can reuse an id for another codec.
+/// Whether the listed tracks still fit the saved output. A page can reuse an id for another codec or a different set of streams.
 #[must_use]
 pub fn formats_fit(
     video: Option<&Format>,
@@ -105,18 +105,24 @@ pub fn formats_fit(
             || joined == Container::Mkv
             || output::kept_ext(video, audio) != Container::Mkv.ext();
     };
-    if job.original {
-        return job.original_ext == output::kept_ext(video, audio);
-    }
-    (job.video != VideoAction::Copy
-        || video
+    let video_fits = match job.video {
+        VideoAction::None => true,
+        VideoAction::Copy if !job.original => video
             .and_then(output::video_codec)
-            .is_some_and(|c| job.container.holds_video(c)))
-        && (job.audio != AudioAction::Copy
-            || audio
-                .or(video)
-                .and_then(output::audio_codec)
-                .is_some_and(|c| job.container.holds_audio(c)))
+            .is_some_and(|c| job.container.holds_video(c)),
+        _ => video.is_some_and(Format::has_video),
+    };
+    let audio_source = audio.or(video);
+    let audio_fits = match job.audio {
+        AudioAction::None => true,
+        AudioAction::Copy if !job.original => audio_source
+            .and_then(output::audio_codec)
+            .is_some_and(|c| job.container.holds_audio(c)),
+        _ => audio_source.is_some_and(Format::has_audio),
+    };
+    video_fits
+        && audio_fits
+        && (!job.original || job.original_ext == output::kept_ext(video, audio))
 }
 
 /// Replacement tracks for a saved quality and the job that actually fits those tracks.
@@ -154,6 +160,11 @@ pub fn formats_of_quality(
         // An embedded selection doesn't say whether to skip subtitles or save separate files if they no longer fit.
         .filter(|v| v.fit.embeds_subtitles || !saved.is_some_and(OutputJob::embedded_subtitles))
         .ok_or_else(|| crate::describe::output_gone(quality))?;
+    if variant.audio_action == AudioAction::None
+        && saved.is_some_and(|job| job.audio != AudioAction::None)
+    {
+        return Err(crate::describe::audio_gone(quality));
+    }
     // A stored audio-only encode may carry the person's chosen bit rate.
     let audio = match saved
         .filter(|job| !job.original && !job.container.is_video())
@@ -1338,6 +1349,50 @@ mod tests {
         assert!(skipped.subtitles.is_empty() && !skipped.sidecar_subtitles());
         mp3.subtitle_files = true;
         assert!(output(&mp3).sidecar_subtitles());
+    }
+
+    #[test]
+    fn a_reused_id_must_still_supply_the_saved_picture_and_sound() {
+        use output::test_support::listed;
+
+        let both = listed("18", "mp4", ("avc1", "mp4a"), Some(720), 30.0, 1800.0);
+        let silent = listed("18", "mp4", ("avc1", "none"), Some(720), 30.0, 1600.0);
+        let audio = listed("18", "mp4", ("none", "mp4a"), None, 0.0, 200.0);
+        let mut page = Info::default();
+        page.formats.push(both.clone());
+        let offers = from_page(&page).unwrap();
+        let choice = choice_for(&offers);
+        let (option, plan) = &offers[0];
+        for format in [OutputFormat::Original, OutputFormat::Webm] {
+            let mut pick = selection(&option.id, format);
+            pick.chapters = true;
+            let MediaJob::Page {
+                output: Some(job), ..
+            } = plan.resolve(&choice, &pick).unwrap().job
+            else {
+                panic!("expected a saved output");
+            };
+            let fits = |track| formats_fit(Some(track), None, Some(&job), Container::Mp4);
+            assert!(fits(&both));
+            assert!(!fits(&silent), "{format:?}");
+            assert!(!fits(&audio), "{format:?}");
+        }
+    }
+
+    #[test]
+    fn a_relisted_quality_cannot_silently_drop_the_audio() {
+        let silent = info(
+            r#"{"formats":[{"format_id":"new","ext":"mp4","vcodec":"avc1","acodec":"none","height":720,"url":"u"}]}"#,
+        );
+        let mut saved =
+            output::test_support::job(Container::Mp4, VideoAction::Copy, AudioAction::Copy);
+        let Err(error) = formats_of_quality(&silent, "720p", Some(&saved)) else {
+            panic!("the replacement would have no audio");
+        };
+        assert!(error.message.contains("audio") && error.message.contains("720p"));
+        saved.audio = AudioAction::None;
+        let renewed = formats_of_quality(&silent, "720p", Some(&saved)).unwrap();
+        assert_eq!(renewed.output.audio, AudioAction::None);
     }
 
     #[test]

@@ -313,6 +313,16 @@ pub fn quality_gone(quality: &str) -> UserError {
     }
 }
 
+#[must_use]
+pub(crate) fn audio_gone(quality: &str) -> UserError {
+    UserError {
+        message: format!(
+            "This page no longer offers audio at {quality}. Remove this download and add it again from the page to choose another quality."
+        ),
+        fix: None,
+    }
+}
+
 /// The quality is still there, but its new source cannot be saved in the chosen format.
 #[must_use]
 pub fn output_gone(quality: &str) -> UserError {
