@@ -111,7 +111,7 @@ function crampedItems(page: Page): Promise<string[]> {
     const popup = document.querySelector('.popup-frame > div');
     if (!(popup instanceof HTMLElement)) return ['no popup'];
     const room = popup.getBoundingClientRect().width * share;
-    return [...popup.querySelectorAll('main li > div:first-child')]
+    return [...popup.querySelectorAll('main li > div:first-of-type')]
       .filter((column) => column.getBoundingClientRect().width < room)
       .map((column) => column.textContent.trim().slice(0, 40));
   }, ITEM_TEXT_SHARE);
@@ -230,7 +230,7 @@ for (const font of FONTS) {
         const overlong = Object.fromEntries(
           Object.entries(GERMAN_LABELS).map(([english, german]) => [
             english,
-            `${german}, ${german}`,
+            `${german}, ${german}, ${german}`,
           ]),
         );
         const placed = await relabel(page, overlong);

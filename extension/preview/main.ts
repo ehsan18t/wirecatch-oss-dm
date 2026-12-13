@@ -5,7 +5,7 @@
 // a translation may (preview/pseudo.ts), and `&font=dejavu` to set it in DejaVu Sans, as Linux
 // shows it (style.css).
 import './style.css';
-import { applyAppearance, DEFAULT_ACCENT, isAccent, isScheme } from '@wirecatch/ui';
+import { isAccent, isScheme } from '@wirecatch/ui';
 import { mount, tick } from 'svelte';
 import Popup from '../src/ui/popup/Popup.svelte';
 import { pseudoTranslate } from './pseudo';
@@ -16,10 +16,8 @@ const scheme = params.get('scheme');
 const accent = params.get('accent');
 const state = params.get('state');
 if (params.get('font') === 'dejavu') document.documentElement.dataset.font = 'dejavu';
-applyAppearance(document.documentElement, {
-  scheme: isScheme(scheme) ? scheme : null,
-  accent: isAccent(accent) ? accent : DEFAULT_ACCENT,
-});
+if (isScheme(scheme)) document.documentElement.dataset.scheme = scheme;
+if (isAccent(accent)) document.documentElement.dataset.accent = accent;
 
 const model = sampleModel(isSampleState(state) ? state : 'connected');
 const noop = (): void => undefined;

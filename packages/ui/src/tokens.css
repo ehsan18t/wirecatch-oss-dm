@@ -150,6 +150,34 @@
     --wc-accent-fg: light-dark(#ffffff, color-mix(in oklab, var(--wc-accent-dark) 14%, #0b0d12));
     --wc-accent-soft: color-mix(in oklab, var(--wc-accent) 14%, transparent);
   }
+
+  /* The toolbar popup follows the browser scheme. Only an unchosen accent takes the brand pair. */
+  :root[data-popup]:not([data-accent]) {
+    --wc-accent-light: #292b33;
+    --wc-accent-dark: #ff8d69;
+  }
+
+  :root[data-popup],
+  :root[data-popup] [data-scheme] {
+    --wc-base: light-dark(#fafafb, #202126);
+    --wc-layer: light-dark(#f0f0f2, #292b33);
+    --wc-raised: light-dark(#ececf0, #303139);
+    --wc-overlay: light-dark(#fafafb, #292b33);
+    --wc-control: light-dark(#e7e7eb, #393b44);
+    --wc-control-hover: light-dark(#dddde3, #464852);
+    --wc-field: light-dark(#ffffff, #303139);
+    --wc-ink: light-dark(#202126, #faf9f8);
+    --wc-ink-muted: light-dark(#525765, #c3c5cd);
+    --wc-ink-subtle: light-dark(#5e616b, #b7bac4);
+    --wc-line: light-dark(#dcdce2, #3e4049);
+    --wc-line-strong: light-dark(#717380, #a5a7b1);
+  }
+
+  :root[data-popup],
+  :root[data-popup] [data-scheme],
+  :root[data-popup] [data-accent] {
+    --wc-accent-fg: light-dark(#ffffff, #202126);
+  }
 }
 
 /* Colours, resolved where they are used, so a subtree's scheme and accent apply to it. */
