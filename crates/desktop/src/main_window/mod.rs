@@ -819,6 +819,14 @@ impl MainWindow {
             }))
     }
 
+    fn navigation(&self, rail: bool, cx: &mut Context<'_, Self>) -> gpui_kit::AnyElement {
+        if rail {
+            self.rail(cx).into_any_element()
+        } else {
+            self.sidebar(cx).into_any_element()
+        }
+    }
+
     fn title(&self, cx: &App) -> SharedString {
         match self.view {
             View::All => "All downloads".into(),
@@ -854,11 +862,6 @@ fn list_takes_lost_focus(list: &FocusHandle, window: &mut Window, cx: &mut App) 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let rail = self.shows_rail(window.viewport_size().width);
-        let navigation = if rail {
-            self.rail(cx).into_any_element()
-        } else {
-            self.sidebar(cx).into_any_element()
-        };
         let background = cx.theme().background;
         v_flex()
             .id("main-window")
@@ -897,7 +900,7 @@ impl Render for MainWindow {
             .child(self.title_bar(cx))
             .child(match self.page.screen {
                 Screen::Downloads => layout::body(
-                    navigation,
+                    self.navigation(rail, cx),
                     if self.selection_held(cx) {
                         self.selection_bar(window, cx)
                     } else {
@@ -912,17 +915,21 @@ impl Render for MainWindow {
                         .child(self.list(cx)),
                 ),
                 Screen::QueuePage => layout::body(
-                    navigation,
+                    self.navigation(rail, cx),
                     div(),
                     div().flex_1().min_h_0().children(self.queue_page.clone()),
                 ),
                 Screen::Settings => self.settings(cx),
-                Screen::Shortcuts => {
-                    layout::body(navigation, div(), settings::shortcuts_screen(cx))
-                }
-                Screen::About => {
-                    layout::body(navigation, div(), settings::about_screen(&self.library, cx))
-                }
+                Screen::Shortcuts => layout::body(
+                    self.navigation(rail, cx),
+                    div(),
+                    settings::shortcuts_screen(cx),
+                ),
+                Screen::About => layout::body(
+                    self.navigation(rail, cx),
+                    div(),
+                    settings::about_screen(&self.library, cx),
+                ),
             })
             .when(
                 rail && self.page.drawer && self.page.screen != Screen::Settings,
