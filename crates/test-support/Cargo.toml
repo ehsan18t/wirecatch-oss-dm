@@ -72,8 +72,8 @@ downloads = ["dep:wirecatch-protocol"]
 settings = ["dep:wirecatch-protocol"]
 # The bridge built with its `test-overrides` feature, for tests that start it.
 bridge = ["dep:serde_json", "dep:wirecatch-product", "dep:wirecatch-protocol"]
-# Comparing what a resumed download asks for with what its resume file says is on disk.
-resume = ["servers", "dep:serde_json"]
+# Reading and writing resume files. Comparing saved ranges with requests also needs `servers`.
+resume = ["dep:serde_json"]
 # Capturing logs as structured events.
 logs = ["dep:tracing", "dep:tracing-subscriber"]
 # The samples both redactions are tested against (`data/redaction.json`).
