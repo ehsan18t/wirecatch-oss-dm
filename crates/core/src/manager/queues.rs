@@ -152,13 +152,14 @@ impl Manager {
         state.queues.retain(|s| s.queue.id != id);
         state.batches.forget_queue(id);
         let fallback = state.default_queue();
-        let moved: Vec<_> = state
+        let mut moved: Vec<_> = state
             .downloads
             .values()
             .filter(|e| e.row.queue == id)
-            .map(|e| e.row.id)
+            .map(|e| (e.position, e.row.id))
             .collect();
-        for download in moved {
+        moved.sort_unstable();
+        for (_, download) in moved {
             let position = state.ids.position();
             if let Some(entry) = state.downloads.get_mut(&download) {
                 entry.row.queue = fallback;
