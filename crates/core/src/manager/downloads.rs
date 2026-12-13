@@ -355,11 +355,13 @@ impl Manager {
                 if entry.row.status == DownloadStatus::Completed {
                     if completed == RemoveFiles::Delete {
                         finished_files.push(entry.path().to_path_buf());
-                        subtitles.push((
-                            *id,
-                            entry.path().to_path_buf(),
-                            entry.files.sidecars.clone(),
-                        ));
+                        if !entry.files.sidecars.is_empty() {
+                            subtitles.push((
+                                *id,
+                                entry.path().to_path_buf(),
+                                entry.files.sidecars.clone(),
+                            ));
+                        }
                     }
                 } else if entry.owns_partial() {
                     // An unfinished download has no file of its own at its final
@@ -596,10 +598,12 @@ impl Manager {
             ));
         }
         for (id, position) in ids_in_order.iter().zip(places) {
-            if let Some(entry) = state.downloads.get_mut(id) {
+            if let Some(entry) = state.downloads.get_mut(id)
+                && entry.position != position
+            {
                 entry.position = position;
+                self.save(&mut state, *id);
             }
-            self.save(&mut state, *id);
         }
         self.reconcile(&mut state);
         Ok(())
@@ -612,7 +616,7 @@ impl Manager {
     /// [`CoreError::Closed`] once the manager has shut down.
     pub fn pause_all(&self) -> Result<()> {
         let mut state = self.lock_open()?;
-        let ids: Vec<DownloadId> = state.downloads.keys().copied().collect();
+        let ids: Vec<DownloadId> = state.unfinished.iter().copied().collect();
         for id in ids {
             let Ok(entry) = state.entry_mut(id) else {
                 continue;
