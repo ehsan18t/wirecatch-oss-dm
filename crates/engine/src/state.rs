@@ -173,15 +173,10 @@ impl ResumeState {
 
     /// Whether `total` and `current` are what this state was saved with.
     pub fn describes(&self, total: Option<u64>, current: &Validators) -> bool {
-        let same = |saved: &Option<String>, now: &Option<String>| match (saved, now) {
-            (Some(a), Some(b)) => a == b,
-            (None, None) => true,
-            // A validator that appeared or vanished counts as a change.
-            _ => false,
-        };
+        // A validator that appeared or vanished counts as a change.
         self.total == total
-            && same(&self.etag, &current.etag)
-            && same(&self.last_modified, &current.last_modified)
+            && self.etag == current.etag
+            && self.last_modified == current.last_modified
     }
 }
 

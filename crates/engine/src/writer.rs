@@ -55,7 +55,7 @@ impl Writer {
             file,
             path,
             capacity,
-            buf: Vec::with_capacity(capacity),
+            buf: Vec::new(),
             spare: None,
             index: 0,
             offset: 0,
@@ -69,6 +69,8 @@ impl Writer {
 
     pub fn start(&mut self, index: usize, offset: u64) {
         debug_assert!(self.buf.is_empty() && self.in_flight.is_none());
+        // A worker can finish without ever getting a segment.
+        self.buf.reserve_exact(self.capacity);
         self.index = index;
         self.offset = offset;
         self.failed = false;
