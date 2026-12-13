@@ -19,7 +19,7 @@
 
 {#each groups as group (group.id)}
   {#if group.title === null}
-    <Card padding="none" class="divide-y divide-line">
+    <Card padding="none" variant="outline" class="rounded-none border-0 *:px-0 *:py-2">
       {#each group.options as option (option.id)}
         <OptionRow {model} {option} {currentUrl} {privateTab} {shortcut} {openShortcuts} />
       {/each}
@@ -27,6 +27,7 @@
   {:else}
     <Disclosure
       variant="card"
+      class="-mx-4 rounded-none border-x-0 border-b-0 bg-transparent shadow-none"
       label={group.title}
       summary={group.summary ?? undefined}
       open={!group.folded}

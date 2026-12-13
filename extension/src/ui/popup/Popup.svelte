@@ -88,7 +88,7 @@
 <svelte:head><title>{PRODUCT_NAME}</title></svelte:head>
 
 <!-- Browsers stop a popup at 600px: only the middle scrolls, so the state and the Pause all and Resume all buttons stay in view. -->
-<div class="flex max-h-popup w-popup flex-col">
+<div class="flex max-h-popup w-popup flex-col bg-base">
   <PopupHeader
     {status}
     onsettings={() => void openSettings()}
@@ -98,7 +98,7 @@
   <main
     aria-busy={snapshot === null && status !== null}
     tabindex="-1"
-    class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 pb-3"
+    class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-4 py-2"
     bind:this={mainArea}
   >
     {#if problem !== null}

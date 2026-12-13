@@ -1,6 +1,4 @@
 <script lang="ts">
-  import Pause from '~icons/lucide/pause';
-  import Play from '~icons/lucide/play';
   import { Button, cn } from '@wirecatch/ui';
   import type { Feedback } from '../../lib/popup/model.svelte';
   import { offlineReason } from '../connection';
@@ -20,13 +18,12 @@
   const labelTip = wholeLabel(() => reason);
 </script>
 
-<footer class="flex flex-col gap-1.5 border-t border-line px-4 py-3">
+<footer class="mx-4 flex flex-col gap-1.5 border-t border-line py-4">
   <!-- Each button starts at its label's width, so a longer label (a translation) puts each on a line of its own rather than cut it; only a label wider than the whole row is cut, and offered whole in a tooltip. -->
-  <div class="flex flex-wrap gap-2">
+  <div class="flex flex-wrap gap-4">
     <Button
       size="sm"
-      icon={Pause}
-      class="max-w-full min-w-0 grow"
+      class="max-w-full min-w-0 grow border-transparent text-small font-semibold shadow-none"
       disabled={!connected}
       tooltip={reason}
       onclick={onpause}
@@ -34,8 +31,7 @@
     >
     <Button
       size="sm"
-      icon={Play}
-      class="max-w-full min-w-0 grow"
+      class="max-w-full min-w-0 grow border-transparent text-small font-semibold shadow-none"
       disabled={!connected}
       tooltip={reason}
       onclick={onresume}
