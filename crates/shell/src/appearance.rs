@@ -16,8 +16,14 @@ pub fn tray_monitor(x: i32, y: i32) -> Option<(u64, f64)> {
     }
     let (mut horizontal, mut vertical) = (0, 0);
     // SAFETY: the system monitor is non-null and both outputs are writable for the call.
-    let status =
-        unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut horizontal, &mut vertical) };
+    let status = unsafe {
+        GetDpiForMonitor(
+            monitor,
+            MDT_EFFECTIVE_DPI,
+            &raw mut horizontal,
+            &raw mut vertical,
+        )
+    };
     (status >= 0 && horizontal > 0).then_some((monitor as u64, f64::from(horizontal) / 96.))
 }
 

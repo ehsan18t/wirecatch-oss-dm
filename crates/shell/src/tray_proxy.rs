@@ -1,8 +1,7 @@
 //! The tray menu's Proxy submenu (D73.4): the app's proxy, switched with one click.
 
-use wirecatch_core::Manager;
+use wirecatch_core::{Manager, SettingEdit};
 use wirecatch_protocol::ProxyServerId;
-use wirecatch_protocol::app::AppSettingsPatch;
 use wirecatch_protocol::proxy::{ProxyServer, ProxySettings, ProxyUse};
 
 use crate::api::{self, CommandResult};
@@ -56,15 +55,7 @@ pub fn proxy_of(id: &str) -> Option<ProxyUse> {
 ///
 /// The profile is gone, or the manager has shut down.
 pub fn switch(manager: &Manager, proxy: ProxyUse) -> CommandResult<()> {
-    let mut settings = manager.get_settings().proxy;
-    settings.proxy = proxy;
-    api::change_settings(
-        manager,
-        AppSettingsPatch {
-            proxy: Some(settings),
-            ..AppSettingsPatch::default()
-        },
-    )
+    api::edit_setting(manager, SettingEdit::Proxy(proxy))
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ use gpui_kit::{
 use tokio::sync::mpsc::UnboundedSender;
 use wirecatch_protocol::proxy::ProxyUse;
 use wirecatch_shell::tray::TrayAction;
-use wirecatch_shell::{host, tray_proxy};
+use wirecatch_shell::{host, tray_proxy, tray_speed};
 
 use super::{Choices, Clicked, Entry, Section};
 use crate::ui::{Role, Typed as _, tokens};
@@ -205,7 +205,12 @@ impl Section {
                 .to_owned(),
             );
         }
-        Some(selected.label.clone())
+        Some(
+            selected
+                .label
+                .trim_end_matches(tray_speed::CUSTOM_SUFFIX)
+                .to_owned(),
+        )
     }
 }
 

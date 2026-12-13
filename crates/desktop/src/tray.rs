@@ -433,17 +433,57 @@ mod tests {
         assert_eq!(menu_text("Plain"), "Plain");
     }
 
-    #[tokio::test]
-    async fn choosing_a_high_speed_limit_saves_the_exact_rate_and_checks_only_that_preset() {
+    fn isolated(dir: &std::path::Path) -> wirecatch_core::ManagerConfig {
         use wirecatch_core::{ComputerProxy, KnownFolders, ManagerConfig};
 
-        let dir = wirecatch_test_support::private_dir("tray-speed").unwrap();
-        let mut config = ManagerConfig::new(
-            dir.path().join("data"),
-            KnownFolders::under_home(dir.path()),
-        )
-        .with_computer_proxy(ComputerProxy::Given(None));
+        let mut config = ManagerConfig::new(dir.join("data"), KnownFolders::under_home(dir))
+            .with_computer_proxy(ComputerProxy::Given(None));
         config.addon_sources.ytdlp_releases = None;
+        config
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_proxy_choice_preserves_concurrent_exception_and_ftp_edits() {
+        use std::sync::Arc;
+        use tokio::sync::Barrier;
+        use wirecatch_core::SettingEdit;
+        use wirecatch_protocol::proxy::ProxyUse;
+
+        let dir = wirecatch_test_support::private_dir("tray-proxy").unwrap();
+        let manager = Manager::open(isolated(dir.path())).await.unwrap();
+        let menu = tray_proxy::items(&manager.get_settings().proxy, &[]);
+        let direct = menu.iter().find(|item| item.label == "No proxy").unwrap();
+        let start = Arc::new(Barrier::new(2));
+        let settings = manager.clone();
+        let ready = start.clone();
+        let edits = tokio::spawn(async move {
+            ready.wait().await;
+            for edit in [
+                SettingEdit::SystemExceptions(false),
+                SettingEdit::UseGlobalHosts(false),
+                SettingEdit::GlobalHosts(vec!["media.example".into()]),
+                SettingEdit::FtpBypass(true),
+            ] {
+                api::edit_setting(&settings, edit).unwrap();
+            }
+        });
+        start.wait().await;
+        choose(&direct.id, Some(&manager)).unwrap().unwrap();
+        edits.await.unwrap();
+
+        let saved = manager.get_settings().proxy;
+        assert_eq!(saved.proxy, ProxyUse::Direct);
+        assert!(!saved.exceptions.system);
+        assert!(!saved.exceptions.use_hosts);
+        assert_eq!(saved.exceptions.hosts, ["media.example"]);
+        assert!(saved.ftp_bypass_proxy);
+        manager.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn choosing_a_high_speed_limit_saves_the_exact_rate_and_checks_only_that_preset() {
+        let dir = wirecatch_test_support::private_dir("tray-speed").unwrap();
+        let config = isolated(dir.path());
         let mut manager = Manager::open(config.clone()).await.unwrap();
         for (label, bytes) in [("50.0 MB/s", 52_428_800), ("100 MB/s", 104_857_600)] {
             let menu = tray_speed::items(manager.get_settings().global_speed_limit);

@@ -11,6 +11,9 @@ use crate::tray::Choice;
 const ID_PREFIX: &str = "speed:";
 const NO_LIMIT: &str = "off";
 
+/// Disambiguates a rounded value only where it appears alongside a matching preset.
+pub const CUSTOM_SUFFIX: &str = " (custom)";
+
 /// The limits offered besides none, in bytes per second.
 const OFFERED: [u64; 7] = [
     256 * KIB,
@@ -52,7 +55,7 @@ pub fn items(limit: Option<u64>) -> Vec<Choice> {
             .iter()
             .any(|item| !item.checked && item.label == items[index].label)
     {
-        items[index].label.push_str(" (custom)");
+        items[index].label.push_str(CUSTOM_SUFFIX);
     }
     items
 }
