@@ -1049,7 +1049,7 @@ mod tests {
             state.touch(id);
         };
         change(&mut state, 3, Failed);
-        assert!(state.batches.settle().is_empty());
+        assert_eq!(state.batches.settle(), Vec::new());
 
         change(&mut state, 3, Queued);
         change(&mut state, 3, Paused);
@@ -1058,7 +1058,7 @@ mod tests {
         let done = state.batches.settle();
         assert_eq!(done.len(), 1);
         assert_eq!(done[0].1.completed, [DownloadId(2), DownloadId(1)]);
-        assert!(done[0].1.failed.is_empty());
+        assert_eq!(done[0].1.failed, Vec::new());
     }
 
     fn running() -> Entry {
