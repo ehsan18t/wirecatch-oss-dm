@@ -1,6 +1,4 @@
-//! What the tray and the notifications need to know about downloads: how many run, how fast, and
-//! which just finished or failed.
-//! Kept up to date from the core's events, so nothing is polled.
+//! Download status changes for notifications and formatting for the tray.
 
 use std::collections::HashMap;
 
@@ -8,16 +6,10 @@ use wirecatch_engine::numeric::approx_f64;
 use wirecatch_protocol::DownloadId;
 use wirecatch_protocol::app::{DownloadStatus, DownloadSummary, UiEvent};
 
-#[derive(Debug, Clone, Copy)]
-struct Row {
-    status: DownloadStatus,
-    speed: u64,
-}
-
-/// The live state of every download, as far as the tray cares.
+/// The last status seen for each download, so only new outcomes are reported.
 #[derive(Debug, Default)]
 pub struct Activity {
-    rows: HashMap<DownloadId, Row>,
+    rows: HashMap<DownloadId, DownloadStatus>,
 }
 
 /// Downloads that just finished or failed, as their rows were then.
@@ -29,29 +21,11 @@ pub struct Ended {
     pub failed: Vec<DownloadSummary>,
 }
 
-fn is_active(status: DownloadStatus) -> bool {
-    matches!(
-        status,
-        DownloadStatus::Connecting | DownloadStatus::Downloading | DownloadStatus::Processing
-    )
-}
-
 impl Activity {
     /// Starts over from the full list (at startup, and after missing events). Downloads that
     /// are already finished do not count as just finished.
     pub fn load(&mut self, rows: &[DownloadSummary]) {
-        self.rows = rows
-            .iter()
-            .map(|r| {
-                (
-                    r.id,
-                    Row {
-                        status: r.status,
-                        speed: r.speed,
-                    },
-                )
-            })
-            .collect();
+        self.rows = rows.iter().map(|r| (r.id, r.status)).collect();
     }
 
     /// Applies one core event and returns the downloads it finished or failed. A row seen for
@@ -61,14 +35,7 @@ impl Activity {
         match event {
             UiEvent::DownloadsChanged(rows) => {
                 for r in rows {
-                    let before = self.rows.insert(
-                        r.id,
-                        Row {
-                            status: r.status,
-                            speed: r.speed,
-                        },
-                    );
-                    if before.is_some_and(|b| b.status == r.status) {
+                    if self.rows.insert(r.id, r.status) == Some(r.status) {
                         continue;
                     }
                     match r.status {
@@ -86,28 +53,6 @@ impl Activity {
             _ => {}
         }
         ended
-    }
-
-    /// Downloads moving bytes (or being joined) right now.
-    #[must_use]
-    fn active(&self) -> usize {
-        self.rows.values().filter(|r| is_active(r.status)).count()
-    }
-
-    /// Combined speed of every running download, in bytes per second.
-    #[must_use]
-    pub fn speed(&self) -> u64 {
-        self.rows
-            .values()
-            .filter(|r| is_active(r.status))
-            .map(|r| r.speed)
-            .sum()
-    }
-
-    /// The tray tooltip for the current state.
-    #[must_use]
-    pub fn tooltip(&self) -> String {
-        tooltip(self.active(), self.speed())
     }
 }
 
@@ -180,64 +125,36 @@ mod tests {
     use super::*;
     use wirecatch_engine::units::{KIB, MIB};
 
-    fn row(id: i64, status: DownloadStatus, speed: u64) -> DownloadSummary {
+    fn row(id: i64, status: DownloadStatus) -> DownloadSummary {
         DownloadSummary {
             status,
-            total: Some(100),
-            speed,
             ..wirecatch_test_support::downloads::download(id)
         }
-    }
-
-    #[test]
-    fn counts_running_downloads_and_their_speed() {
-        let mut a = Activity::default();
-        a.load(&[
-            row(1, DownloadStatus::Downloading, 1_000),
-            row(2, DownloadStatus::Connecting, 0),
-            row(3, DownloadStatus::Paused, 500),
-            row(4, DownloadStatus::Completed, 0),
-        ]);
-        assert_eq!((a.active(), a.speed()), (2, 1_000));
-        a.apply(&UiEvent::DownloadsChanged(vec![row(
-            2,
-            DownloadStatus::Downloading,
-            3_000,
-        )]));
-        assert_eq!((a.active(), a.speed()), (2, 4_000));
-        a.apply(&UiEvent::DownloadsRemoved(vec![DownloadId(1)]));
-        assert_eq!((a.active(), a.speed()), (1, 3_000));
     }
 
     #[test]
     fn reports_each_download_once_when_it_finishes() {
         let mut a = Activity::default();
         a.load(&[
-            row(1, DownloadStatus::Downloading, 10),
-            row(2, DownloadStatus::Completed, 0),
+            row(1, DownloadStatus::Downloading),
+            row(2, DownloadStatus::Completed),
         ]);
-        let ended = a.apply(&UiEvent::DownloadsChanged(vec![
-            row(1, DownloadStatus::Completed, 0),
-            row(2, DownloadStatus::Completed, 0),
-        ]));
+        let finished = UiEvent::DownloadsChanged(vec![
+            row(1, DownloadStatus::Completed),
+            row(2, DownloadStatus::Completed),
+        ]);
+        let ended = a.apply(&finished);
         assert_eq!(
             ended.completed.iter().map(|r| r.id.0).collect::<Vec<_>>(),
             [1]
         );
-        // The same row again is not news.
-        assert_eq!(
-            a.apply(&UiEvent::DownloadsChanged(vec![row(
-                1,
-                DownloadStatus::Completed,
-                0
-            )])),
-            Ended::default()
-        );
+        assert_eq!(a.apply(&finished), Ended::default());
+        a.apply(&UiEvent::DownloadsRemoved(vec![DownloadId(1)]));
+        assert_eq!(a.apply(&finished), ended);
         // A row seen for the first time already finished (a tiny file) is news.
         let ended = a.apply(&UiEvent::DownloadsChanged(vec![row(
             9,
             DownloadStatus::Completed,
-            0,
         )]));
         assert_eq!(ended.completed.len(), 1);
     }
@@ -245,12 +162,11 @@ mod tests {
     #[test]
     fn reports_each_failure_once_and_again_after_a_retry() {
         let mut a = Activity::default();
-        a.load(&[row(1, DownloadStatus::Downloading, 10)]);
+        a.load(&[row(1, DownloadStatus::Downloading)]);
         let failed = |a: &mut Activity| {
             a.apply(&UiEvent::DownloadsChanged(vec![row(
                 1,
                 DownloadStatus::Failed,
-                0,
             )]))
             .failed
             .len()
@@ -260,7 +176,6 @@ mod tests {
         a.apply(&UiEvent::DownloadsChanged(vec![row(
             1,
             DownloadStatus::Queued,
-            0,
         )]));
         assert_eq!(failed(&mut a), 1);
     }
