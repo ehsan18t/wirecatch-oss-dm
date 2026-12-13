@@ -24,7 +24,7 @@ fn is_at_work(status: DownloadStatus) -> bool {
     )
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Seen {
     queue: QueueId,
     status: DownloadStatus,
@@ -68,9 +68,21 @@ impl Batches {
             }
         }
         for batch in stored {
-            match batches.open.get_mut(&batch.queue) {
-                Some(open) => *open = batch.outcomes,
-                None => batches.unsaved = true,
+            let queue = batch.queue;
+            let Some(open) = batches.open.get_mut(&queue) else {
+                batches.unsaved = true;
+                continue;
+            };
+            *open = batch.outcomes;
+            // Rows and batches are saved separately. A retry or move can reach disk first.
+            for (ids, status) in [
+                (&mut open.completed, DownloadStatus::Completed),
+                (&mut open.failed, DownloadStatus::Failed),
+            ] {
+                let expected = Seen { queue, status };
+                let count = ids.len();
+                ids.retain(|id| batches.seen.get(id) == Some(&expected));
+                batches.unsaved |= ids.len() != count;
             }
         }
         batches
@@ -86,46 +98,36 @@ impl Batches {
                 status: row.status,
             },
         );
-        let was_at_work = before.is_some_and(|b| is_at_work(b.status) && b.queue == row.queue);
-        if let Some(before) = before {
-            if is_at_work(before.status) {
-                self.ease(before.queue);
+        if let Some(old) = before {
+            if old.queue == row.queue
+                && (old.status == row.status || (is_at_work(old.status) && is_at_work(row.status)))
+            {
+                return;
             }
-            if before.queue != row.queue {
-                self.drop_outcome(before.queue, id);
-            }
+            self.leave(id, old);
         }
         if is_at_work(row.status) {
             *self.at_work.entry(row.queue).or_default() += 1;
             self.open.entry(row.queue).or_default();
-            // Tried again: it ends again later, and only that end counts.
-            if !was_at_work {
-                self.drop_outcome(row.queue, id);
-            }
+            return;
         }
-        // Only a change of status ends a download: one that already ended and only moves to
-        // another queue ended in its old queue's run, and starts no run in the new one.
-        let ended_now = |status| before.is_none_or(|b| b.status != status);
+        // Moving a finished row doesn't make it finish in the new queue.
+        if before.is_some_and(|old| old.status == row.status) {
+            return;
+        }
         match row.status {
-            DownloadStatus::Completed if ended_now(DownloadStatus::Completed) => {
-                self.record(row.queue, id, |o| &mut o.completed);
-            }
-            DownloadStatus::Failed if ended_now(DownloadStatus::Failed) => {
-                self.record(row.queue, id, |o| &mut o.failed);
-            }
-            DownloadStatus::Cancelled => self.drop_outcome(row.queue, id),
-            _ => {}
+            DownloadStatus::Completed => self.open.entry(row.queue).or_default().completed.push(id),
+            DownloadStatus::Failed => self.open.entry(row.queue).or_default().failed.push(id),
+            _ => return,
         }
+        self.unsaved = true;
         self.to_settle.insert(row.queue);
     }
 
     /// A download left the list.
     pub fn forget(&mut self, id: DownloadId) {
         if let Some(seen) = self.seen.remove(&id) {
-            if is_at_work(seen.status) {
-                self.ease(seen.queue);
-            }
-            self.drop_outcome(seen.queue, id);
+            self.leave(id, seen);
         }
     }
 
@@ -171,28 +173,17 @@ impl Batches {
         )
     }
 
-    fn ease(&mut self, queue: QueueId) {
-        if let Some(n) = self.at_work.get_mut(&queue) {
-            *n = n.saturating_sub(1);
-        }
-        self.to_settle.insert(queue);
-    }
-
-    fn record(
-        &mut self,
-        queue: QueueId,
-        id: DownloadId,
-        list: fn(&mut Outcomes) -> &mut Vec<DownloadId>,
-    ) {
-        let outcomes = self.open.entry(queue).or_default();
-        outcomes.drop_id(id);
-        list(outcomes).push(id);
-        self.unsaved = true;
-    }
-
-    fn drop_outcome(&mut self, queue: QueueId, id: DownloadId) {
-        if self.open.get_mut(&queue).is_some_and(|o| o.drop_id(id)) {
-            self.unsaved = true;
+    fn leave(&mut self, id: DownloadId, seen: Seen) {
+        let Seen { queue, status } = seen;
+        if is_at_work(status) {
+            if let Some(n) = self.at_work.get_mut(&queue) {
+                *n = n.saturating_sub(1);
+            }
+            self.to_settle.insert(queue);
+        } else if matches!(status, DownloadStatus::Completed | DownloadStatus::Failed)
+            && let Some(open) = self.open.get_mut(&queue)
+        {
+            self.unsaved |= open.drop_id(id);
         }
     }
 }
@@ -223,7 +214,7 @@ mod tests {
         }
     }
 
-    /// Feeds each step's rows, as one tick would, and returns what settled after the last.
+    /// Each step ends at a tick. Returns what settled at the last one.
     fn run(
         batches: &mut Batches,
         steps: &[&[(i64, QueueId, DownloadStatus)]],
@@ -427,8 +418,32 @@ mod tests {
         // The running download comes back queued.
         let rows = [row(1, MAIN, Completed), row(2, MAIN, Queued)];
         let mut after = Batches::restore(&rows, stored);
+        assert!(after.take_unsaved().is_none());
         let settled = run(&mut after, &[&[(2, MAIN, Completed)]]);
         assert_eq!(settled, vec![(MAIN, outcomes(&[1, 2], &[]))]);
+    }
+
+    #[test]
+    fn a_restart_keeps_only_matching_outcomes_in_finish_order() {
+        let rows = [
+            row(1, MAIN, Queued),
+            row(2, MAIN, Completed),
+            row(3, NIGHT, Failed),
+            row(4, MAIN, Paused),
+            row(5, MAIN, Completed),
+        ];
+        let stored = vec![StoredBatch {
+            queue: MAIN,
+            outcomes: outcomes(&[5, 6, 2], &[1, 3, 4]),
+        }];
+        let mut batches = Batches::restore(&rows, stored);
+        assert_eq!(
+            batches.take_unsaved(),
+            Some(vec![StoredBatch {
+                queue: MAIN,
+                outcomes: outcomes(&[5, 2], &[]),
+            }])
+        );
     }
 
     #[test]

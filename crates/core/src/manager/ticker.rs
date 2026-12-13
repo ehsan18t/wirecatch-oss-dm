@@ -103,9 +103,6 @@ impl Manager {
             .into_iter()
             .filter_map(|id| state.entry(id).ok().map(super::state::Entry::summary))
             .collect();
-        for row in &changed {
-            state.batches.observe(row);
-        }
         let done = state.batches.settle();
         if let Some(batches) = state.batches.take_unsaved() {
             self.inner.store.save_batches(batches);
@@ -123,17 +120,9 @@ impl Manager {
 }
 
 impl Manager {
-    /// Records in the batches the rows that changed since the last tick, which the stopped
-    /// ticker will not see, and saves them: a download that finished just before the app
-    /// closed still counts when its queue is done after the next start.
+    /// Saves outcomes recorded after the last tick so they count after a restart.
     pub(super) fn save_batches_at_shutdown(&self) {
         let mut state = self.lock();
-        let state = &mut *state;
-        for id in &state.dirty {
-            if let Some(entry) = state.downloads.get(id).filter(|e| !e.hold.is_removing()) {
-                state.batches.observe(&entry.row);
-            }
-        }
         if let Some(batches) = state.batches.take_unsaved() {
             self.inner.store.save_batches(batches);
         }
