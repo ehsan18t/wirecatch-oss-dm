@@ -54,7 +54,7 @@ pub fn replace_chosen(path: &Path, bytes: &[u8]) -> io::Result<()> {
     written
 }
 
-/// After the name of a file being written beside the file a person chose, before a number.
+/// Before the number of a staged file, after the chosen name when it fits.
 const CHOSEN_STAGED_SUFFIX: &str = ".wirecatch-tmp-";
 
 /// A new file beside `path`. Made new, so nothing there is written through, a link included.
@@ -64,11 +64,23 @@ fn create_staged(path: &Path) -> io::Result<(PathBuf, File)> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut n = 0u64;
+    let mut compact = false;
     loop {
-        let staged = crate::with_suffix(path, &format!("{CHOSEN_STAGED_SUFFIX}{n}"));
+        let suffix = format!("{CHOSEN_STAGED_SUFFIX}{n}");
+        // The chosen name may fit but leave no room for a suffix. A shorter name cannot be the target.
+        let staged = if compact
+            && path
+                .file_name()
+                .is_some_and(|name| suffix.len() < name.len())
+        {
+            path.with_file_name(&suffix)
+        } else {
+            crate::with_suffix(path, &suffix)
+        };
         match options.open(&staged) {
             Ok(file) => return Ok((staged, file)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) if !compact && e.kind() == io::ErrorKind::InvalidFilename => compact = true,
             Err(e) => return Err(e),
         }
     }
@@ -149,6 +161,20 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
         assert_eq!(std::fs::read(&neighbour).unwrap(), b"theirs");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_long_chosen_name_can_be_saved_and_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(format!("{}.json", "資料".repeat(40)));
+        let taken = dir.path().join(".wirecatch-tmp-0");
+        std::fs::write(&taken, b"theirs").unwrap();
+        for bytes in [b"[1]", b"[2]"] {
+            replace_chosen(&path, bytes).unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert_eq!(std::fs::read(&taken).unwrap(), b"theirs");
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        }
     }
 
     #[test]
