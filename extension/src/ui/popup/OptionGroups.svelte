@@ -27,7 +27,7 @@
   {:else}
     <Disclosure
       variant="card"
-      class="-mx-4 rounded-none border-x-0 border-b-0 bg-transparent shadow-none"
+      class="-mx-3 rounded-none border-x-0 border-b-0 bg-transparent shadow-none *:first:*:px-3 *:first:*:py-1.5"
       label={group.title}
       summary={group.summary ?? undefined}
       open={!group.folded}

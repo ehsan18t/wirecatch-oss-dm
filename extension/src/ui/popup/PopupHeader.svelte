@@ -17,7 +17,7 @@
 </script>
 
 <!-- A status too long to sit beside the name (a translation, a wider font) moves under it, with the settings button. -->
-<header class="mx-4 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-line py-4">
+<header class="mx-4 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-line py-3">
   <AppMark size="2xl" />
   <h1 class="font-display text-headline font-bold tracking-display text-ink">{PRODUCT_NAME}</h1>
   <div class="ml-auto flex items-center gap-1">

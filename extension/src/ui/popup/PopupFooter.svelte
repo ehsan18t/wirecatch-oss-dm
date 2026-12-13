@@ -18,7 +18,7 @@
   const labelTip = wholeLabel(() => reason);
 </script>
 
-<footer class="mx-4 flex flex-col gap-1.5 border-t border-line py-4">
+<footer class="mx-4 flex flex-col gap-1.5 border-t border-line py-3">
   <!-- Each button starts at its label's width, so a longer label (a translation) puts each on a line of its own rather than cut it; only a label wider than the whole row is cut, and offered whole in a tooltip. -->
   <div class="flex flex-wrap gap-4">
     <Button
