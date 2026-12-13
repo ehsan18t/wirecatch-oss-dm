@@ -535,6 +535,7 @@ pub fn from_page(info: &Info) -> Result<Vec<Offer>, UserError> {
     let offers: Vec<Offer> = heights(&videos)
         .into_iter()
         .filter_map(|height| video_offer(&videos, &joinable, height, duration_ms))
+        .take(MAX_OPTIONS)
         .collect();
     let offers = with_audio_last(offers, audio_offer(&audios, duration_ms));
     if offers.is_empty() {
@@ -595,15 +596,13 @@ fn in_original_language(audios: Vec<&Format>) -> Vec<&Format> {
 /// From this frame rate on, a row names its rate, and a format below it is not taken while one at it is there.
 const HIGH_FRAME_RATE: f64 = 50.0;
 
-/// The best of `audios`, in the `prefer`red extension when there is one.
-fn best_audio<'a>(audios: &[&'a Format], prefer: Option<&str>) -> Option<&'a Format> {
-    let preferred: Vec<&Format> = audios
+/// The highest bit rate in the preferred extension, falling back to all formats.
+fn best_with_ext<'a>(formats: &[&'a Format], prefer: Option<&str>) -> Option<&'a Format> {
+    let preferred = formats
         .iter()
         .copied()
-        .filter(|a| a.ext.as_deref() == prefer)
-        .collect();
-    output::best_by_rate(preferred.into_iter())
-        .or_else(|| output::best_by_rate(audios.iter().copied()))
+        .filter(|f| f.ext.as_deref() == prefer);
+    output::best_by_rate(preferred).or_else(|| output::best_by_rate(formats.iter().copied()))
 }
 
 /// The option for the videos of `height`: the best video-only format ffmpeg may read joined
@@ -629,13 +628,7 @@ fn video_offer(
     if separate.iter().any(is_high) {
         separate.retain(is_high);
     }
-    let mp4: Vec<&Format> = separate
-        .iter()
-        .copied()
-        .filter(|f| f.ext.as_deref() == Some("mp4"))
-        .collect();
-    let video_only = output::best_by_rate(mp4.into_iter())
-        .or_else(|| output::best_by_rate(separate.iter().copied()));
+    let video_only = best_with_ext(&separate, Some("mp4"));
     let together = output::best_by_rate(at.iter().copied().filter(|f| f.has_audio()));
     let pair = video_only.and_then(|v| {
         let prefer = match v.ext.as_deref() {
@@ -643,7 +636,7 @@ fn video_offer(
             Some("webm") => Some("webm"),
             _ => None,
         };
-        best_audio(audios, prefer).map(|a| (v, a))
+        best_with_ext(audios, prefer).map(|a| (v, a))
     });
     let (video, audio) = if let Some((v, a)) = pair {
         (v, Some(a))
@@ -700,7 +693,8 @@ fn audio_offer(audios: &[&Format], duration_ms: Option<u64>) -> Option<Offer> {
         .copied()
         .filter(|a| output::ffmpeg_may_read(a))
         .collect();
-    let audio = best_audio(&readable, Some("m4a")).or_else(|| best_audio(audios, Some("m4a")))?;
+    let audio =
+        best_with_ext(&readable, Some("m4a")).or_else(|| best_with_ext(audios, Some("m4a")))?;
     let ext = safe_ext(audio.ext.as_deref(), Content::Audio);
     let variants = output::audio_variants(audios, audio, &ext, duration_ms);
     Some(offer(

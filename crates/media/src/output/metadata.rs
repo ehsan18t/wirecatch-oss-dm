@@ -32,15 +32,10 @@ pub fn ffmetadata(
     }
     let mut last_end = 0u64;
     for chapter in chapters.iter().take(MAX_CHAPTERS) {
-        let ms = |s: Option<f64>| {
-            s.filter(|s| (0.0..MAX_CHAPTER_SECONDS).contains(s))
-                .and_then(|s| f64_to_u64((s * 1000.0).round()))
-        };
-        let (Some(start), Some(end)) = (ms(chapter.start_time), ms(chapter.end_time)) else {
+        let Some((start, end)) = interval(chapter, duration_ms) else {
             continue;
         };
-        let end = duration_ms.map_or(end, |d| end.min(d));
-        if end <= start || start < last_end {
+        if start < last_end {
             continue;
         }
         last_end = end;
@@ -61,10 +56,25 @@ pub fn ffmetadata(
     text
 }
 
+/// The chapter's nonempty interval in milliseconds, clipped to the video.
+fn interval(chapter: &Chapter, duration_ms: Option<u64>) -> Option<(u64, u64)> {
+    let ms = |s: Option<f64>| {
+        s.filter(|s| (0.0..MAX_CHAPTER_SECONDS).contains(s))
+            .and_then(|s| f64_to_u64((s * 1000.0).round()))
+    };
+    let start = ms(chapter.start_time)?;
+    let end = ms(chapter.end_time)?;
+    let end = duration_ms.map_or(end, |d| end.min(d));
+    (end > start).then_some((start, end))
+}
+
 /// Whether `chapters` holds any chapter [`ffmetadata`] would write.
 #[must_use]
 pub fn has_chapters(chapters: &[Chapter]) -> bool {
-    ffmetadata(None, None, chapters, None).contains("[CHAPTER]")
+    chapters
+        .iter()
+        .take(MAX_CHAPTERS)
+        .any(|chapter| interval(chapter, None).is_some())
 }
 
 /// A value for an ffmpeg metadata file: control characters dropped, the
@@ -87,6 +97,19 @@ fn escape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_usable_chapter_must_be_in_the_written_range() {
+        let mut chapters = vec![Chapter::default(); MAX_CHAPTERS];
+        let intro = Chapter {
+            start_time: Some(0.0),
+            end_time: Some(1.0),
+            title: None,
+        };
+        chapters.push(intro);
+        assert!(!has_chapters(&chapters));
+        assert!(has_chapters(&chapters[1..]));
+    }
 
     #[test]
     fn metadata_files_escape_what_the_site_wrote() {
