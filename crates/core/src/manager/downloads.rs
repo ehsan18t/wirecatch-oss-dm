@@ -354,14 +354,11 @@ impl Manager {
                 leaving.push((entry.path().to_path_buf(), *id));
                 if entry.row.status == DownloadStatus::Completed {
                     if completed == RemoveFiles::Delete {
-                        finished_files.push(entry.path().to_path_buf());
+                        let file = entry.path().to_path_buf();
                         if !entry.files.sidecars.is_empty() {
-                            subtitles.push((
-                                *id,
-                                entry.path().to_path_buf(),
-                                entry.files.sidecars.clone(),
-                            ));
+                            subtitles.push((*id, file.clone(), entry.files.sidecars));
                         }
+                        finished_files.push(file);
                     }
                 } else if entry.owns_partial() {
                     // An unfinished download has no file of its own at its final
