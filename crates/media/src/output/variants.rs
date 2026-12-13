@@ -202,8 +202,6 @@ pub(crate) fn video_variants(
     height: Option<u32>,
     duration_ms: Option<u64>,
 ) -> Vec<Variant> {
-    let fps = original.0.fps;
-    let mut variants = Vec::with_capacity(4);
     // Original: the streams of the Original choice, in their own container.
     let own = Container::from_ext(original_ext);
     let kept = variant(
@@ -218,6 +216,7 @@ pub(crate) fn video_variants(
     if !ffmpeg_may_read(original.0) {
         return as_it_comes(kept);
     }
+    let mut variants = Vec::with_capacity(4);
     variants.push(kept);
     let needs_embedded_audio = original.1.is_none() && original.0.has_audio();
     for (format, container) in [
@@ -235,7 +234,7 @@ pub(crate) fn video_variants(
         let video = if container == Container::Mkv {
             Some(original.0)
         } else {
-            best_for_fps(at.iter().copied().filter(fits), fps)
+            best_for_fps(at.iter().copied().filter(fits), original.0.fps)
         };
         let (video, video_action) = if let Some(v) = video {
             (v, VideoAction::Copy)
@@ -262,19 +261,17 @@ pub(crate) fn video_variants(
             (Some(a), AudioAction::Copy)
         } else if own_fits {
             (None, AudioAction::Copy)
+        } else if original.1.is_some() || video.has_audio() {
+            let codec = container.audio_target();
+            (
+                original.1,
+                AudioAction::Encode {
+                    codec,
+                    kbps: default_kbps(codec),
+                },
+            )
         } else {
-            let source = original.1.or_else(|| video.has_audio().then_some(video));
-            let target = container.audio_target();
-            match source {
-                Some(a) => (
-                    original.1.filter(|_| !std::ptr::eq(a, video)),
-                    AudioAction::Encode {
-                        codec: target,
-                        kbps: default_kbps(target),
-                    },
-                ),
-                None => (None, AudioAction::None),
-            }
+            (None, AudioAction::None)
         };
         let audio = audio.filter(|a| !std::ptr::eq(*a, video));
         variants.push(variant(
