@@ -723,6 +723,8 @@ impl MediaForm {
 impl Render for MediaForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         self.refresh(window, cx);
+        let addon = self.addon_note(cx);
+        let offered = addon.is_some() && self.awaiting_addon.is_none();
         let fit = self
             .picked()
             .and_then(|option| fit_for(option, self.output.format))
@@ -749,7 +751,8 @@ impl Render for MediaForm {
                 cx,
             ))
             .children(self.format_row(cx))
-            .children(self.addon_note(cx).map(|text| note(text, cx)))
+            .children(addon.map(|text| note(text, cx)))
+            .children(text::media_install_hint(offered).map(|hint| note(hint.to_owned(), cx)))
             .children(conversion_note(fit.as_ref(), self.output.kbps).map(|text| note(text, cx)))
             .children(
                 quality_notes(fit.as_ref(), self.output.kbps)
