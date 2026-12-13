@@ -1,7 +1,7 @@
 //! What the list lays out, kept until something it depends on changes: a redraw or a progress tick
 //! reads the same lines again.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use jiff::civil::Date;
@@ -59,8 +59,8 @@ pub struct Laid {
     with_folded: Vec<usize>,
     /// Each group's downloads the search finds, folded or not.
     groups: [Rc<[DownloadId]>; Group::ALL.len()],
-    /// The day headings, by their line.
-    days: HashMap<usize, Day>,
+    /// All headings in line order, with the totals for each day.
+    headings: Vec<(usize, Option<Day>)>,
 }
 
 impl Laid {
@@ -96,17 +96,18 @@ impl Laid {
             }
         }
         asked.sort.apply(&mut members, downloads, frozen);
-        let mut days = HashMap::new();
+        let mut headings = Vec::new();
         for group in Group::ALL {
             let members = &mut members[group.place()];
             if members.is_empty() {
                 continue;
             }
             if group == Group::Finished && asked.sort.key == sort::Key::QueueOrder {
-                finished_lines(members, downloads, &mut lines, &mut days, day_of);
+                finished_lines(members, downloads, &mut lines, &mut headings, day_of);
                 continue;
             }
             if !matches!(asked.view, View::Group(_)) {
+                headings.push((lines.len(), None));
                 lines.push(Line::Heading(group, members.len()));
                 if asked.needle.is_empty() && asked.is_folded(group) {
                     continue;
@@ -140,7 +141,7 @@ impl Laid {
             ids,
             with_folded,
             groups,
-            days,
+            headings,
         }
     }
 
@@ -160,23 +161,11 @@ impl Laid {
         self.groups[group.place()].clone()
     }
 
-    /// The heading `line` sits under: that line itself when it is one, else the last before it.
-    fn heading_over(&self, line: usize) -> Option<usize> {
-        self.lines
-            .get(..=line)?
-            .iter()
-            .rposition(|line| matches!(line, Line::Heading(..) | Line::Day(_)))
-    }
-
     /// The first heading after `line`.
     #[must_use]
     pub fn heading_after(&self, line: usize) -> Option<usize> {
-        let from = line + 1;
-        self.lines
-            .get(from..)?
-            .iter()
-            .position(|line| matches!(line, Line::Heading(..) | Line::Day(_)))
-            .map(|at| from + at)
+        let next = self.headings.partition_point(|(at, _)| *at <= line);
+        self.headings.get(next).map(|(at, _)| *at)
     }
 
     /// Until the top heading's text begins to scroll away, the previous heading stays pinned.
@@ -187,17 +176,21 @@ impl Laid {
         offset: P,
         text_from: P,
     ) -> Option<usize> {
-        let heading = self.heading_over(top)?;
-        if heading < top || offset >= text_from {
-            return Some(heading);
-        }
-        self.heading_over(heading.checked_sub(1)?)
+        self.lines.get(top)?;
+        let end = self
+            .headings
+            .partition_point(|(line, _)| *line < top || (*line == top && offset >= text_from));
+        self.headings[..end].last().map(|(line, _)| *line)
     }
 
     /// What the day heading on `line` tells.
     #[must_use]
     pub fn day(&self, line: usize) -> Option<&Day> {
-        self.days.get(&line)
+        let index = self
+            .headings
+            .binary_search_by_key(&line, |(at, _)| *at)
+            .ok()?;
+        self.headings[index].1.as_ref()
     }
 }
 
@@ -234,7 +227,7 @@ fn finished_lines(
     members: &[usize],
     downloads: &[DownloadSummary],
     lines: &mut Vec<Line>,
-    days: &mut HashMap<usize, Day>,
+    headings: &mut Vec<(usize, Option<Day>)>,
     day_of: fn(UnixMillis) -> Option<Date>,
 ) {
     let mut under: Vec<(usize, Vec<usize>)> = Vec::new();
@@ -254,14 +247,14 @@ fn finished_lines(
         }
         lines.push(Line::Row(*index, None, day.is_some()));
     }
-    days.extend(under.into_iter().map(|(line, rows)| {
+    headings.extend(under.into_iter().map(|(line, rows)| {
         let bytes = rows
             .iter()
             .map(|index| &downloads[*index])
             .map(|row| row.total.unwrap_or(row.done))
             .sum();
         let ids = ids_of(&rows, downloads);
-        (line, Day { ids, bytes })
+        (line, Some(Day { ids, bytes }))
     }));
 }
 
@@ -462,13 +455,13 @@ mod tests {
             row(3, 1, DownloadStatus::Paused),
         ];
         let shown = laid(asked(View::All, "", &[]), &downloads);
-        assert_eq!(shown.heading_over(0), Some(0));
-        assert_eq!(shown.heading_over(1), Some(0));
-        assert_eq!(shown.heading_over(2), Some(2));
-        assert_eq!(shown.heading_over(4), Some(2));
-        assert_eq!(shown.heading_over(5), None);
+        assert_eq!(shown.pinned(0, 12, 12), Some(0));
+        assert_eq!(shown.pinned(1, 12, 12), Some(0));
+        assert_eq!(shown.pinned(2, 12, 12), Some(2));
+        assert_eq!(shown.pinned(4, 12, 12), Some(2));
+        assert_eq!(shown.pinned(5, 12, 12), None);
         let page = laid(asked(View::Group(Group::Paused), "", &[]), &downloads);
-        assert_eq!(page.heading_over(1), None);
+        assert_eq!(page.pinned(1, 12, 12), None);
     }
 
     #[test]
@@ -508,6 +501,25 @@ mod tests {
         ];
         let shown = laid(asked(View::Group(Group::Paused), "", &[]), &downloads);
         assert!(shown.lines == [Line::Row(0, None, false)]);
+    }
+
+    #[test]
+    fn a_day_pins_between_a_folded_group_and_the_next_group() {
+        let downloads = [
+            row(1, 1, DownloadStatus::Paused),
+            row(2, 1, DownloadStatus::Completed),
+            row(3, 1, DownloadStatus::Cancelled),
+        ];
+        let shown = laid(asked(View::All, "", &[Group::Paused]), &downloads);
+        assert_eq!(shown.heading_after(0), Some(1));
+        assert_eq!(shown.pinned(1, 0, 12), Some(0));
+        assert_eq!(shown.pinned(1, 12, 12), Some(1));
+        assert_eq!(shown.heading_after(1), Some(3));
+        assert!(shown.day(0).is_none());
+        assert_eq!(
+            *shown.day(1).expect("day after a folded group").ids,
+            [DownloadId(2)]
+        );
     }
 
     #[test]
