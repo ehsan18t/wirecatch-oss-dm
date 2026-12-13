@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
-use gpui_kit::component::dialog::{Dialog, DialogEntrance};
+use gpui_kit::component::dialog::{Dialog, DialogEntrance, DialogId};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex, window_paddings};
 use gpui_kit::{
@@ -75,11 +75,11 @@ pub fn open(
     cx: &mut App,
     title: impl Fn(&App) -> SharedString + 'static,
     build: impl Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
-) {
+) -> DialogId {
     window.open_dialog(cx, move |dialog, window, cx| {
         let header = Header::new(title(cx));
         build(dialog.entrance(ENTRANCE).title(header), window, cx)
-    });
+    })
 }
 
 /// Like [`open`], but beside `row` when it is known, so a question never covers the row it asks
@@ -126,15 +126,15 @@ fn top_beside(row: Bounds<Pixels>, area: Bounds<Pixels>) -> Option<Pixels> {
     (above >= area.top()).then(|| above - area.top())
 }
 
-/// Opens a dialog with no header, for one that is a single field, such as the command palette.
+/// Opens a dialog without the standard header, such as the command palette.
 pub fn open_headless(
     window: &mut Window,
     cx: &mut App,
     build: impl Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
-) {
+) -> DialogId {
     window.open_dialog(cx, move |dialog, window, cx| {
         build(dialog.entrance(ENTRANCE), window, cx)
-    });
+    })
 }
 
 /// Enter gives the main answer, `main` styled as `variant`, unless it is a danger one: then Enter
