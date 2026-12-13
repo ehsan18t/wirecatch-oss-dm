@@ -824,10 +824,12 @@ fn list_takes_lost_focus(list: &FocusHandle, window: &mut Window, cx: &mut App) 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let rail = self.shows_rail(window.viewport_size().width);
-        let navigation = if rail {
-            self.rail(cx).into_any_element()
-        } else {
-            self.sidebar(cx).into_any_element()
+        let navigation = |cx: &mut Context<'_, Self>| {
+            if rail {
+                self.rail(cx).into_any_element()
+            } else {
+                self.sidebar(cx).into_any_element()
+            }
         };
         let background = cx.theme().background;
         v_flex()
@@ -867,7 +869,7 @@ impl Render for MainWindow {
             .child(self.title_bar(cx))
             .child(match self.page.screen {
                 Screen::Downloads => layout::body(
-                    navigation,
+                    navigation(cx),
                     if self.selection_held(cx) {
                         self.selection_bar(window, cx)
                     } else {
@@ -882,17 +884,19 @@ impl Render for MainWindow {
                         .child(self.list(cx)),
                 ),
                 Screen::QueuePage => layout::body(
-                    navigation,
+                    navigation(cx),
                     div(),
                     div().flex_1().min_h_0().children(self.queue_page.clone()),
                 ),
                 Screen::Settings => self.settings(cx),
                 Screen::Shortcuts => {
-                    layout::body(navigation, div(), settings::shortcuts_screen(cx))
+                    layout::body(navigation(cx), div(), settings::shortcuts_screen(cx))
                 }
-                Screen::About => {
-                    layout::body(navigation, div(), settings::about_screen(&self.library, cx))
-                }
+                Screen::About => layout::body(
+                    navigation(cx),
+                    div(),
+                    settings::about_screen(&self.library, cx),
+                ),
             })
             .when(
                 rail && self.page.drawer && self.page.screen != Screen::Settings,

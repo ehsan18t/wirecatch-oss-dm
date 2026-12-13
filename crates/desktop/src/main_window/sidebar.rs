@@ -1,6 +1,8 @@
 //! The navigation (D91): every download and each status group with their counts, then the queues,
 //! each with its count or its speed while it downloads, what it is doing, and its own menu.
 
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
@@ -241,7 +243,8 @@ impl MainWindow {
     /// The queues, in one panel: the first few, the active one on screen, and the rest behind
     /// "more queues".
     fn queues_section(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
-        let queues = self.library.read(cx).queues.clone();
+        let queues = &self.library.read(cx).queues;
+        let order: Rc<[QueueId]> = queues.iter().map(|queue| queue.id).collect();
         let active = self.active_queue(cx);
         let in_folded =
             |index: usize, queue: &Queue| index < QUEUES_SHOWN || active == Some(queue.id);
@@ -256,7 +259,7 @@ impl MainWindow {
             .filter(|(index, queue)| self.all_queues || in_folded(*index, queue))
             .enumerate()
             .map(|(place, (index, queue))| {
-                self.queue_item(queue, index, place == 0, queues.len(), cx)
+                self.queue_item(queue, index, place == 0, order.clone(), cx)
             })
             .collect();
         let toggle = fold_toggle_label(queues.len(), folded_shown, self.all_queues).map(|label| {
@@ -359,15 +362,14 @@ impl MainWindow {
         queue: &Queue,
         index: usize,
         first: bool,
-        total: usize,
-        cx: &mut Context<'_, Self>,
+        order: Rc<[QueueId]>,
+        cx: &Context<'_, Self>,
     ) -> AnyElement {
         let id = queue.id;
         let view = View::Queue(id);
         let current = self.is_current_view(view, cx);
         let library = self.library.read(cx);
         let facts = QueueFacts::of(library.downloads.tally_of(id));
-        let order: Vec<QueueId> = library.queues.iter().map(|q| q.id).collect();
         let (rules, proxy) = self.marks(queue, cx);
         let (alarm, line) = summary(queue, &facts, proxy.as_deref());
         let graph = self
@@ -423,9 +425,7 @@ impl MainWindow {
             ))
             .map(|item| drops(item, id, index, &queue.settings.name, &self.library, cx))
             .on_click(cx.listener(move |this, _, window, cx| this.show(view, window, cx)))
-            .context_menu(move |menu, _, _| {
-                queue_menu(menu, &shown, index, total, order.clone(), main.clone())
-            })
+            .context_menu(move |menu, _, _| queue_menu(menu, &shown, index, &order, main.clone()))
             .into_any_element()
     }
 
@@ -486,7 +486,7 @@ fn drops(
     index: usize,
     name: &str,
     library: &Entity<Library>,
-    cx: &mut Context<'_, MainWindow>,
+    cx: &Context<'_, MainWindow>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let library = library.clone();
     item.when(index > 0, |item| {
@@ -745,21 +745,19 @@ fn queue_menu(
     menu: PopupMenu,
     queue: &Queue,
     index: usize,
-    total: usize,
-    order: Vec<QueueId>,
+    order: &[QueueId],
     main: WeakEntity<MainWindow>,
 ) -> PopupMenu {
     let id = queue.id;
     let paused = queue.status.paused;
     let outside = outside_schedule(queue).is_some() && !paused;
-    let last = total.saturating_sub(1);
-    let moved = move |to: usize| {
-        let mut order = order.clone();
+    let last = order.len().saturating_sub(1);
+    let moved = |to: usize| {
+        let mut order = order.to_vec();
         let queue = order.remove(index);
         order.insert(to, queue);
         order
     };
-    let up = moved.clone();
     let delete = main.clone();
     menu.item(
         PopupMenuItem::new("Edit queue")
@@ -805,7 +803,7 @@ fn queue_menu(
         menu.item(reorder(
             "Move up",
             Icon::new(Lucide::ArrowUp),
-            up(index - 1),
+            moved(index - 1),
         ))
     })
     .when(index > 0 && index < last, |menu| {
