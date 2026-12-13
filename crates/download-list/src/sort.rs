@@ -3,8 +3,8 @@
 //! chosen and whenever the list's downloads change, so rows never jump on a progress tick. A sort
 //! by size places a running row by its size at the last layout, as a stream's size is an estimate.
 
-use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashMap};
+use std::cmp::{Ordering, Reverse};
+use std::collections::HashMap;
 
 use wirecatch_protocol::DownloadId;
 use wirecatch_protocol::app::DownloadSummary;
@@ -63,7 +63,6 @@ pub struct Sort {
 #[derive(Default)]
 pub struct Frozen {
     sort: Option<Sort>,
-    ids: BTreeSet<DownloadId>,
     ranks: HashMap<DownloadId, usize>,
 }
 
@@ -75,51 +74,65 @@ impl Sort {
         *frozen = Frozen::default();
     }
 
-    /// Puts `members` of `group` (indexes into `downloads`) in this order.
+    /// Take live values over all downloads, even when the current view shows none of them.
     pub(super) fn apply(
         self,
-        group: Group,
-        members: &mut [usize],
+        groups: &mut [Vec<usize>; Group::ALL.len()],
         downloads: &[DownloadSummary],
         frozen: &mut Frozen,
     ) {
-        if group == Group::UpNext {
-            return;
-        }
-        if self.key == Key::QueueOrder {
-            if group.is_over() {
-                members.sort_by_key(|index| std::cmp::Reverse(downloads[*index].completed_at));
-            }
-            if self.descending {
-                members.reverse();
-            }
-            return;
-        }
         if self.key.is_live() {
-            let ranks = frozen.ranks(self, downloads);
-            members.sort_by_key(|index| ranks.get(&downloads[*index].id).copied());
-            return;
+            frozen.refresh(self, downloads);
         }
-        members.sort_by(|a, b| self.compare(&downloads[*a], &downloads[*b]));
+        for group in Group::ALL {
+            let members = &mut groups[group.place()];
+            if group == Group::UpNext || members.len() < 2 {
+                continue;
+            }
+            match self.key {
+                Key::QueueOrder => {
+                    if group.is_over() {
+                        members.sort_by_key(|index| Reverse(downloads[*index].completed_at));
+                    }
+                    if self.descending {
+                        members.reverse();
+                    }
+                }
+                Key::Name => {
+                    let name = |index: &usize| downloads[*index].file_name.to_lowercase();
+                    if self.descending {
+                        members.sort_by_cached_key(|index| Reverse(name(index)));
+                    } else {
+                        members.sort_by_cached_key(name);
+                    }
+                }
+                Key::Size => members.sort_by(|a, b| self.compare(&downloads[*a], &downloads[*b])),
+                Key::Progress | Key::Speed | Key::TimeLeft => {
+                    members.sort_by_key(|index| frozen.ranks.get(&downloads[*index].id).copied());
+                }
+            }
+        }
     }
 
-    /// Orders two downloads; a download without a value goes last either way.
     fn compare(self, a: &DownloadSummary, b: &DownloadSummary) -> Ordering {
-        let order = match self.key {
-            Key::QueueOrder => Some(Ordering::Equal),
-            Key::Name => Some(a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase())),
-            Key::Progress => known(progress(a), progress(b)),
-            Key::Size => known(a.total, b.total),
-            Key::Speed => known(moving(a).map(|r| r.speed), moving(b).map(|r| r.speed)),
-            Key::TimeLeft => known(
+        match self.key {
+            Key::QueueOrder | Key::Name => Ordering::Equal,
+            Key::Progress => self.known(progress(a), progress(b)),
+            Key::Size => self.known(a.total, b.total),
+            Key::Speed => self.known(moving(a).map(|r| r.speed), moving(b).map(|r| r.speed)),
+            Key::TimeLeft => self.known(
                 moving(a).and_then(|r| r.eta_secs),
                 moving(b).and_then(|r| r.eta_secs),
             ),
-        };
-        match order {
-            Some(order) if self.descending => order.reverse(),
-            Some(order) => order,
-            None => known_last(self, a, b),
+        }
+    }
+
+    /// Missing values go last in both directions.
+    fn known<T: Ord>(self, a: Option<T>, b: Option<T>) -> Ordering {
+        match (a, b) {
+            (Some(a), Some(b)) if self.descending => b.cmp(&a),
+            (Some(a), Some(b)) => a.cmp(&b),
+            (a, b) => b.is_some().cmp(&a.is_some()),
         }
     }
 }
@@ -134,23 +147,6 @@ fn progress(row: &DownloadSummary) -> Option<Fraction> {
 /// A download that moves data now.
 fn moving(row: &DownloadSummary) -> Option<&DownloadSummary> {
     (row.speed > 0).then_some(row)
-}
-
-/// The order of two values when both are known; `None` when one is missing.
-fn known<T: Ord>(a: Option<T>, b: Option<T>) -> Option<Ordering> {
-    Some(a?.cmp(&b?))
-}
-
-/// With a value missing, the download that has one goes first.
-fn known_last(sort: Sort, a: &DownloadSummary, b: &DownloadSummary) -> Ordering {
-    let has = |row: &DownloadSummary| match sort.key {
-        Key::QueueOrder | Key::Name => true,
-        Key::Progress => progress(row).is_some(),
-        Key::Size => row.total.is_some(),
-        Key::Speed => moving(row).is_some(),
-        Key::TimeLeft => moving(row).and_then(|r| r.eta_secs).is_some(),
-    };
-    has(b).cmp(&has(a))
 }
 
 /// `done` over `total`, compared exactly.
@@ -170,10 +166,13 @@ impl PartialOrd for Fraction {
 }
 
 impl Frozen {
-    /// The ranks of `sort` over `downloads`, taken again when the sort or the downloads changed.
-    fn ranks(&mut self, sort: Sort, downloads: &[DownloadSummary]) -> &HashMap<DownloadId, usize> {
-        let ids: BTreeSet<DownloadId> = downloads.iter().map(|row| row.id).collect();
-        if self.sort != Some(sort) || self.ids != ids {
+    fn refresh(&mut self, sort: Sort, downloads: &[DownloadSummary]) {
+        if self.sort != Some(sort)
+            || self.ranks.len() != downloads.len()
+            || downloads
+                .iter()
+                .any(|row| !self.ranks.contains_key(&row.id))
+        {
             let mut order: Vec<&DownloadSummary> = downloads.iter().collect();
             order.sort_by(|a, b| sort.compare(a, b));
             self.ranks = order
@@ -182,9 +181,7 @@ impl Frozen {
                 .map(|(rank, row)| (row.id, rank))
                 .collect();
             self.sort = Some(sort);
-            self.ids = ids;
         }
-        &self.ranks
     }
 }
 
@@ -203,14 +200,15 @@ mod tests {
     }
 
     fn sorted(sort: Sort, downloads: &[DownloadSummary]) -> Vec<i64> {
-        let mut members: Vec<usize> = (0..downloads.len()).collect();
-        sort.apply(
-            Group::Paused,
-            &mut members,
-            downloads,
-            &mut Frozen::default(),
-        );
-        members.iter().map(|index| downloads[*index].id.0).collect()
+        let mut groups: [Vec<usize>; Group::ALL.len()] = Default::default();
+        let mut frozen = Frozen::default();
+        let place = Group::Paused.place();
+        groups[place] = (0..downloads.len()).collect();
+        sort.apply(&mut groups, downloads, &mut frozen);
+        groups[place]
+            .iter()
+            .map(|index| downloads[*index].id.0)
+            .collect()
     }
 
     #[test]
@@ -238,6 +236,23 @@ mod tests {
     }
 
     #[test]
+    fn names_keep_the_order_of_ties_in_both_directions() {
+        let downloads = [
+            row(1, "Été", None, 0),
+            row(2, "Note", None, 0),
+            row(3, "été", None, 0),
+            row(4, "NOTE", None, 0),
+        ];
+        let mut sort = Sort {
+            key: Key::Name,
+            descending: false,
+        };
+        assert_eq!(sorted(sort, &downloads), [2, 4, 1, 3]);
+        sort.descending = true;
+        assert_eq!(sorted(sort, &downloads), [1, 3, 2, 4]);
+    }
+
+    #[test]
     fn choosing_speed_again_takes_a_fresh_order() {
         let mut downloads = [row(1, "a", None, 0), row(2, "b", None, 0)];
         for download in &mut downloads {
@@ -247,17 +262,19 @@ mod tests {
         downloads[1].speed = 50;
         let mut sort = Sort::default();
         let mut frozen = Frozen::default();
-        let mut members = [0, 1];
+        let mut groups: [Vec<usize>; Group::ALL.len()] = Default::default();
+        let place = Group::Downloading.place();
+        groups[place] = vec![0, 1];
         sort.choose(Key::Speed, &mut frozen);
-        sort.apply(Group::Downloading, &mut members, &downloads, &mut frozen);
+        sort.apply(&mut groups, &downloads, &mut frozen);
         downloads[0].speed = 90;
-        sort.apply(Group::Downloading, &mut members, &downloads, &mut frozen);
-        assert_eq!(members, [0, 1], "a tick leaves the rows still");
+        sort.apply(&mut groups, &downloads, &mut frozen);
+        assert_eq!(groups[place], [0, 1], "a tick leaves the rows still");
 
         sort.choose(Key::Name, &mut frozen);
-        sort.apply(Group::Downloading, &mut members, &downloads, &mut frozen);
+        sort.apply(&mut groups, &downloads, &mut frozen);
         sort.choose(Key::Speed, &mut frozen);
-        sort.apply(Group::Downloading, &mut members, &downloads, &mut frozen);
-        assert_eq!(members, [1, 0]);
+        sort.apply(&mut groups, &downloads, &mut frozen);
+        assert_eq!(groups[place], [1, 0]);
     }
 }
