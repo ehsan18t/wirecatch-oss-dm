@@ -95,10 +95,10 @@ impl Laid {
                 members[group.place()].push(index);
             }
         }
+        asked.sort.apply(&mut members, downloads, frozen);
         let mut days = HashMap::new();
         for group in Group::ALL {
             let members = &mut members[group.place()];
-            asked.sort.apply(group, members, downloads, frozen);
             if members.is_empty() {
                 continue;
             }
@@ -335,12 +335,38 @@ mod tests {
             },
             asked(View::All, "", &[Group::UpNext]),
         ];
-        let mut last = first;
         for other in others {
+            let baseline = kept.get(asked(View::All, "", &[]), &downloads, &mut frozen);
             let next = kept.get(other, &downloads, &mut frozen);
-            assert!(!Rc::ptr_eq(&last, &next));
-            last = next;
+            assert!(!Rc::ptr_eq(&baseline, &next));
         }
+    }
+
+    #[test]
+    fn a_live_sort_tracks_membership_even_in_an_empty_view() {
+        let mut downloads = [
+            row(1, 1, DownloadStatus::Downloading),
+            row(2, 1, DownloadStatus::Downloading),
+        ];
+        downloads[0].speed = 10;
+        downloads[1].speed = 20;
+        let mut frozen = sort::Frozen::default();
+        let by_speed = |view| Asked {
+            sort: sort::Sort {
+                key: sort::Key::Speed,
+                descending: false,
+            },
+            ..asked(view, "", &[])
+        };
+        let empty = by_speed(View::Group(Group::Paused));
+        let hidden = Laid::of(empty, &downloads, &mut frozen, utc_day);
+        assert_eq!(hidden.rows, [] as [usize; 0]);
+        downloads[0].speed = 30;
+        let shown = Laid::of(by_speed(View::All), &downloads, &mut frozen, utc_day);
+        assert_eq!(shown.rows, [0, 1]);
+        downloads[0].id = DownloadId(3);
+        let replaced = Laid::of(by_speed(View::All), &downloads, &mut frozen, utc_day);
+        assert_eq!(replaced.rows, [1, 0]);
     }
 
     #[test]
