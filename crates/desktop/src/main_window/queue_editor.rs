@@ -6,6 +6,7 @@
 mod icon_picker;
 mod tabs;
 
+use gpui_kit::component::Size;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::time_field::{TimeFieldEvent, TimeFieldState};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, WeakEntity, Window};
@@ -26,6 +27,8 @@ use crate::library::Library;
 use crate::{files, text};
 use icon_picker::{IconPicked, IconPicker};
 
+/// The queue name is the page title. Large buttons alone are shorter than a large input.
+const HEADER_SIZE: Size = Size::Large;
 /// What a speed limit switched on starts at when the app has none.
 const FIRST_SPEED_LIMIT: u64 = 2 * Unit::Mb.bytes();
 /// A schedule switched on starts as one night.

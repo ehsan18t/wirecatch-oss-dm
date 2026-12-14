@@ -2,7 +2,7 @@
 //! one is picked, Use default.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClickEvent, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _,
@@ -58,7 +58,6 @@ impl RenderOnce for FolderRow {
             .when(picked, |row| {
                 row.child(
                     Button::new("use-default")
-                        .small()
                         .ghost()
                         .label("Use default")
                         .on_click(self.on_reset),
@@ -66,7 +65,6 @@ impl RenderOnce for FolderRow {
             })
             .child(
                 Button::new("change-folder")
-                    .small()
                     .outline()
                     .label("Change")
                     .on_click(self.on_change),

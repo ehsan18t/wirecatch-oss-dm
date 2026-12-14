@@ -4,7 +4,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, Input, NumberInput};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::time_field::TimeField;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, StyleSized as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -12,7 +14,7 @@ use gpui_kit::{
 };
 use wirecatch_protocol::app::{QueueNotify, Setting};
 
-use super::{FOLDER_BY_TYPE, Own, QueueForm, Section, Stage, Unit, WEEK};
+use super::{FOLDER_BY_TYPE, HEADER_SIZE, Own, QueueForm, Section, Stage, Unit, WEEK};
 use crate::text;
 use crate::ui::switch_row::panel;
 use crate::ui::{Field, FolderRow, Role, SwitchRow, Typed as _, choice};
@@ -77,17 +79,21 @@ impl QueueForm {
                                     form.save(window, cx);
                                 }))
                             })
-                            .child(Input::new(&self.name).large().aria_label("Queue name")),
+                            .child(
+                                Input::new(&self.name)
+                                    .with_size(HEADER_SIZE)
+                                    .aria_label("Queue name"),
+                            ),
                     )
                     .child(
                         Button::new("queue-page-cancel")
-                            .small()
+                            .input_h(HEADER_SIZE)
                             .label("Cancel")
                             .on_click(cx.listener(|form, _, window, cx| form.cancel(window, cx))),
                     )
                     .child(
                         Button::new("queue-page-save")
-                            .small()
+                            .input_h(HEADER_SIZE)
                             .primary()
                             .label(if self.original.is_some() {
                                 "Save"

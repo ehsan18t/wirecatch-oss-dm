@@ -161,7 +161,9 @@ impl Render for TagField {
             .flex_wrap()
             .items_center()
             .gap_1p5()
-            .p_1()
+            .min_h_8()
+            .px_1()
+            .py_0p5()
             .rounded(theme.radius)
             .border_1()
             .border_color(theme.input)
@@ -186,6 +188,47 @@ impl Render for TagField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui_kit::test]
+    fn tags_match_the_rule_picker_until_they_wrap(cx: &mut gpui_kit::TestAppContext) {
+        struct Row(Entity<TagField>);
+        impl Render for Row {
+            fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+                h_flex()
+                    .child(
+                        div()
+                            .debug_selector(|| "picker".into())
+                            .child(Button::new("kind").outline().label("Sites")),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .debug_selector(|| "tags".into())
+                            .child(self.0.clone()),
+                    )
+            }
+        }
+        cx.update(gpui_kit::component::init);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            Row(cx.new(|cx| {
+                TagField::new(
+                    &["example.com".into()],
+                    Split::Lines,
+                    "Sites",
+                    "",
+                    window,
+                    cx,
+                )
+            }))
+        });
+        cx.run_until_parked();
+        let picker = cx.debug_bounds("picker").unwrap().size.height;
+        assert_eq!(cx.debug_bounds("tags").unwrap().size.height, picker);
+        cx.simulate_resize(gpui_kit::size(px(230.), px(200.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tags").unwrap().size.height > picker);
+    }
 
     #[test]
     fn words_end_at_a_separator_and_lines_only_at_enter() {
