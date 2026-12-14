@@ -1,5 +1,5 @@
 # This one-off diagnostic is never enabled on main. The normal CI run stays intact.
-name: Windows isolated test profile
+name: Windows test checksum comparison
 
 on:
   pull_request:
@@ -22,8 +22,9 @@ env:
   DISK_WARNING_GIB: '4'
 
 jobs:
-  profile:
-    name: Profile Manager and 4 GiB CLI
+  # Match ordinary CI's job ID as well as its cache prefix and key. Never save.
+  rust:
+    name: Compare the test checksum profile
     if: >-
       github.repository == 'ehsan18t/wirecatch-oss-dm' &&
       github.run_attempt == '1' &&
@@ -34,6 +35,9 @@ jobs:
     timeout-minutes: 20
     runs-on: windows-latest
     steps:
+      - name: Start the comparison budget
+        run: echo "PROFILE_EPOCH=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" >> "$env:GITHUB_ENV"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -81,5 +85,16 @@ jobs:
           node -e "console.log('Available parallelism:', require('node:os').availableParallelism())"
           rustc -Vv
 
-      - name: Time the two intact suites and check the paired results
-        run: node .github/serial-profile.mjs
+      - name: Full Windows test gate with only the checksum dependency optimized
+        run: node .github/serial-digest.mjs full
+
+      # Never skip a required check or cut short a sample to fit the measurement.
+      - name: Same-VM follow-up on the 47 affected Manager cases
+        shell: pwsh
+        run: |
+          $elapsed = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [long]$env:PROFILE_EPOCH
+          if ($elapsed -le 810) {
+            node .github/serial-digest.mjs paired
+          } else {
+            Write-Host "Only the full-gate comparison this time: $elapsed seconds used."
+          }
