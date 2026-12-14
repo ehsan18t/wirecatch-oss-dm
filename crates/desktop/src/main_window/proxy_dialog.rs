@@ -6,10 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
-use gpui_kit::component::select::{Select, SelectItem, SelectState};
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IndexPath, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, IntoElement, ParentElement as _, Render,
@@ -25,6 +22,7 @@ use wirecatch_shell::api;
 
 use crate::backend::{Backend, act, said};
 use crate::library::Library;
+use crate::ui::picker::{Choice, SearchSelect, list_search};
 use crate::ui::{Field, Role, Sentence, Typed as _, choice};
 
 const WIDTH: f32 = 520.;
@@ -592,23 +590,22 @@ impl Users {
     }
 }
 
-/// One proxy its users may switch to.
-#[derive(Clone)]
-struct Replacement {
-    title: SharedString,
-    proxy: ProxyUse,
-}
-
-impl SelectItem for Replacement {
-    type Value = ProxyUse;
-
-    fn title(&self) -> SharedString {
-        self.title.clone()
-    }
-
-    fn value(&self) -> &Self::Value {
-        &self.proxy
-    }
+pub(super) fn choices<'a>(servers: impl Iterator<Item = &'a ProxyServer>) -> Vec<Choice<ProxyUse>> {
+    let mut choices = vec![
+        Choice {
+            title: "System proxy".into(),
+            value: ProxyUse::System,
+        },
+        Choice {
+            title: "No proxy".into(),
+            value: ProxyUse::Direct,
+        },
+    ];
+    choices.extend(servers.map(|server| Choice {
+        title: server.settings.shown_name().into(),
+        value: ProxyUse::Server(server.id),
+    }));
+    choices
 }
 
 /// Asks before deleting proxy server `id`; whatever uses it switches to the proxy picked.
@@ -624,36 +621,18 @@ pub(super) fn ask_delete(
     };
     let name = proxy.settings.shown_name();
     let users = Users::of(id, read);
-    let mut choices = vec![
-        Replacement {
-            title: "System proxy".into(),
-            proxy: ProxyUse::System,
-        },
-        Replacement {
-            title: "No proxy".into(),
-            proxy: ProxyUse::Direct,
-        },
-    ];
-    choices.extend(
-        read.proxies
-            .iter()
-            .filter(|other| other.id != id)
-            .map(|other| Replacement {
-                title: other.settings.shown_name().into(),
-                proxy: ProxyUse::Server(other.id),
-            }),
-    );
+    let choices = choices(read.proxies.iter().filter(|other| other.id != id));
     let in_use = !users.is_empty();
     let line = users.line();
-    let replacement =
-        cx.new(|cx| SelectState::new(choices, Some(IndexPath::default()), window, cx));
+    let search = list_search(choices.len(), "Search proxies");
+    let replacement = SearchSelect::single(choices, Some(&ProxyUse::System), search, window, cx);
     let title = SharedString::from(format!("Delete {name}?"));
     crate::ui::dialog::open(
         window,
         cx,
         move |_| title.clone(),
         move |dialog, _, cx| {
-            let picked = replacement.clone();
+            let picked = replacement.state.clone();
             dialog
                 .w(px(440.))
                 .child(
@@ -666,7 +645,7 @@ pub(super) fn ask_delete(
                             "Nothing uses it.".into()
                         }))
                         .when(in_use, |body| {
-                            body.child(Field::new("Switch to", Select::new(&replacement)))
+                            body.child(Field::new("Switch to", replacement.field("Switch to")))
                         }),
                 )
                 .footer(

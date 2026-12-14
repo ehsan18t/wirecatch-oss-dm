@@ -7,8 +7,7 @@ use std::rc::Rc;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::select::{Select, SelectItem, SelectState};
-use gpui_kit::component::{Disableable as _, IndexPath, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
@@ -22,6 +21,7 @@ use wirecatch_sites::video_sites::video_site_for;
 
 use crate::backend::Backend;
 use crate::library::Library;
+use crate::ui::picker::{Choice, SearchSelect, Single, list_search};
 use crate::ui::{Callout, Field, FolderRow, Sentence};
 use crate::{files, links, text};
 
@@ -35,31 +35,12 @@ const NO_LINK: &str =
 /// Said under Automatic when the links go to queues with different folders.
 const FOLDER_BY_QUEUE: &str = "Set by each queue";
 
-/// One entry of the queue list: Automatic, or a queue.
-#[derive(Clone)]
-struct QueueChoice {
-    title: SharedString,
-    queue: Option<QueueId>,
-}
-
-impl SelectItem for QueueChoice {
-    type Value = Option<QueueId>;
-
-    fn title(&self) -> SharedString {
-        self.title.clone()
-    }
-
-    fn value(&self) -> &Self::Value {
-        &self.queue
-    }
-}
-
 /// The form inside the dialog.
 pub struct AddForm {
     library: Entity<Library>,
     links: Entity<TextareaState>,
     file_name: Entity<InputState>,
-    queue: Entity<SelectState<Vec<QueueChoice>>>,
+    queue: Single<Choice<Option<QueueId>>>,
     folder: Option<String>,
     /// Why the links cannot be sent as they are.
     invalid: Option<String>,
@@ -182,21 +163,17 @@ impl AddForm {
         });
         links.update(cx, |state, cx| state.set_value(urls.join("\n"), window, cx));
         let file_name = cx.new(|cx| InputState::new(window, cx));
-        let mut choices = vec![QueueChoice {
+        let mut choices = vec![Choice {
             title: "Automatic".into(),
-            queue: None,
+            value: None,
         }];
-        choices.extend(library.read(cx).queues.iter().map(|q| QueueChoice {
+        choices.extend(library.read(cx).queues.iter().map(|q| Choice {
             title: q.settings.name.clone().into(),
-            queue: Some(q.id),
+            value: Some(q.id),
         }));
-        let picked = choices
-            .iter()
-            .position(|choice| choice.queue == queue)
-            .unwrap_or(0);
-        let queue = cx.new(|cx| {
-            SelectState::new(choices, Some(IndexPath::default().row(picked)), window, cx)
-        });
+        let picked = queue.filter(|id| choices.iter().any(|choice| choice.value == Some(*id)));
+        let search = list_search(choices.len(), "Search queues");
+        let queue = SearchSelect::single(choices, Some(&picked), search, window, cx);
         let edited = cx.subscribe_in(
             &links,
             window,
@@ -212,7 +189,7 @@ impl AddForm {
                 _ => {}
             },
         );
-        let redraw = cx.observe(&queue, |_, _, cx| cx.notify());
+        let redraw = cx.observe(&queue.state, |_, _, cx| cx.notify());
         let mut form = Self {
             library,
             links,
@@ -343,7 +320,12 @@ impl AddForm {
     }
 
     fn picked_queue(&self, cx: &App) -> Option<QueueId> {
-        self.queue.read(cx).selected_value().copied().flatten()
+        self.queue
+            .state
+            .read(cx)
+            .selected_value()
+            .copied()
+            .flatten()
     }
 
     fn choose_folder(cx: &mut Context<'_, Self>) {
@@ -545,7 +527,7 @@ impl Render for AddForm {
                 )
             })
             .child(Field::new("Save to", folder_row))
-            .child(Field::new("Queue", Select::new(&self.queue)).note(queue_hint))
+            .child(Field::new("Queue", self.queue.field("Queue")).note(queue_hint))
     }
 }
 

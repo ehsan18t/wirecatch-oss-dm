@@ -14,6 +14,7 @@ pub mod layout;
 pub mod mark;
 pub mod menu;
 pub mod path_text;
+pub mod picker;
 pub mod queue_tile;
 pub mod select_circle;
 pub mod sentence;
