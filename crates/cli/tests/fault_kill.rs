@@ -274,7 +274,16 @@ fn a_failed_run_after_a_kill_keeps_what_was_kept() {
         cut_off: false,
     });
     let failed = start(&scratch, &server).ended(BOUND);
-    assert_ne!(failed.code, Some(0));
+    assert_eq!(safe_end(&failed, &scratch, NAME, 12, LEN), Ended::Refused);
+    let expected = wirecatch_engine::Error::HttpStatus {
+        status: 404,
+        url: server.url(NAME),
+    };
+    assert!(
+        failed.stderr.contains(&expected.to_string()),
+        "{}",
+        failed.stderr
+    );
     let still = kept_now(&state(&scratch), LEN).expect("the resume file is gone");
     assert!(
         kept_bytes(&still) >= kept_bytes(&kept),
