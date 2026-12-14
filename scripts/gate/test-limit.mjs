@@ -4,6 +4,7 @@ import { describe, GateError, ROOT, startFailure } from './process.mjs';
 
 /** Added to libtest's notice at 60 seconds, so a test gets 5 minutes: two `PATIENCE` waits that run out, and then some. */
 export const LIMIT_AFTER_NOTICE_MS = 4 * 60 * 1000;
+const NOTICE_MS = 60_000;
 /** How long to read on after cargo exits: a child a test leaked can hold the pipe open forever. */
 const DRAIN_MS = 5000;
 
@@ -44,6 +45,39 @@ function testWatch(limitMs, onHang) {
   return { line, clear };
 }
 
+// With --test-threads 1 libtest flushes the name before the test starts, without
+// a newline, and never prints a 60-second notice. Watch only libtest binaries:
+// a custom harness (panics) has no "running N tests" header.
+function singleThreadWatch(limitMs, onHang) {
+  let running = false;
+  let current;
+  let timer;
+  const clear = () => {
+    clearTimeout(timer);
+    current = undefined;
+  };
+  const start = (text) => {
+    if (!running) return;
+    const name = /\btest (\S+)(?: - should panic)? \.\.\. /.exec(text)?.[1];
+    // A prefix can be seen more than once as further chunks arrive. Neither
+    // those nor a child's bare "ok" or "FAILED" must extend or disarm the limit.
+    if (!name || name === current) return;
+    clear();
+    current = name;
+    timer = setTimeout(onHang, limitMs, [name]);
+  };
+  const line = (text) => {
+    if (/\brunning \d+ tests?\s*$/.test(text)) {
+      clear();
+      running = true;
+    } else if (/\btest result: (?:ok|FAILED)\./.test(text)) {
+      clear();
+      running = false;
+    } else start(text);
+  };
+  return { line, partial: start, clear };
+}
+
 /** Stops cargo and the test binary under it. */
 function stopTree(child) {
   if (process.platform === 'win32') {
@@ -74,8 +108,8 @@ function passOnInterrupt(child) {
 // An exited test command can be followed by another when fail-fast is disabled.
 export class TestCommandFailed extends GateError {}
 
-function hangError(names, limitMs) {
-  const minutes = Math.round(limitMs / 60_000) + 1;
+function hangError(names, totalMs) {
+  const minutes = Math.round(totalMs / 60_000);
   return new GateError(
     `Stopped the run, so later test binaries did not run: no result after about ${String(minutes)} minutes from ${names.join(', ')}. Find what the test waits for; a wait is bounded by PATIENCE.`,
   );
@@ -85,10 +119,18 @@ function hangError(names, limitMs) {
 export function runWithTestLimit(
   command,
   args,
-  { env, limitMs = LIMIT_AFTER_NOTICE_MS, drainMs = DRAIN_MS, output = process.stdout } = {},
+  {
+    env,
+    singleThread = false,
+    signal,
+    limitMs = singleThread ? NOTICE_MS + LIMIT_AFTER_NOTICE_MS : LIMIT_AFTER_NOTICE_MS,
+    drainMs = DRAIN_MS,
+    output = process.stdout,
+  } = {},
 ) {
-  console.log(`\n$ ${[command, ...args].join(' ')}`);
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    console.log(`\n$ ${[command, ...args].join(' ')}`);
     const child = spawn(command, args, {
       cwd: ROOT,
       stdio: ['inherit', 'pipe', 'inherit'],
@@ -97,7 +139,14 @@ export function runWithTestLimit(
     });
     let hung = null;
     let rest = '';
-    const watch = testWatch(limitMs, (names) => {
+    const live = () => child.pid && child.exitCode === null && child.signalCode === null;
+    const stop = () => {
+      if (live()) stopTree(child);
+    };
+    signal?.addEventListener('abort', stop, { once: true });
+    const observe = singleThread ? singleThreadWatch : testWatch;
+    const watch = observe(limitMs, (names) => {
+      if (singleThread && !live()) return;
       hung ??= names;
       stopTree(child);
     });
@@ -112,16 +161,21 @@ export function runWithTestLimit(
       const lines = (rest + chunk).split('\n');
       rest = lines.pop();
       lines.forEach(watch.line);
+      watch.partial?.(rest);
     });
     child.on('exit', () => {
       setTimeout(() => {
         child.stdout.destroy();
       }, drainMs).unref();
     });
-    child.on('close', (status) => {
+    child.on('close', (status, killedBy) => {
+      signal?.removeEventListener('abort', stop);
       stopForwarding();
       watch.clear();
-      if (hung) reject(hangError(hung, limitMs));
+      if (signal?.aborted) reject(signal.reason);
+      else if (hung) reject(hangError(hung, singleThread ? limitMs : limitMs + NOTICE_MS));
+      else if (signal && killedBy)
+        reject(new GateError(`${describe(command, args)} stopped by ${killedBy}.`));
       else if (status === 0) {
         resolve();
       } else {

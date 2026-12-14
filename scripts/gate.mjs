@@ -13,6 +13,7 @@
 // Options, before or after the names:
 //   --no-desktop    leave out the desktop app's crate: for machines without the system libraries GPUI links against (it says so when it does)
 //   --no-fail-fast  run every Rust test binary even after one fails
+//   --windows-test-lanes    run Windows workspace tests in four lanes (requires desktop and --no-fail-fast)
 //   --skip=CHECK    leave out one check the named groups hold (repeatable), as CI's Windows Rust lint leaves out `clippy-linux`, which the Ubuntu job covers in full
 //
 // The commit range for `commits` is GATE_COMMIT_RANGE when set, otherwise `origin/main..HEAD`, and when GATE_PR_TITLE is set, the pull request title is checked by the same subject rules. Written for Node 18 and later, so it also runs where only an older Node is installed (scripts/linux-test.sh).
@@ -138,14 +139,26 @@ const COMMANDS = {
   'commit-msg': commitMessageFile,
 };
 
-async function main(rawArgs) {
+function parseArgs(rawArgs) {
   const names = [];
   const skipped = new Set();
   for (const arg of rawArgs) {
     if (arg === '--no-desktop') options.desktop = false;
     else if (arg === '--no-fail-fast') options.failFast = false;
+    else if (arg === '--windows-test-lanes') options.windowsTestLanes = true;
     else if (arg.startsWith('--skip=')) skipped.add(arg.slice('--skip='.length));
     else names.push(arg);
+  }
+  return { names, skipped };
+}
+
+async function main(rawArgs) {
+  const { names, skipped } = parseArgs(rawArgs);
+  if (
+    options.windowsTestLanes &&
+    (process.platform !== 'win32' || options.failFast || !options.desktop)
+  ) {
+    throw new GateError('--windows-test-lanes requires Windows, desktop tests and --no-fail-fast.');
   }
   for (const name of skipped) {
     if (!CHECKS[name])

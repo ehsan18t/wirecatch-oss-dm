@@ -12,7 +12,7 @@ const MAX_CAPTURED_BYTES = 64 * 1024 * 1024;
 export class GateError extends Error {}
 
 /** Command-line options. */
-export const options = { desktop: true, failFast: true };
+export const options = { desktop: true, failFast: true, windowsTestLanes: false };
 
 /**
  * How to start a command. pnpm is a `.cmd` script on Windows and only starts through a shell, so it is passed as one command line built from the gate's own constant arguments. cargo, git and rustup are real executables and start without a shell, so `%` and quotes in their arguments reach them unchanged.
