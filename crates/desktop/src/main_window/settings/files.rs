@@ -36,6 +36,8 @@ const TYPES: [Category; 6] = [
     Category::Image,
 ];
 const FOLDER_WIDTH: f32 = 220.;
+/// Wrap the folder and Change together before the editor gets narrower than its placeholder.
+const EXTENSIONS_WIDTH: f32 = 160.;
 
 pub(super) fn page(library: &Entity<Library>) -> SettingPage {
     SettingPage::new(super::Page::Files.title())
@@ -203,19 +205,10 @@ fn folders_by_type(library: &Entity<Library>, window: &mut Window, cx: &mut App)
                 cx,
             )
             .aria_label(format!("File extensions: {label}"));
-            h_flex()
-                .px_3()
-                .py_2()
+            let destination = h_flex()
+                .ml_auto()
                 .gap_3()
-                .when(index > 0, |row| row.border_t_1().border_color(border))
-                .child(
-                    div()
-                        .w(px(132.))
-                        .flex_shrink_0()
-                        .text_role(Role::Strong, cx)
-                        .child(label),
-                )
-                .child(div().flex_1().min_w_0().child(field))
+                .debug_selector(move || format!("destination-{index}"))
                 .child(type_folder_path(index, rule, cx))
                 .child(
                     Button::new(ElementId::NamedInteger("type-folder".into(), index as u64))
@@ -236,7 +229,30 @@ fn folders_by_type(library: &Entity<Library>, window: &mut Window, cx: &mut App)
                             })
                             .detach();
                         }),
+                );
+            h_flex()
+                .px_3()
+                .py_2()
+                .flex_wrap()
+                .gap_x_3()
+                .gap_y_2()
+                .when(index > 0, |row| row.border_t_1().border_color(border))
+                .child(
+                    div()
+                        .w(px(132.))
+                        .flex_shrink_0()
+                        .text_role(Role::Strong, cx)
+                        .child(label),
                 )
+                .child(
+                    div()
+                        .flex_basis(px(EXTENSIONS_WIDTH))
+                        .flex_grow(1.)
+                        .min_w_0()
+                        .debug_selector(move || format!("extensions-{index}"))
+                        .child(field),
+                )
+                .child(destination)
                 .into_any_element()
         })
         .collect();
@@ -247,4 +263,43 @@ fn folders_by_type(library: &Entity<Library>, window: &mut Window, cx: &mut App)
         .border_color(border)
         .children(rows)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{AppContext as _, Context, IntoElement, Render, size};
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn file_types_keep_room_for_extensions_in_a_narrow_window(cx: &mut gpui_kit::TestAppContext) {
+        struct Folders(Entity<Library>);
+        impl Render for Folders {
+            fn render(
+                &mut self,
+                window: &mut Window,
+                cx: &mut Context<'_, Self>,
+            ) -> impl IntoElement {
+                folders_by_type(&self.0, window, cx)
+            }
+        }
+        cx.update(gpui_kit::component::init);
+        let (_, cx) = cx.add_window_view(|_, cx| Folders(cx.new(|_| Library::empty())));
+        // The file types panel inside the narrowest Settings window.
+        cx.simulate_resize(size(px(398.), px(700.)));
+        cx.run_until_parked();
+        let field = cx.debug_bounds("extensions-0").unwrap();
+        let folder = cx.debug_bounds("destination-0").unwrap();
+        assert!(field.size.width >= px(EXTENSIONS_WIDTH));
+        assert!(field.bottom() <= folder.top());
+        assert!(folder.right() <= field.right());
+
+        cx.simulate_resize(size(px(900.), px(700.)));
+        cx.run_until_parked();
+        let wide = cx.debug_bounds("extensions-0").unwrap();
+        let beside = cx.debug_bounds("destination-0").unwrap();
+        assert!(wide.size.width > field.size.width);
+        assert!(wide.right() <= beside.left());
+        assert!(beside.top() < wide.bottom());
+    }
 }
