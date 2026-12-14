@@ -8,9 +8,10 @@ use wirecatch_protocol::app::{
 };
 use wirecatch_protocol::extension::{MediaKind, NewDownload, WithdrawOutcome};
 
-use crate::common::{TestResult, fast_server, tune};
+use crate::common::{PATIENCE, TestResult, fast_server, tune};
 use crate::media_support::{
-    FileServer, Releases, harness, install, media_capture, next_event, publish, tell_tool,
+    FileServer, Releases, harness, hold_tool, install, media_capture, next_event, publish,
+    tell_tool,
 };
 
 fn file_capture(url: String, handover: &str) -> NewDownload {
@@ -178,12 +179,12 @@ async fn a_page_being_read_is_listed_until_its_choice_comes() -> TestResult {
     let h = harness(publish(&server, &Releases::fake()?, "r")?).await?;
     assert_eq!(install(&h).await?.state, AddonState::Installed);
     tell_tool(&h, "info.json", &video_info(&server))?;
-    tell_tool(&h, "delay-ms", "1500")?;
+    let page = hold_tool(&h, "hold-page")?;
     let mut ui = h.manager.subscribe();
     let link = server.url("watch?v=abc123").to_string();
-    h.manager
-        .add_capture(media_capture(&link, MediaKind::Page, None))
-        .await
+    let capture = media_capture(&link, MediaKind::Page, None);
+    tokio::time::timeout(PATIENCE, h.manager.add_capture(capture))
+        .await?
         .unwrap();
     let reading = next_event(&mut ui, "the reading to start", |e| match e {
         UiEvent::MediaAnalysing { id, url } => Some((*id, url.clone())),
@@ -193,6 +194,7 @@ async fn a_page_being_read_is_listed_until_its_choice_comes() -> TestResult {
     let listed = h.manager.media_being_read();
     assert_eq!(listed.len(), 1);
     assert_eq!((listed[0].id, listed[0].url.clone()), reading);
+    drop(page);
     let choice = crate::media_support::choice_requested(&mut ui).await;
     assert_eq!(choice.id, reading.0);
     assert_eq!(
