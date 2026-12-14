@@ -20,7 +20,7 @@ use super::proxy_dialog;
 use crate::library::Library;
 use crate::text;
 use crate::ui::picker::{Choice, SearchSelect, Single, list_search};
-use crate::ui::{Field, Role, Typed as _, choice};
+use crate::ui::{Control, Field, FormSized as _, Role, Typed as _, choice};
 
 /// How the hosts that skip the proxy are typed, in Settings and in a queue's proxy.
 pub(super) const BYPASS_HELP: &str = "One per line. A host covers its subdomains. IP addresses and ranges (10.0.0.0/8) work too. Add <local> to reach names without a dot directly, such as a printer or router.";
@@ -164,6 +164,7 @@ impl Render for ProxyForm {
             .child(div().flex_1().min_w_0().child(self.choices.field("Proxy")))
             .child(
                 Button::new("queue-new-proxy")
+                    .form_size(Control::Button)
                     .outline()
                     .icon(IconName::Plus)
                     .label("New proxy")

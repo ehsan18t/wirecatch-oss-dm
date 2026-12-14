@@ -21,7 +21,7 @@ use super::list::GroupCommand;
 use super::{MainWindow, View, sort};
 use crate::backend::act;
 use crate::links;
-use crate::ui::tokens;
+use crate::ui::{Control, FormSized as _, tokens};
 
 /// The row over the list, which the command bar and a held selection take in turn.
 pub(super) fn command_row() -> Div {
@@ -38,6 +38,7 @@ impl MainWindow {
             .gap_2()
             .child(
                 Input::new(&self.search)
+                    .form_size(Control::Field)
                     .flex_1()
                     .cleanable(true)
                     .prefix(
@@ -66,6 +67,7 @@ impl MainWindow {
             .when_some(self.page_command(cx), |bar, (label, command)| {
                 bar.child(
                     Button::new("page-command")
+                        .form_size(Control::BorderlessButton)
                         .ghost()
                         .label(label)
                         .on_click(cx.listener(move |_, _, window, cx| command.run(window, cx))),
@@ -76,6 +78,7 @@ impl MainWindow {
             .when(!first_run, |bar| {
                 bar.child(
                     Button::new("new-download")
+                        .form_size(Control::Square)
                         .primary()
                         .icon(IconName::Plus)
                         .tooltip("New download")
@@ -99,6 +102,7 @@ impl MainWindow {
         let chosen = self.sort;
         let main = cx.entity().downgrade();
         Button::new("sort")
+            .form_size(Control::Square)
             .ghost()
             .icon(Icon::new(Lucide::ArrowUpDown))
             .tooltip("Sort")
@@ -141,6 +145,7 @@ impl MainWindow {
                 })
         };
         Button::new("view")
+            .form_size(Control::Square)
             .ghost()
             .icon(Icon::new(Lucide::LayoutList))
             .tooltip("View")

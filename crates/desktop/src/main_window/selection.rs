@@ -27,7 +27,7 @@ use super::{MainWindow, confirm, details, list};
 use crate::backend::act;
 use crate::files;
 use crate::ui::select_circle::{Picked, SelectCircle};
-use crate::ui::{Role, Typed as _};
+use crate::ui::{Control, FormSized as _, Role, Typed as _};
 
 mod file_actions;
 use file_actions::FolderCache;
@@ -371,6 +371,7 @@ impl MainWindow {
             .mx_1()
             // The command bar's field is this tall, so swapping the two moves nothing under the pointer.
             .h_8()
+            .form_size(Control::Frame)
             .pl(px(list::PAD - 2.))
             .pr_2()
             .gap_1()

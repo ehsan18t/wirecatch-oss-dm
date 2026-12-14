@@ -17,7 +17,7 @@ use wirecatch_protocol::app::{QueueNotify, Setting};
 use super::{FOLDER_BY_TYPE, HEADER_SIZE, Own, QueueForm, Section, Stage, Unit, WEEK};
 use crate::text;
 use crate::ui::switch_row::panel;
-use crate::ui::{Field, FolderRow, Role, SwitchRow, Typed as _, choice};
+use crate::ui::{Control, Field, FolderRow, FormSized as _, Role, SwitchRow, Typed as _, choice};
 
 /// The dot on a tab whose subject has something switched on.
 const DOT: f32 = 6.;
@@ -81,6 +81,7 @@ impl QueueForm {
                             })
                             .child(
                                 Input::new(&self.name)
+                                    .form_size(Control::Field)
                                     .with_size(HEADER_SIZE)
                                     .aria_label("Queue name"),
                             ),
@@ -88,12 +89,14 @@ impl QueueForm {
                     .child(
                         Button::new("queue-page-cancel")
                             .input_h(HEADER_SIZE)
+                            .form_size(Control::Button)
                             .label("Cancel")
                             .on_click(cx.listener(|form, _, window, cx| form.cancel(window, cx))),
                     )
                     .child(
                         Button::new("queue-page-save")
                             .input_h(HEADER_SIZE)
+                            .form_size(Control::BorderlessButton)
                             .primary()
                             .label(if self.original.is_some() {
                                 "Save"
@@ -167,7 +170,9 @@ impl QueueForm {
             .child(
                 Field::new(
                     "Description",
-                    Input::new(&self.description).aria_label("Description"),
+                    Input::new(&self.description)
+                        .form_size(Control::Field)
+                        .aria_label("Description"),
                 )
                 .note("Optional. Shown under the queue's name."),
             )
@@ -204,6 +209,7 @@ impl QueueForm {
                     )
                     .child(
                         Button::new("ask-delete")
+                            .form_size(Control::Button)
                             .small()
                             .outline()
                             .text_color(danger)
@@ -325,13 +331,18 @@ impl QueueForm {
             .fields(
                 v_flex()
                     .gap_2p5()
-                    .child(line("Starts at", TimeField::new(&self.start).into_any_element()))
+                    .child(line(
+                        "Starts at",
+                        TimeField::new(&self.start).form_size(Control::Frame).into_any_element(),
+                    ))
                     .child(line(
                         "Stops",
                         h_flex()
                             .gap_2()
                             .child(stops)
-                            .when(!self.until_empty, |row| row.child(TimeField::new(&self.stop)))
+                            .when(!self.until_empty, |row| {
+                                row.child(TimeField::new(&self.stop).form_size(Control::Frame))
+                            })
                             .into_any_element(),
                     ))
                     .child(line("Days", days.into_any_element())),
@@ -372,6 +383,8 @@ impl QueueForm {
     }
 }
 
-fn narrow(field: impl IntoElement) -> Div {
-    div().w(px(NUMBER_WIDTH)).child(field)
+fn narrow(field: NumberInput) -> Div {
+    div()
+        .w(px(NUMBER_WIDTH))
+        .child(field.form_size(Control::Frame))
 }

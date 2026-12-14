@@ -19,7 +19,7 @@ use wirecatch_protocol::rules::QueueReason;
 use super::TINT;
 use crate::backend::Backend;
 use crate::library::Library;
-use crate::ui::{PathText, Role, Typed as _, icon, tokens};
+use crate::ui::{Control, FormSized as _, PathText, Role, Typed as _, icon, tokens};
 use crate::{files, text};
 
 type ChooseQueue = Rc<dyn Fn(Option<QueueId>, &mut App)>;
@@ -72,6 +72,7 @@ pub(super) fn queue_badge_picker(
         .collect();
     let accent = cx.theme().primary;
     let opener = Button::new(id)
+        .form_size(Control::BorderlessButton)
         .ghost()
         .icon(Icon::new(button_icon))
         .label(shown)
@@ -215,6 +216,7 @@ impl ProposedFolder {
             cx.notify();
         });
         let picker = Button::new(id)
+            .form_size(Control::Button)
             .outline()
             .w_full()
             .accessibility_label(format!("Change folder: {shown}"))

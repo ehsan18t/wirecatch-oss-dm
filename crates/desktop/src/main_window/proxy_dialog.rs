@@ -23,7 +23,7 @@ use wirecatch_shell::api;
 use crate::backend::{Backend, act, said};
 use crate::library::Library;
 use crate::ui::picker::{Choice, SearchSelect, list_search};
-use crate::ui::{Field, Role, Sentence, Typed as _, choice};
+use crate::ui::{Control, Field, FormSized as _, Role, Sentence, Typed as _, choice};
 
 const WIDTH: f32 = 520.;
 const KINDS: [(ProxyKind, &str); 3] = [
@@ -83,6 +83,7 @@ fn footer(form: &Entity<ProxyForm>, cx: &App) -> Div {
         .gap_2()
         .child(
             Button::new("test-proxy")
+                .form_size(Control::Button)
                 .label("Test connection")
                 .loading(matches!(
                     state.stage,
@@ -94,11 +95,13 @@ fn footer(form: &Entity<ProxyForm>, cx: &App) -> Div {
         .child(div().flex_1())
         .child(
             Button::new("cancel")
+                .form_size(Control::Button)
                 .label("Cancel")
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         )
         .child(
             Button::new("save-proxy")
+                .form_size(Control::BorderlessButton)
                 .primary()
                 .label("Save")
                 .loading(state.stage == Stage::Saving)
@@ -407,6 +410,7 @@ impl Render for ProxyForm {
             .child(
                 div().flex_1().child(
                     Input::new(&self.password)
+                        .form_size(Control::Field)
                         .aria_label("Password")
                         .mask_toggle(),
                 ),
@@ -414,6 +418,7 @@ impl Render for ProxyForm {
             .when(has_saved && self.saved_password == Password::Keep, |row| {
                 row.child(
                     Button::new("remove-password")
+                        .form_size(Control::BorderlessButton)
                         .ghost()
                         .label("Remove saved")
                         .on_click(cx.listener(|form, _, window, cx| {
@@ -437,26 +442,41 @@ impl Render for ProxyForm {
             .pb_1()
             .text_sm()
             .child(
-                Field::new("Name", Input::new(&self.name).aria_label("Name"))
-                    .note("Optional. Without one, the proxy's address is shown."),
+                Field::new(
+                    "Name",
+                    Input::new(&self.name)
+                        .form_size(Control::Field)
+                        .aria_label("Name"),
+                )
+                .note("Optional. Without one, the proxy's address is shown."),
             )
             .child(Field::new("Type", kinds))
             .child(
                 h_flex()
                     .gap_3()
                     .items_start()
-                    .child(div().flex_1().child(Field::new(
-                        "Server",
-                        Input::new(&self.host).aria_label("Server"),
-                    )))
-                    .child(div().w(px(140.)).child(Field::new(
-                        "Port",
-                        NumberInput::new(&self.port).accessibility_label("Port"),
-                    ))),
+                    .child(
+                        div().flex_1().child(Field::new(
+                            "Server",
+                            Input::new(&self.host)
+                                .form_size(Control::Field)
+                                .aria_label("Server"),
+                        )),
+                    )
+                    .child(
+                        div().w(px(140.)).child(Field::new(
+                            "Port",
+                            NumberInput::new(&self.port)
+                                .form_size(Control::Frame)
+                                .accessibility_label("Port"),
+                        )),
+                    ),
             )
             .child(Field::new(
                 "User name",
-                Input::new(&self.user).aria_label("User name"),
+                Input::new(&self.user)
+                    .form_size(Control::Field)
+                    .aria_label("User name"),
             ))
             .child(
                 Field::new("Password", password)
@@ -655,11 +675,13 @@ pub(super) fn ask_delete(
                         .justify_end()
                         .child(
                             Button::new("keep-proxy")
+                                .form_size(Control::Button)
                                 .label("Keep proxy")
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
                         .child(
                             Button::new("delete-proxy")
+                                .form_size(Control::BorderlessButton)
                                 .danger()
                                 .label("Delete proxy")
                                 .on_click(move |_, window, cx| {

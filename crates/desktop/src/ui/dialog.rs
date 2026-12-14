@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use crate::ui::layout::{self, Rule};
-use crate::ui::{PathText, Role, Typed as _};
+use crate::ui::{Control, FormSized as _, PathText, Role, Typed as _};
 
 /// The default slides down from the window top for 250 ms; this settles in place.
 const ENTRANCE: DialogEntrance = DialogEntrance::FadeSlide;
@@ -193,15 +193,20 @@ pub fn ask(
                         .justify_end()
                         .child(
                             Button::new("keep")
+                                .form_size(Control::Button)
                                 .label(keep)
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
-                        .child(Button::new("go").danger().label(go_label).on_click(
-                            move |_, window, cx| {
-                                window.close_dialog(cx);
-                                go(window, cx);
-                            },
-                        )),
+                        .child(
+                            Button::new("go")
+                                .form_size(Control::BorderlessButton)
+                                .danger()
+                                .label(go_label)
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    go(window, cx);
+                                }),
+                        ),
                 )
         },
     );

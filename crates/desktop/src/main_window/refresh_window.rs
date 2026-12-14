@@ -19,7 +19,7 @@ use crate::backend::{Backend, said};
 use crate::library::Library;
 use crate::links;
 use crate::ui::small_title_bar::close_only_title_bar;
-use crate::ui::{PathText, Role, Typed as _};
+use crate::ui::{Control, FormSized as _, PathText, Role, Typed as _};
 
 const WIDTH: f32 = 400.;
 const HEIGHT: f32 = 132.;
@@ -337,6 +337,7 @@ impl RefreshWindow {
                 .justify_end()
                 .child(
                     Button::new("refresh-paste")
+                        .form_size(Control::BorderlessButton)
                         .small()
                         .ghost()
                         .label("Paste a link")
@@ -344,6 +345,7 @@ impl RefreshWindow {
                 )
                 .child(
                     Button::new("refresh-cancel")
+                        .form_size(Control::Button)
                         .small()
                         .label("Cancel")
                         .on_click(cx.listener(|form, _, window, _| form.close(window))),
@@ -353,10 +355,11 @@ impl RefreshWindow {
             div()
                 .flex_1()
                 .min_w_0()
-                .child(Input::new(&self.link).small()),
+                .child(Input::new(&self.link).form_size(Control::Field).small()),
         )
         .children(self.is_watching().then(|| {
             Button::new("refresh-back")
+                .form_size(Control::BorderlessButton)
                 .small()
                 .ghost()
                 .label("Back")
@@ -367,6 +370,7 @@ impl RefreshWindow {
         }))
         .child(
             Button::new("refresh-save")
+                .form_size(Control::BorderlessButton)
                 .small()
                 .primary()
                 .label("Use link")

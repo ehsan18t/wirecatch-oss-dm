@@ -20,7 +20,7 @@ use super::{applies, selection};
 use crate::backend::command_saying;
 use crate::library::Library;
 use crate::text::{TRASH, left_in_place};
-use crate::ui::{Role, Typed as _};
+use crate::ui::{Control, FormSized as _, Role, Typed as _};
 
 const WIDTH: f32 = 440.;
 
@@ -233,6 +233,7 @@ pub(super) fn remove(
             .footer(answers(
                 "Keep",
                 Button::new("remove")
+                    .form_size(Control::BorderlessButton)
                     .with_variant(variant)
                     .label(label)
                     .on_click(move |_, window, cx| remove_now(&removing, window, cx)),
@@ -249,6 +250,7 @@ fn answers(keep: &'static str, main: Button) -> Div {
         .justify_end()
         .child(
             Button::new("keep")
+                .form_size(Control::Button)
                 .label(keep)
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         )
@@ -364,6 +366,7 @@ pub fn cancel(
             .footer(answers(
                 keep,
                 Button::new("cancel-download")
+                    .form_size(Control::BorderlessButton)
                     .with_variant(variant)
                     .label("Cancel download")
                     .on_click(move |_, window, cx| {

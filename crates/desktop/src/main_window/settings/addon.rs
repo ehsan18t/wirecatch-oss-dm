@@ -17,7 +17,7 @@ use crate::backend::{command, command_saying};
 use crate::library::Library;
 use crate::text;
 use crate::ui::dialog::Question;
-use crate::ui::{Role, Typed as _};
+use crate::ui::{Control, FormSized as _, Role, Typed as _};
 
 const PER_MILLE: u64 = 1000;
 /// Wide enough for "Check for updates" and "Install (999.9 MB)", so stacked buttons match.
@@ -156,6 +156,7 @@ fn buttons(addon: &AddonInfo, cx: &App) -> Vec<Button> {
     {
         buttons.push(
             Button::new("check-addon-updates")
+                .form_size(Control::Button)
                 .small()
                 .outline()
                 .label("Check for updates")
@@ -173,6 +174,7 @@ fn buttons(addon: &AddonInfo, cx: &App) -> Vec<Button> {
         let name = addon.name.to_lowercase();
         buttons.push(
             Button::new("remove-addon")
+                .form_size(Control::Button)
                 .small()
                 .outline()
                 .text_color(cx.theme().danger)
@@ -188,22 +190,30 @@ pub(super) fn main_button(addon: &AddonInfo) -> Option<Button> {
     let id = addon.id;
     let button = Button::new("addon-main").small();
     match &addon.state {
-        AddonState::Installing { .. } => Some(button.outline().label("Stop").on_click(
-            move |_, window, cx| {
-                // Stopping never removes a working add-on: an update keeps the installed version.
-                command(window.window_handle(), cx, move |manager| async move {
-                    api::cancel_addon_operation(&manager, id).await
-                });
-            },
-        )),
+        AddonState::Installing { .. } => Some(
+            button
+                .outline()
+                .form_size(Control::Button)
+                .label("Stop")
+                .on_click(move |_, window, cx| {
+                    // Stopping never removes a working add-on: an update keeps the installed version.
+                    command(window.window_handle(), cx, move |manager| async move {
+                        api::cancel_addon_operation(&manager, id).await
+                    });
+                }),
+        ),
         AddonState::Installed => None,
-        AddonState::UpdateAvailable => Some(button.primary().label("Update").on_click(
-            move |_, window, cx| {
-                command(window.window_handle(), cx, move |manager| async move {
-                    api::update_addon(&manager, id).await
-                });
-            },
-        )),
+        AddonState::UpdateAvailable => Some(
+            button
+                .primary()
+                .form_size(Control::BorderlessButton)
+                .label("Update")
+                .on_click(move |_, window, cx| {
+                    command(window.window_handle(), cx, move |manager| async move {
+                        api::update_addon(&manager, id).await
+                    });
+                }),
+        ),
         AddonState::NotInstalled | AddonState::Failed { .. } => {
             let label = match (&addon.state, addon.size) {
                 (AddonState::Failed { .. }, _) => "Try again".to_owned(),
@@ -213,6 +223,7 @@ pub(super) fn main_button(addon: &AddonInfo) -> Option<Button> {
             Some(
                 button
                     .primary()
+                    .form_size(Control::BorderlessButton)
                     .label(label)
                     .on_click(move |_, window, cx| {
                         command(window.window_handle(), cx, move |manager| async move {

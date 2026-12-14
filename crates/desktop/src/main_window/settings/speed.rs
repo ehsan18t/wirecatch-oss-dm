@@ -18,6 +18,7 @@ use super::super::{MainWindow, Screen};
 use super::{change, current};
 use crate::closing::may_have_closed;
 use crate::library::Library;
+use crate::ui::{Control, FormSized as _};
 
 /// What the total limit starts at when switched on.
 const FIRST_TOTAL_LIMIT: u64 = 5 * MIB;
@@ -38,6 +39,7 @@ fn queues(library: &Entity<Library>, main: &WeakEntity<MainWindow>, cx: &App) ->
     let show = SettingField::render(move |_, _, _| {
         let main = main.clone();
         Button::new("show-queues")
+            .form_size(Control::Button)
             .small()
             .outline()
             .label("Show queues")
@@ -173,6 +175,7 @@ fn total_limit(library: &Entity<Library>) -> SettingField<f64> {
             }
         },
     )
+    .form_size(Control::Frame)
 }
 
 /// A whole number from 1 to `most`.
@@ -197,6 +200,7 @@ fn whole_number(
             }
         },
     )
+    .form_size(Control::Frame)
 }
 
 /// The queues with a value of their own: `1 queue uses its own value: Videos.`

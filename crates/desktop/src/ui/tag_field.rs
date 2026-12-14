@@ -10,7 +10,7 @@ use gpui_kit::{
     ParentElement as _, Render, Styled as _, Subscription, Window, div, px,
 };
 
-use super::{Role, Typed as _};
+use super::{Control, FormSized as _, Role, Typed as _};
 
 /// The narrowest the field after the chips gets before it wraps to a line of its own.
 const FIELD_MIN_WIDTH: f32 = 140.;
@@ -162,6 +162,7 @@ impl Render for TagField {
             .items_center()
             .gap_1p5()
             .min_h_8()
+            .form_size(Control::Wrapping)
             .px_1()
             .py_0p5()
             .rounded(theme.radius)
@@ -196,9 +197,12 @@ mod tests {
             fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
                 h_flex()
                     .child(
-                        div()
-                            .debug_selector(|| "picker".into())
-                            .child(Button::new("kind").outline().label("Sites")),
+                        div().debug_selector(|| "picker".into()).child(
+                            Button::new("kind")
+                                .form_size(Control::Button)
+                                .outline()
+                                .label("Sites"),
+                        ),
                     )
                     .child(
                         div()

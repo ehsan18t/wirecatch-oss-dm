@@ -32,7 +32,7 @@ use crate::backend::Backend;
 use crate::library::Library;
 use crate::text;
 use crate::ui::picker::{Choice, Multi, SearchSelect, Single};
-use crate::ui::{Role, Typed as _};
+use crate::ui::{Control, FormSized as _, Role, Typed as _};
 
 const LABEL_WIDTH: f32 = 64.;
 /// How far the notes under a control sit in: the label and the gap after it.
@@ -644,6 +644,7 @@ impl MediaForm {
             )))
             .child(
                 Button::new("media-cancel")
+                    .form_size(Control::BorderlessButton)
                     .label("Cancel")
                     .with_variant(ButtonVariant::Ghost)
                     .disabled(self.busy)
@@ -651,6 +652,7 @@ impl MediaForm {
             )
             .child(
                 Button::new("media-later")
+                    .form_size(Control::BorderlessButton)
                     .label(text::DOWNLOAD_LATER)
                     .with_variant(ButtonVariant::Secondary)
                     .disabled(busy)
@@ -658,6 +660,7 @@ impl MediaForm {
             )
             .child(
                 Button::new("media-now")
+                    .form_size(Control::BorderlessButton)
                     .label(if self.needs_install(cx) {
                         "Install and download"
                     } else {
@@ -704,7 +707,11 @@ impl Render for MediaForm {
             )
             .children(self.subtitle_rows(cx))
             .children(self.chapters(cx))
-            .child(row("File name", Input::new(self.file_name.field()), cx))
+            .child(row(
+                "File name",
+                Input::new(self.file_name.field()).form_size(Control::Field),
+                cx,
+            ))
             .child(self.folder_row(cx))
             .child(self.buttons(cx))
     }

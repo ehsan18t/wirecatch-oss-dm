@@ -24,7 +24,7 @@ use crate::library::Library;
 use crate::text;
 use crate::ui::switch_row::panel;
 use crate::ui::tag_field::{self, Split, TagField};
-use crate::ui::{Role, SwitchRow, Typed as _, choice, tooltip};
+use crate::ui::{Control, FormSized as _, Role, SwitchRow, Typed as _, choice, tooltip};
 
 const HELP: &str = "Rules are checked in this order: site, file name, file type, category, protocol. If several queues match a site, the most specific site wins; otherwise the queue highest in the sidebar wins.";
 const TIES: &str = "When several queues match, the most specific site wins, then the queue highest in the sidebar.";
@@ -332,6 +332,7 @@ impl Render for RulesForm {
                             .border_color(cx.theme().border)
                             .child(
                                 Button::new("add-rule")
+                                    .form_size(Control::BorderlessButton)
                                     .ghost()
                                     .small()
                                     .icon(IconName::Plus)
@@ -381,6 +382,7 @@ impl RulesForm {
         let me = cx.entity().downgrade();
         let shown = self.rows.clone();
         let picker = Button::new(("rule-kind", index))
+            .form_size(Control::Button)
             .outline()
             .w(px(KIND_WIDTH))
             .flex_shrink_0()

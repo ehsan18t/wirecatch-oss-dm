@@ -24,7 +24,7 @@ use wirecatch_core::{Manager, PreparedImport};
 use crate::backend::{Backend, said};
 use crate::files;
 use crate::library::Library;
-use crate::ui::{Callout, Role, Typed as _};
+use crate::ui::{Callout, Control, FormSized as _, Role, Typed as _};
 
 const WIDTH: f32 = 600.;
 const INCLUDED: [&str; 7] = [
@@ -105,6 +105,7 @@ fn footer(form: &Entity<BackupForm>, cx: &App) -> Div {
     if matches!(state.step, Step::Done { .. }) {
         return row.child(
             Button::new("backup-done")
+                .form_size(Control::BorderlessButton)
                 .primary()
                 .label("Done")
                 .on_click(|_, window, cx| window.close_dialog(cx)),
@@ -117,11 +118,13 @@ fn footer(form: &Entity<BackupForm>, cx: &App) -> Div {
     };
     row.child(
         Button::new("backup-cancel")
+            .form_size(Control::Button)
             .label("Cancel")
             .on_click(|_, window, cx| window.close_dialog(cx)),
     )
     .child(
         Button::new("backup-go")
+            .form_size(Control::BorderlessButton)
             .primary()
             .label(label)
             .loading(state.busy)

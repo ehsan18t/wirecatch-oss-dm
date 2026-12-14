@@ -49,7 +49,9 @@ use crate::main_window::fixes::run_from_download_window;
 use crate::text::{ASK_EACH_VIDEO, REMEMBER_CHOICES};
 use crate::ui::small_title_bar::small_title_bar;
 use crate::ui::speed_graph::run_graph;
-use crate::ui::{Callout, Field, PathText, Role, Sentence, Typed as _, icon, tokens};
+use crate::ui::{
+    Callout, Control, Field, FormSized as _, PathText, Role, Sentence, Typed as _, icon, tokens,
+};
 use crate::{files, text};
 
 const GRAPH_HEIGHT: f32 = 96.;
@@ -507,7 +509,10 @@ impl DownloadWindow {
                     .child(heading(&capture.file_name, &capture.url, capture.size, cx))
                     .children(earlier.map(|row| earlier_chip(&row, cx))),
             )
-            .child(Field::new("Save as", Input::new(self.name.field())))
+            .child(Field::new(
+                "Save as",
+                Input::new(self.name.field()).form_size(Control::Field),
+            ))
             .child(Field::new("Folder", self.folder_field(capture, cx)))
             .child(
                 h_flex()
@@ -1341,6 +1346,7 @@ fn actions(buttons: Vec<Button>) -> impl IntoElement {
 
 fn button(id: &'static str, label: &'static str, variant: ButtonVariant, busy: bool) -> Button {
     Button::new(id)
+        .form_size(Control::BorderlessButton)
         .label(label)
         .with_variant(variant)
         .disabled(busy)
