@@ -72,10 +72,11 @@ export function capture(command, args, { allowed = [0], hint = '' } = {}) {
 export const cargo = (...args) => run('cargo', args);
 export const pnpm = (...args) => run('pnpm', args);
 
-export function cargoMetadata({ deps = false, allFeatures = false } = {}) {
+export function cargoMetadata({ deps = false, allFeatures = false, hostOnly = false } = {}) {
   const args = ['metadata', '--format-version', '1', '--locked'];
   if (!deps) args.push('--no-deps');
   if (allFeatures) args.push('--all-features');
+  if (hostOnly) args.push('--filter-platform', 'host-tuple');
   return JSON.parse(capture('cargo', args).out);
 }
 

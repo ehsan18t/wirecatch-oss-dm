@@ -119,7 +119,7 @@ function workspaceBridge() {
 
 // AccessKit's standalone lock includes its test dependencies, which the app does not need.
 function accessKitBackportTest() {
-  const { packages, target_directory: target } = cargoMetadata({ deps: true });
+  const { packages, target_directory: target } = cargoMetadata({ deps: true, hostOnly: true });
   const adapter = packages.find((pkg) => pkg.name === 'accesskit_windows' && !pkg.source);
   if (!adapter) throw new GateError('Cargo did not resolve the patched AccessKit Windows crate.');
   return [
