@@ -87,3 +87,13 @@ jobs:
           if [ "$free_gib" -lt "$DISK_WARNING_GIB" ]; then
             echo "::warning::Only ${free_gib} GiB of disk left after the Rust checks (warning below ${DISK_WARNING_GIB} GiB). Free more of the runner or shrink the build before it runs out."
           fi
+
+      - name: Record VM topology after all timed work
+        if: always()
+        shell: pwsh
+        run: |
+          node -e "const os = require('node:os'); console.log('Node logical CPUs:', os.cpus().length, 'available parallelism:', os.availableParallelism())"
+          $cpu = @(Get-CimInstance -ClassName Win32_Processor -Property NumberOfCores,NumberOfLogicalProcessors)
+          $cores = ($cpu | Measure-Object -Property NumberOfCores -Sum).Sum
+          $logical = ($cpu | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
+          Write-Host "Guest-visible processors: sockets=$($cpu.Count) cores=$cores logical=$logical available=$([Environment]::ProcessorCount)"
