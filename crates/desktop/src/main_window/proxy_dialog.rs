@@ -386,6 +386,26 @@ impl ProxyForm {
         self.say_what_happens_to_the_password(window, cx);
         cx.notify();
     }
+
+    fn address(&self) -> Div {
+        let port = NumberInput::new(&self.port)
+            .form_size(Control::Frame)
+            .accessibility_label("Port");
+        h_flex()
+            .gap_3()
+            .items_start()
+            .child(div().flex_1().child(text_field("Server", &self.host)))
+            .child(div().w(px(140.)).child(Field::new("Port", port)))
+    }
+}
+
+fn text_field(label: &'static str, state: &Entity<InputState>) -> Field {
+    Field::new(
+        label,
+        Input::new(state)
+            .form_size(Control::Field)
+            .aria_label(label),
+    )
 }
 
 impl Render for ProxyForm {
@@ -442,42 +462,12 @@ impl Render for ProxyForm {
             .pb_1()
             .text_sm()
             .child(
-                Field::new(
-                    "Name",
-                    Input::new(&self.name)
-                        .form_size(Control::Field)
-                        .aria_label("Name"),
-                )
-                .note("Optional. Without one, the proxy's address is shown."),
+                text_field("Name", &self.name)
+                    .note("Optional. Without one, the proxy's address is shown."),
             )
             .child(Field::new("Type", kinds))
-            .child(
-                h_flex()
-                    .gap_3()
-                    .items_start()
-                    .child(
-                        div().flex_1().child(Field::new(
-                            "Server",
-                            Input::new(&self.host)
-                                .form_size(Control::Field)
-                                .aria_label("Server"),
-                        )),
-                    )
-                    .child(
-                        div().w(px(140.)).child(Field::new(
-                            "Port",
-                            NumberInput::new(&self.port)
-                                .form_size(Control::Frame)
-                                .accessibility_label("Port"),
-                        )),
-                    ),
-            )
-            .child(Field::new(
-                "User name",
-                Input::new(&self.user)
-                    .form_size(Control::Field)
-                    .aria_label("User name"),
-            ))
+            .child(self.address())
+            .child(text_field("User name", &self.user))
             .child(
                 Field::new("Password", password)
                     .when(self.saved_password == Password::Remove, |field| {
