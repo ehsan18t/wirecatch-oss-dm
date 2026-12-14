@@ -102,7 +102,7 @@ jobs:
           key: ${{ steps.source.outputs.key }}
 
       - name: Demand a matched rerun, never a second seed
-        if: steps.delta.outputs.cache-hit != 'true' && (steps.delta.outputs.cache-matched-key != '' || github.event.before != '4575b10f0f19fe2406209ab0002e8b8706d6c78d' || github.run_attempt != 1)
+        if: steps.delta.outputs.cache-hit != 'true' && (steps.delta.outputs.cache-matched-key != '' || github.event.before != 'dcb9a07b04661a5f9c94da2456d69a74ce1d12ae' || github.run_attempt != 1)
         run: exit 1
 
       - name: Unpack the warm candidate before any builds
@@ -110,6 +110,7 @@ jobs:
         shell: bash
         run: |
           wc -c workspace-delta.tar.zst
+          sha256sum workspace-delta.tar.zst
           time tar --zstd -xf workspace-delta.tar.zst
 
       # The streams and media tests need a real ffmpeg, and the browser check tests a real Deno; they skip without one, so Linux CI is where they are proven. Each is the build the media add-on installs, from the add-on's pinned address and checked against its pinned SHA-256 (`crates/addons/src/manifest.rs`, printed by the media_tool_release example), and the cache keeps it until that file changes.
@@ -194,7 +195,9 @@ jobs:
       # V2 keeps complete build-unit directories, including test executables, not excluded backports.
       - name: Measure the cold seed after the complete gate
         id: seed
-        if: steps.delta.outputs.cache-hit != 'true' && github.event.before == '4575b10f0f19fe2406209ab0002e8b8706d6c78d' && github.run_attempt == 1
+        env:
+          PAYLOAD_MIB: ${{ matrix.os == 'windows-latest' && '785' || '750' }}
+        if: steps.delta.outputs.cache-hit != 'true' && github.event.before == 'dcb9a07b04661a5f9c94da2456d69a74ce1d12ae' && github.run_attempt == 1
         shell: bash
         run: |
           node <<'NODE' > workspace-files.txt
@@ -245,11 +248,11 @@ jobs:
           time tar --posix --zstd -cf workspace-delta.tar.zst -T workspace-files.txt
           bytes=$(wc -c < workspace-delta.tar.zst)
           echo "Workspace delta: $bytes bytes"
-          # Leave 2 MiB for the action's outer archive. Report only if over budget.
-          if (( bytes <= 248 * 1024 * 1024 )); then
+          sha256sum workspace-delta.tar.zst
+          if (( bytes <= PAYLOAD_MIB * 1024 * 1024 )); then
             echo 'bounded=true' >> "$GITHUB_OUTPUT"
           else
-            echo '::notice::No upload: workspace delta exceeds the 248 MiB payload budget.'
+            echo "::notice::No upload: workspace delta exceeds the $PAYLOAD_MIB MiB payload budget."
             if test -s libraries.txt; then
               echo 'Workspace library units only, compressed bytes (measurement only):'
               tar --posix --zstd -cf - -T libraries.txt | wc -c
