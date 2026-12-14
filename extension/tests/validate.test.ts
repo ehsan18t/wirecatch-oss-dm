@@ -127,7 +127,7 @@ describe('validate', () => {
 
   // These guards promise that a guard cannot fall behind its type; the compiler checks the
   // lines below, which must stay errors.
-  it('makes the compiler reject a guard that leaves out a field, member or variant', () => {
+  it('makes the compiler reject incomplete guards and guards of the wrong type', () => {
     interface Entry {
       name: string;
       size?: number;
@@ -139,10 +139,7 @@ describe('validate', () => {
     type Shape = { type: 'dot' } | { type: 'line'; length: number };
     // @ts-expect-error -- the variant 'line' is missing.
     variants<Shape>({ dot: fields<Variant<Shape, 'dot'>>({ type: literal('dot') }) });
-    expect(true).toBe(true);
-  });
 
-  it('makes the compiler reject a guard narrower or wider than its type', () => {
     interface Limit {
       size: number | null;
       note?: string;
