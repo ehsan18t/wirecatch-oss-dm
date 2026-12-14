@@ -82,7 +82,8 @@ fn killed_again_and_again_while_data_flows() {
     const ROUNDS: u64 = 6;
     let scratch = Scratch::new("storm");
     let file = Generated::new(2, LARGE);
-    let server = FaultServer::start(move |req: &Req| file.ranged(req).paced(4 * MIB));
+    let paced = file.clone();
+    let server = FaultServer::start(move |req: &Req| paced.ranged(req).paced(4 * MIB));
     let mut most = 0;
     for round in 1..=ROUNDS {
         let mut run = start(&scratch, &server);
@@ -100,6 +101,8 @@ fn killed_again_and_again_while_data_flows() {
         }
     }
     assert!(most > 0, "no kill came after a save");
+    // Only the interrupted runs need time for checkpoints while data is flowing.
+    server.set_handler(move |req| file.ranged(req));
     let ran = start(&scratch, &server).ended(BOUND);
     assert_eq!(
         safe_end(&ran, &scratch, NAME, 2, LARGE),
