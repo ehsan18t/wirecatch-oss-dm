@@ -1,7 +1,9 @@
 // The Rust checks: lint policy, clippy, tests, the published engine, and the cargo tools the supply-chain checks use.
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { join, relative } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { capture, cargo, cargoMetadata, GateError, options, ROOT, run } from './process.mjs';
 import { runWithTestLimit, TestCommandFailed } from './test-limit.mjs';
 
@@ -143,6 +145,34 @@ export function deferTestFailure(failures, error) {
   failures.push(error.message);
 }
 
+// Temporary draft-only measurement after the complete gate test run. No change to the gate itself.
+async function compareFaultTests(env) {
+  const threads = availableParallelism();
+  console.log('CLI fault test budget:', threads, 'threads across both test binaries');
+  if (threads < 4) return; // Single-threaded libtest gives no hang notices.
+  const base = testArguments(options);
+  const kill = 'fault_kill';
+  const sizes = 'fault_sizes';
+  run('cargo', [...base, '--test', kill, '--test', sizes, '--no-run'], { env });
+  const suite = (name, count) =>
+    runWithTestLimit(
+      'cargo',
+      [...base, '--test', name, '--', '--test-threads', String(count), '--show-output'],
+      { env },
+    );
+  const half = Math.floor(threads / 2);
+  for (const mode of ['serial', 'overlap', 'overlap', 'serial']) {
+    const start = performance.now();
+    if (mode === 'serial') {
+      await suite(kill, threads);
+      await suite(sizes, threads);
+    } else {
+      await Promise.all([suite(kill, half), suite(sizes, threads - half)]);
+    }
+    console.log('CLI fault pair:', mode, Math.round(performance.now() - start), 'ms');
+  }
+}
+
 async function test() {
   const commands = [testArguments(options)];
   if (process.platform === 'win32' && options.desktop) {
@@ -162,6 +192,12 @@ async function test() {
     }
   }
   if (failures.length > 0) throw new TestCommandFailed(failures.join('\n'));
+  if (
+    process.env.GITHUB_EVENT_NAME === 'pull_request' &&
+    process.env.GITHUB_HEAD_REF === 'test/cli-paired-scheduling'
+  ) {
+    await compareFaultTests(env);
+  }
 }
 
 /** The published engine still builds with the oldest Rust its manifest promises. */
