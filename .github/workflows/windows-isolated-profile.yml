@@ -1,0 +1,85 @@
+# This one-off diagnostic is never enabled on main. The normal CI run stays intact.
+name: Windows isolated test profile
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-isolated-profile-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  NODE_VERSION: '22'
+  NODE_NEWEST: '24'
+  CACHE_PREFIX: v1-rust
+  DISK_WARNING_GIB: '4'
+
+jobs:
+  profile:
+    name: Profile Manager and 4 GiB CLI
+    if: >-
+      github.repository == 'ehsan18t/wirecatch-oss-dm' &&
+      github.run_attempt == '1' &&
+      github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'ci/profile-isolated-windows-tests' &&
+      github.base_ref == 'main'
+    timeout-minutes: 20
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      # Installs the release named in rust-toolchain.toml, with rustfmt and clippy.
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Prepare Rust backports
+        run: node scripts/prepare-rust-backports.mjs
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: ${{ env.CACHE_PREFIX }}
+          key: test
+          cache-on-failure: true
+          cache-bin: false
+          save-if: 'false'
+
+      - name: Install pinned yt-dlp
+        shell: pwsh
+        run: |
+          $release = cargo run --quiet --locked -p wirecatch-core --example media_tool_release -- ytdlp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $url, $sha256, $program = $release -split ' ', 3
+          $binary = Join-Path $env:RUNNER_TEMP $program
+          Invoke-WebRequest -Uri $url -OutFile $binary
+          if ((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash -ne $sha256) {
+            throw 'The downloaded yt-dlp does not match the add-on manifest.'
+          }
+          if ($IsLinux) { chmod +x -- $binary }
+          & $binary --ignore-config --no-plugin-dirs --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "WIRECATCH_TEST_YTDLP=$binary" >> $env:GITHUB_ENV
+          "WIRECATCH_REQUIRE_YTDLP=1" >> $env:GITHUB_ENV
+
+      - name: Describe the guest and the test filesystem
+        shell: pwsh
+        run: |
+          $disk = [System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot([System.IO.Path]::GetTempPath()))
+          Write-Host "Temp drive: $($disk.DriveFormat) size=$($disk.TotalSize) free=$($disk.AvailableFreeSpace)"
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors
+          node -e "console.log('Available parallelism:', require('node:os').availableParallelism())"
+          rustc -Vv
+
+      - name: Time the two intact suites and check the paired results
+        run: node .github/serial-profile.mjs
