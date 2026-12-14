@@ -217,7 +217,6 @@ impl ProposedFolder {
         let picker = Button::new(id)
             .outline()
             .w_full()
-            .h(px(32.))
             .accessibility_label(format!("Change folder: {shown}"))
             .child(div().flex_1().min_w_0().child(PathText::new(shown.clone())))
             .child(
