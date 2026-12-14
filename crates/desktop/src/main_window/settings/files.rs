@@ -3,7 +3,7 @@
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, Size, StyleSized as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, Size, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Axis, ElementId, Entity, InteractiveElement as _, IntoElement as _,
@@ -17,7 +17,7 @@ use wirecatch_protocol::app::{
 use super::{Pickers, SettingEdit, Typing, change, choice, current, edit, list_field};
 use crate::backend::Backend;
 use crate::library::Library;
-use crate::ui::{PathText, Role, Typed as _, tooltip};
+use crate::ui::{Control, FormSized as _, PathText, Role, Typed as _, tooltip};
 use crate::{files, text};
 
 const WHEN_FILE_EXISTS: &[(WhenFileExists, &str)] = &[
@@ -114,7 +114,7 @@ fn download_folder(library: &Entity<Library>, size: Size, cx: &App) -> AnyElemen
                 .flex_1()
                 .min_w_0()
                 .px_2()
-                .input_h(size)
+                .form_size(Control::Field)
                 .border_1()
                 .border_color(theme.border)
                 .rounded(theme.radius)
@@ -124,6 +124,7 @@ fn download_folder(library: &Entity<Library>, size: Size, cx: &App) -> AnyElemen
         )
         .child(
             Button::new("change-download-folder")
+                .form_size(Control::Button)
                 .with_size(size)
                 .outline()
                 .label("Change")
@@ -212,6 +213,7 @@ fn folders_by_type(library: &Entity<Library>, window: &mut Window, cx: &mut App)
                 .child(type_folder_path(index, rule, cx))
                 .child(
                     Button::new(ElementId::NamedInteger("type-folder".into(), index as u64))
+                        .form_size(Control::Button)
                         .small()
                         .outline()
                         .label("Change")

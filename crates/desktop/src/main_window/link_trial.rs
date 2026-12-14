@@ -19,7 +19,7 @@ use wirecatch_shell::api;
 use crate::backend::{Backend, said};
 use crate::library::Library;
 use crate::text;
-use crate::ui::{Role, Sentence, Typed as _};
+use crate::ui::{Control, FormSized as _, Role, Sentence, Typed as _};
 
 /// One queue's rules as its editor has them, tried in place of the saved ones, and that queue's
 /// name as typed.
@@ -208,10 +208,15 @@ impl Render for LinkTrial {
                             .flex_1()
                             // Enter tries the link; let through, a dialog's Confirm would save it.
                             .on_action(|_: &Confirm, _, _| {})
-                            .child(Input::new(&self.link).aria_label("Test a link")),
+                            .child(
+                                Input::new(&self.link)
+                                    .form_size(Control::Field)
+                                    .aria_label("Test a link"),
+                            ),
                     )
                     .child(
                         Button::new("try-link")
+                            .form_size(Control::Button)
                             .label("Test")
                             .loading(self.trying.is_some())
                             .disabled(self.link.read(cx).value().trim().is_empty())

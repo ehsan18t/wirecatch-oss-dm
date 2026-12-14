@@ -21,7 +21,7 @@ use crate::backend::{Backend, said};
 use crate::closing::may_have_closed;
 use crate::library::Library;
 use crate::text::{TRASH, left_in_place};
-use crate::ui::{Field, Role, Sentence, Typed as _};
+use crate::ui::{Control, Field, FormSized as _, Role, Sentence, Typed as _};
 
 const WIDTH: f32 = 440.;
 
@@ -114,7 +114,7 @@ impl Render for DeleteForm {
                     .text("Type ")
                     .queue(&self.name)
                     .text(" to confirm"),
-                Input::new(&self.typed),
+                Input::new(&self.typed).form_size(Control::Field),
             ))
     }
 }
@@ -200,11 +200,13 @@ fn footer(form: &Entity<DeleteForm>, main: &WeakEntity<MainWindow>, cx: &App) ->
         .justify_end()
         .child(
             Button::new("keep-queue")
+                .form_size(Control::Button)
                 .label("Keep queue")
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         )
         .child(
             Button::new("delete-queue")
+                .form_size(Control::BorderlessButton)
                 .danger()
                 .label("Delete queue")
                 .disabled(!confirmed)

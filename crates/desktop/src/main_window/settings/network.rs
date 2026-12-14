@@ -27,7 +27,7 @@ use crate::backend::{command, command_saying};
 use crate::library::Library;
 use crate::main_window::proxy_dialog::{self, Users};
 use crate::text;
-use crate::ui::{Role, Typed as _};
+use crate::ui::{Control, FormSized as _, Role, Typed as _};
 
 pub(super) fn page(pickers: Pickers<'_>, fold: &super::Fold) -> SettingPage {
     let library = pickers.library;
@@ -176,6 +176,7 @@ fn servers(library: &Entity<Library>, cx: &mut App) -> AnyElement {
                 .gap_2()
                 .child(
                     Button::new("new-proxy")
+                        .form_size(Control::BorderlessButton)
                         .small()
                         .primary()
                         .icon(IconName::Plus)
@@ -187,6 +188,7 @@ fn servers(library: &Entity<Library>, cx: &mut App) -> AnyElement {
                 )
                 .child(
                     Button::new("copy-system-proxy")
+                        .form_size(Control::Button)
                         .small()
                         .outline()
                         .label("Copy from system")
@@ -326,6 +328,7 @@ fn server_actions(library: &Entity<Library>, proxy: &ProxyServer) -> gpui_kit::D
                 "test-proxy".into(),
                 id.0.unsigned_abs(),
             ))
+            .form_size(Control::Button)
             .small()
             .outline()
             .label("Test")

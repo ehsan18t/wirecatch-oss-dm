@@ -9,7 +9,7 @@ use wirecatch_protocol::QueueId;
 use super::{Group, MainWindow, View};
 use crate::backend::try_opening_again;
 use crate::library::{Library, Loaded};
-use crate::ui::{Role, Sentence, Typed as _};
+use crate::ui::{Control, FormSized as _, Role, Sentence, Typed as _};
 
 /// The widest the note under an empty list grows.
 const NOTE_WIDTH: f32 = 440.;
@@ -67,6 +67,7 @@ impl MainWindow {
         }
         let mut actions = vec![
             Button::new("clear-search")
+                .form_size(Control::Button)
                 .label("Clear the search")
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.search
@@ -78,6 +79,7 @@ impl MainWindow {
         if self.view != View::All {
             actions.push(
                 Button::new("search-all")
+                    .form_size(Control::BorderlessButton)
                     .ghost()
                     .label("Search all downloads")
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -114,7 +116,7 @@ impl MainWindow {
                 .queue(&other)
                 .text(" or any other list."),
             actions: vec![
-                Button::new("add-to-queue")
+                Button::new("add-to-queue").form_size(Control::BorderlessButton)
                     .primary()
                     .icon(IconName::Plus)
                     .label(format!("Add to {name}"))
@@ -144,6 +146,7 @@ impl MainWindow {
             note: "Downloads appear here as soon as they match this view.".into(),
             actions: vec![
                 Button::new("show-all")
+                    .form_size(Control::Button)
                     .label("Show all downloads")
                     .on_click(cx.listener(|this, _, window, cx| this.show(View::All, window, cx)))
                     .into_any_element(),
@@ -160,6 +163,7 @@ fn could_not_open(reason: String, cx: &mut Context<'_, MainWindow>) -> Empty {
         note: reason.into(),
         actions: vec![
             Button::new("reload")
+                .form_size(Control::BorderlessButton)
                 .primary()
                 .label("Try again")
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -193,6 +197,7 @@ fn not_downloaded(cx: &mut Context<'_, MainWindow>) -> Empty {
         note: "Press Enter to download it, or keep typing to search.".into(),
         actions: vec![
             Button::new("download-typed-empty")
+                .form_size(Control::BorderlessButton)
                 .primary()
                 .label("Download")
                 .on_click(cx.listener(|this, _, window, cx| this.download_typed(window, cx)))
@@ -212,13 +217,13 @@ fn first_run(cx: &mut Context<'_, MainWindow>) -> Empty {
         )
         .into(),
         actions: vec![
-            Button::new("first-download")
+            Button::new("first-download").form_size(Control::BorderlessButton)
                 .primary()
                 .icon(IconName::Plus)
                 .label("New download")
                 .on_click(cx.listener(|this, _, window, cx| this.new_download(&[], window, cx)))
                 .into_any_element(),
-            Button::new("first-commands")
+            Button::new("first-commands").form_size(Control::BorderlessButton)
                 .ghost()
                 .label("Browse all commands")
                 .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx)))

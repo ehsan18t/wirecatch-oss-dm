@@ -22,7 +22,7 @@ use wirecatch_sites::video_sites::video_site_for;
 use crate::backend::Backend;
 use crate::library::Library;
 use crate::ui::picker::{Choice, SearchSelect, Single, list_search};
-use crate::ui::{Callout, Field, FolderRow, Sentence};
+use crate::ui::{Callout, Control, Field, FolderRow, FormSized as _, Sentence};
 use crate::{files, links, text};
 
 /// Said when the box holds no link to send.
@@ -119,6 +119,7 @@ pub fn open(
                     .justify_end()
                     .child(
                         Button::new("add-paused")
+                            .form_size(Control::Button)
                             .label(text::DOWNLOAD_LATER)
                             .disabled(busy)
                             .on_click(move |_, window, cx| {
@@ -127,6 +128,7 @@ pub fn open(
                     )
                     .child(
                         Button::new("add-now")
+                            .form_size(Control::BorderlessButton)
                             .primary()
                             .label(if count > 1 {
                                 format!("Download {count}")
@@ -522,8 +524,11 @@ impl Render for AddForm {
             )
             .when(urls.len() <= 1, |form| {
                 form.child(
-                    Field::new("File name", Input::new(&self.file_name))
-                        .note("Leave empty for the name the server gives."),
+                    Field::new(
+                        "File name",
+                        Input::new(&self.file_name).form_size(Control::Field),
+                    )
+                    .note("Leave empty for the name the server gives."),
                 )
             })
             .child(Field::new("Save to", folder_row))

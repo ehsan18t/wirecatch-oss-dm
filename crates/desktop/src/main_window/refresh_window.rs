@@ -3,12 +3,15 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, TITLE_BAR_HEIGHT, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Global, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, WeakEntity, Window,
-    WindowKind, WindowOptions, div, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Global,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window,
+    WindowKind, WindowOptions, div, px, rems, size,
 };
 use wirecatch_core::{LinkFrom, LinkWatch};
 use wirecatch_engine::CancellationToken;
@@ -19,10 +22,9 @@ use crate::backend::{Backend, said};
 use crate::library::Library;
 use crate::links;
 use crate::ui::small_title_bar::close_only_title_bar;
-use crate::ui::{PathText, Role, Typed as _};
+use crate::ui::{Control, FORM_HEIGHT, FormSized as _, PathText, Role, Typed as _};
 
 const WIDTH: f32 = 400.;
-const HEIGHT: f32 = 132.;
 const TITLE: &str = "Get a new link";
 
 enum Watch {
@@ -68,8 +70,14 @@ impl Drop for RefreshWindow {
     }
 }
 
+fn height(rem: Pixels) -> Pixels {
+    // The file name, two lines of guidance and the body's padding and gaps.
+    let content = rems(94. / 16.) + FORM_HEIGHT;
+    TITLE_BAR_HEIGHT + content.to_pixels(rem)
+}
+
 fn options(cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
+    let bounds = Bounds::centered(None, size(px(WIDTH), height(cx.theme().font_size)), cx);
     let mut options = crate::popup_window_options(bounds);
     if cfg!(windows) {
         options.kind = WindowKind::PopUp;
@@ -331,12 +339,13 @@ impl RefreshWindow {
     }
 
     fn controls(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let row = h_flex().mt_auto().gap_2();
+        let row = h_flex().flex_shrink_0().gap_2();
         if !self.pasting {
             return row
                 .justify_end()
                 .child(
                     Button::new("refresh-paste")
+                        .form_size(Control::BorderlessButton)
                         .small()
                         .ghost()
                         .label("Paste a link")
@@ -344,6 +353,7 @@ impl RefreshWindow {
                 )
                 .child(
                     Button::new("refresh-cancel")
+                        .form_size(Control::Button)
                         .small()
                         .label("Cancel")
                         .on_click(cx.listener(|form, _, window, _| form.close(window))),
@@ -353,10 +363,11 @@ impl RefreshWindow {
             div()
                 .flex_1()
                 .min_w_0()
-                .child(Input::new(&self.link).small()),
+                .child(Input::new(&self.link).form_size(Control::Field).small()),
         )
         .children(self.is_watching().then(|| {
             Button::new("refresh-back")
+                .form_size(Control::BorderlessButton)
                 .small()
                 .ghost()
                 .label("Back")
@@ -367,6 +378,7 @@ impl RefreshWindow {
         }))
         .child(
             Button::new("refresh-save")
+                .form_size(Control::BorderlessButton)
                 .small()
                 .primary()
                 .label("Use link")
@@ -411,10 +423,18 @@ impl Render for RefreshWindow {
                     .p_3()
                     .gap_2()
                     .child(
-                        h_flex()
-                            .gap_2()
-                            .when(!self.pasting, |row| row.child(Spinner::new().small()))
-                            .child(file),
+                        v_flex()
+                            .id("refresh-message")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .gap_2()
+                                    .when(!self.pasting, |row| row.child(Spinner::new().small()))
+                                    .child(file),
+                            ),
                     )
                     .child(self.controls(cx)),
             )

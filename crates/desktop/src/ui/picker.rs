@@ -9,6 +9,8 @@ use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, Window};
 
+use super::{Control, FormSized as _};
+
 /// About one page of regular rows in Kit's default 20 rem menu.
 const PLAIN_ROWS: usize = 10;
 
@@ -59,6 +61,7 @@ impl<I: SearchableListItem + 'static> Single<I> {
 
     pub fn field(&self, label: impl Into<SharedString>) -> Select<SearchableVec<I>> {
         Select::new(&self.state)
+            .form_size(Control::Field)
             .accessibility_label(label)
             .when_some(self.search, |field, search| {
                 field.search_placeholder(search).highlight_matches(true)
@@ -122,9 +125,11 @@ impl<I: SearchableListItem + 'static> Multi<I> {
     }
 
     pub fn field(&self) -> Combobox<SearchableVec<I>> {
-        Combobox::new(&self.state).when_some(self.search, |field, search| {
-            field.search_placeholder(search).highlight_matches(true)
-        })
+        Combobox::new(&self.state)
+            .form_size(Control::Field)
+            .when_some(self.search, |field, search| {
+                field.search_placeholder(search).highlight_matches(true)
+            })
     }
 
     pub fn on_change<V: 'static>(

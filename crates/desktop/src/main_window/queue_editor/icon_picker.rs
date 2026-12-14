@@ -6,8 +6,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, StyleSized as _, h_flex,
-    v_flex,
+    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -18,7 +17,7 @@ use gpui_kit::{
 
 use super::HEADER_SIZE;
 use crate::closing::may_have_closed;
-use crate::ui::{Role, Typed as _, icon, queue_tile, tokens};
+use crate::ui::{Control, FormSized as _, Role, Typed as _, icon, queue_tile, tokens};
 
 /// Popover panel width, fitting 8 icon cells plus scrollbar clearance.
 const PANEL_WIDTH: f32 = 340.;
@@ -141,7 +140,7 @@ impl Render for IconPicker {
         let trigger = Button::new("queue-icon-trigger")
             .outline()
             .with_size(HEADER_SIZE)
-            .size_with(HEADER_SIZE)
+            .form_size(Control::Square)
             .icon(Icon::new(chosen).with_size(tokens::ICON))
             .accessibility_label(trigger_label.clone())
             .tooltip(trigger_label);

@@ -27,7 +27,7 @@ use crate::library::Library;
 use crate::{files, text};
 use icon_picker::{IconPicked, IconPicker};
 
-/// The queue name is the page title. Large buttons alone are shorter than a large input.
+/// The queue name and icon are the page title, even at the shared form height.
 const HEADER_SIZE: Size = Size::Large;
 /// What a speed limit switched on starts at when the app has none.
 const FIRST_SPEED_LIMIT: u64 = 2 * Unit::Mb.bytes();

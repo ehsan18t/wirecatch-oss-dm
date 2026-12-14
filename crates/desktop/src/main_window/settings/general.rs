@@ -20,7 +20,7 @@ use super::{Pickers, change, choice, current, field_row, switch};
 use crate::app_update::Stage;
 use crate::backend::{Backend, said};
 use crate::library::Library;
-use crate::ui::{Callout, Role, Typed as _, tokens};
+use crate::ui::{Callout, Control, FormSized as _, Role, Typed as _, tokens};
 use crate::{text, theme};
 
 const UP_TO_DATE: &str = "The site list is up to date.";
@@ -236,6 +236,7 @@ fn suffix_list_state(library: &Entity<Library>, cx: &App) -> AnyElement {
                 )
                 .child(
                     Button::new("check-suffix-list")
+                        .form_size(Control::Button)
                         .small()
                         .outline()
                         .label("Check now")
@@ -290,6 +291,7 @@ fn backup(library: &Entity<Library>) -> SettingGroup {
         SettingField::render(move |_, _, _| {
             let library = library.clone();
             Button::new(label)
+                .form_size(Control::Button)
                 .small()
                 .outline()
                 .label(label)
@@ -318,6 +320,7 @@ fn troubleshooting() -> SettingGroup {
             "Log folder",
             SettingField::render(|_, _, _| {
                 Button::new("open-log-folder")
+                    .form_size(Control::Button)
                     .small()
                     .outline()
                     .label("Open")
@@ -337,6 +340,7 @@ pub(super) fn app_update_field(cx: &App) -> AnyElement {
     let stage = crate::app_update::entity(cx).read(cx).stage.clone();
     let check = |label: &'static str| {
         Button::new("check-app-update")
+            .form_size(Control::Button)
             .small()
             .outline()
             .label(label)
@@ -362,6 +366,7 @@ pub(super) fn app_update_field(cx: &App) -> AnyElement {
             .when(installs, |row| {
                 row.child(
                     Button::new("app-update-notes")
+                        .form_size(Control::BorderlessButton)
                         .small()
                         .ghost()
                         .label("What's new")
@@ -370,6 +375,7 @@ pub(super) fn app_update_field(cx: &App) -> AnyElement {
             })
             .child(
                 Button::new("install-app-update")
+                    .form_size(Control::BorderlessButton)
                     .small()
                     .primary()
                     .label(crate::app_update::install_label(&update))
@@ -382,6 +388,7 @@ pub(super) fn app_update_field(cx: &App) -> AnyElement {
             .child(update_downloading(&update.version, &progress, cx))
             .child(
                 Button::new("cancel-app-update")
+                    .form_size(Control::Button)
                     .small()
                     .outline()
                     .label("Cancel")
@@ -391,6 +398,7 @@ pub(super) fn app_update_field(cx: &App) -> AnyElement {
         Stage::Failed(message) => row.child(failure(message, cx)).child(check("Try again")),
         Stage::InstallFailed { update, message } => row.child(failure(message, cx)).child(
             Button::new("retry-app-update")
+                .form_size(Control::Button)
                 .small()
                 .outline()
                 .label("Try again")

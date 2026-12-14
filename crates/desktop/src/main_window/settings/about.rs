@@ -17,7 +17,7 @@ use wirecatch_protocol::app::{AddonId, AddonInfo, AddonState};
 use wirecatch_shell::host;
 
 use crate::library::Library;
-use crate::ui::{Role, Typed as _, mark};
+use crate::ui::{Control, FormSized as _, Role, Typed as _, mark};
 
 const MARK_HEIGHT: f32 = 36.;
 
@@ -170,6 +170,7 @@ fn notices_item(notices: PathBuf) -> SettingItem {
         SettingField::render(move |_, _, _| {
             let notices = notices.clone();
             Button::new("open-notices")
+                .form_size(Control::Button)
                 .small()
                 .outline()
                 .icon(IconName::ExternalLink)
@@ -212,6 +213,7 @@ fn value(text: impl Into<SharedString>, cx: &App) -> gpui_kit::Div {
 fn link(id: &'static str, label: &'static str, url: impl Into<String>) -> Button {
     let url = url.into();
     Button::new(id)
+        .form_size(Control::Button)
         .small()
         .outline()
         .icon(IconName::ExternalLink)

@@ -9,7 +9,7 @@ use gpui_kit::{
     Window, div,
 };
 
-use super::PathText;
+use super::{Control, FormSized as _, PathText};
 
 type Clicked = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -58,6 +58,7 @@ impl RenderOnce for FolderRow {
             .when(picked, |row| {
                 row.child(
                     Button::new("use-default")
+                        .form_size(Control::BorderlessButton)
                         .ghost()
                         .label("Use default")
                         .on_click(self.on_reset),
@@ -65,6 +66,7 @@ impl RenderOnce for FolderRow {
             })
             .child(
                 Button::new("change-folder")
+                    .form_size(Control::Button)
                     .outline()
                     .label("Change")
                     .on_click(self.on_change),

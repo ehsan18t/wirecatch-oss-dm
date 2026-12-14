@@ -5,6 +5,8 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{App, ElementId, Styled as _, Window};
 
+use super::{Control, FormSized as _};
+
 /// How strongly an option that cannot be pressed is drawn: the kit's own disabled toggle looks enabled.
 const DISABLED_TEXT: f32 = 0.6;
 
@@ -73,6 +75,7 @@ fn group(id: impl Into<ElementId>) -> ToggleGroup {
 fn option(index: usize, label: &'static str, pressed: bool, cx: &App) -> Toggle {
     let theme = cx.theme();
     Toggle::new(index)
+        .form_size(Control::Button)
         .label(label)
         .checked(pressed)
         .when(pressed, |option| {

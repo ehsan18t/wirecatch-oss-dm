@@ -15,6 +15,7 @@ use super::choices::{Options, picker};
 use super::{Pickers, Typing, change, current, list_field, switch};
 use crate::library::Library;
 use crate::ui::picker::Choice;
+use crate::ui::{Control, FormSized as _};
 
 pub(super) fn page(pickers: Pickers<'_>) -> SettingPage {
     let library = pickers.library;
@@ -210,6 +211,7 @@ fn min_size(library: &Entity<Library>) -> SettingField<f64> {
             }
         },
     )
+    .form_size(Control::Frame)
 }
 
 fn default_queue(pickers: Pickers<'_>) -> SettingItem {

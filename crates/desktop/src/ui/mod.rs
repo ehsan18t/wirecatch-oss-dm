@@ -4,6 +4,7 @@
 pub mod callout;
 pub mod chip;
 pub mod choice;
+mod control;
 pub mod dialog;
 pub mod disclosure;
 pub mod field;
@@ -27,6 +28,7 @@ pub mod tooltip;
 
 pub use callout::Callout;
 pub use chip::Chip;
+pub use control::{Control, FORM_HEIGHT, FormSized};
 pub use disclosure::Disclosure;
 pub use field::Field;
 pub use file_tile::FileTile;

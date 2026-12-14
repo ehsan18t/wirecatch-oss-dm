@@ -9,8 +9,8 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Window, div, px,
+    AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Styled as _, Window, div, px,
 };
 use wirecatch_protocol::QueueId;
 use wirecatch_protocol::app::{DownloadStatus, DownloadSummary, Queue};
@@ -19,7 +19,7 @@ use wirecatch_protocol::rules::QueueReason;
 use super::TINT;
 use crate::backend::Backend;
 use crate::library::Library;
-use crate::ui::{PathText, Role, Typed as _, icon, tokens};
+use crate::ui::{Control, FormSized as _, PathText, Role, Typed as _, icon, tokens};
 use crate::{files, text};
 
 type ChooseQueue = Rc<dyn Fn(Option<QueueId>, &mut App)>;
@@ -72,6 +72,7 @@ pub(super) fn queue_badge_picker(
         .collect();
     let accent = cx.theme().primary;
     let opener = Button::new(id)
+        .form_size(Control::BorderlessButton)
         .ghost()
         .icon(Icon::new(button_icon))
         .label(shown)
@@ -113,7 +114,11 @@ pub(super) fn queue_badge_picker(
             menu
         });
     // The menu's own wrapper keeps the button's full width, which would run a long name under Cancel.
-    div().min_w_0().child(opener).into_any_element()
+    div()
+        .debug_selector(|| id.into())
+        .min_w_0()
+        .child(opener)
+        .into_any_element()
 }
 
 fn automatic_item(lead: &str, value: Option<&str>) -> PopupMenuItem {
@@ -215,6 +220,7 @@ impl ProposedFolder {
             cx.notify();
         });
         let picker = Button::new(id)
+            .form_size(Control::Button)
             .outline()
             .w_full()
             .accessibility_label(format!("Change folder: {shown}"))

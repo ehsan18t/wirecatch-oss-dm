@@ -24,7 +24,7 @@ use wirecatch_shell::teller::Tell;
 use crate::backend::act;
 use crate::main_window::fixes::run_from_download_window;
 use crate::ui::small_title_bar::small_title_bar;
-use crate::ui::{Role, Typed as _};
+use crate::ui::{Control, FormSized as _, Role, Typed as _};
 use crate::{files, text};
 
 const WIDTH: f32 = 380.;
@@ -234,6 +234,7 @@ fn foot(cx: &App) -> AnyElement {
             )
             .child(
                 Button::new("undo-notifications")
+                    .form_size(Control::BorderlessButton)
                     .ghost()
                     .label("Undo")
                     .on_click(|_, window, cx| set_notify(NotifyOnFinish::Window, window, cx)),
@@ -244,6 +245,7 @@ fn foot(cx: &App) -> AnyElement {
             .justify_end()
             .child(
                 Button::new("use-notifications")
+                    .form_size(Control::BorderlessButton)
                     .ghost()
                     .label("Use notifications instead")
                     .on_click(|_, window, cx| set_notify(NotifyOnFinish::Notification, window, cx)),
@@ -305,10 +307,12 @@ fn row_buttons(row: &DownloadSummary, alone: bool) -> Vec<Button> {
     match row.status {
         DownloadStatus::Completed => vec![
             Button::new(named("finished-folder"))
+                .form_size(Control::BorderlessButton)
                 .ghost()
                 .label("Show in folder")
                 .on_click(move |_, window, cx| files::show_in_folder(id, window, cx)),
             Button::new(named("finished-open"))
+                .form_size(Control::BorderlessButton)
                 .with_variant(if alone {
                     ButtonVariant::Primary
                 } else {
@@ -330,9 +334,9 @@ fn row_buttons(row: &DownloadSummary, alone: bool) -> Vec<Button> {
                     };
                     let shown = Button::new(named(name));
                     if Some(fix) == main {
-                        shown
+                        shown.form_size(Control::Button)
                     } else {
-                        shown.ghost()
+                        shown.ghost().form_size(Control::BorderlessButton)
                     }
                     .label(text::fix_label(fix))
                     .on_click(move |_, window, cx| {
