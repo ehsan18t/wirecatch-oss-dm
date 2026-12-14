@@ -143,6 +143,16 @@ async fn beat(heartbeat: &Path) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The test owns the exclusive handle. Even an early return or panic releases
+/// all waiting processes; a tool that starts after release goes straight on.
+fn wait_for_release(path: &Path) -> io::Result<()> {
+    match std::fs::File::open(path) {
+        Ok(file) => file.lock_shared(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// Waits the number of milliseconds written in `file`, if there is one.
 async fn wait(file: &Path) {
     if let Some(ms) = std::fs::read_to_string(file)
@@ -219,6 +229,7 @@ async fn ytdlp(dir: &Path, args: &[String]) -> io::Result<ExitCode> {
                 eprintln!("ERROR: fake yt-dlp cannot start its child ({e})");
             }
         }
+        wait_for_release(&dir.join("hold-page"))?;
         wait(&dir.join("delay-ms")).await;
         let unsigned = cookies
             .is_none()
@@ -285,13 +296,16 @@ async fn ffmpeg(dir: &Path, args: &[String]) -> io::Result<ExitCode> {
             }
         }
     }
+    let converting = args.iter().any(|a| a == "-map_chapters");
     if args.iter().any(|a| a == "-progress") {
         // Half of a two-second media done, as ffmpeg reports it.
         say("out_time_us=1000000")?;
         say("progress=continue")?;
+        if converting {
+            wait_for_release(&dir.join("hold-conversion"))?;
+        }
     }
     wait(&dir.join("ffmpeg-delay-ms")).await;
-    let converting = args.iter().any(|a| a == "-map_chapters");
     if converting && let Ok(reason) = std::fs::read_to_string(dir.join("ffmpeg-fail.txt")) {
         eprintln!("{}", reason.trim());
         return Ok(ExitCode::from(1));

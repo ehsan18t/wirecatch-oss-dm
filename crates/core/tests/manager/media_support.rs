@@ -424,6 +424,14 @@ pub fn args(call: &serde_json::Value) -> TestResult<Vec<String>> {
         .collect()
 }
 
+/// Hold the fake subprocess until the test drops the file. Only the child
+/// waits on the lock, never a manager or test runtime thread.
+pub fn hold_tool(h: &Harness, name: &str) -> TestResult<std::fs::File> {
+    let file = std::fs::File::create_new(tool_dir(h)?.join(name))?;
+    file.try_lock()?;
+    Ok(file)
+}
+
 /// Leaves an instruction for the fake tools.
 pub fn tell_tool(h: &Harness, file: &str, text: &str) -> TestResult {
     std::fs::write(tool_dir(h)?.join(file), text)?;
