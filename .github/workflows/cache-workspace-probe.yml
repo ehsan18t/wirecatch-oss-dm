@@ -1,0 +1,270 @@
+# Temporary, draft-only A/B. Production CI is independent, including all its ordinary checks.
+name: Workspace cache probe
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # Line numbers in backtraces without full debug info, which is most of what linking costs on Windows.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # The oldest Node that "engines" in package.json allows, which every job runs.
+  NODE_VERSION: '22'
+  # The Node developers run, which the JavaScript job also runs on one system: runtimes differ in what their URL parser accepts (D68).
+  NODE_NEWEST: '24'
+  # The first part of every Rust cache key. Raise it when a build setting changes what the caches hold so much that restoring an older one costs more than it saves.
+  CACHE_PREFIX: v1-rust
+  # Free disk below which a Rust job warns: the dependency tree grows, and a link that runs out of disk fails with a bus error rather than a clear message.
+  DISK_WARNING_GIB: '4'
+
+jobs:
+  rust:
+    if: >-
+      github.repository == 'ehsan18t/wirecatch-oss-dm' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.draft && github.head_ref == 'experiment/cache-workspace-f4f939ec'
+    name: Workspace cache probe (${{ matrix.os }})
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        part: [test]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      # The system packages the desktop crate links against (scripts/ci/linux-packages.txt): from the cache when this runner image installed them before, otherwise from the fastest Ubuntu mirror, with a deadline on every mirror (D55).
+      - name: Read the runner image
+        id: image
+        if: runner.os == 'Linux'
+        run: echo "id=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+
+      - name: Restore system packages
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt-packages
+          key: apt-${{ steps.image.outputs.id }}-${{ hashFiles('scripts/ci/linux-packages.*') }}
+
+      - name: Install system packages
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: bash scripts/ci/linux-packages.sh scripts/ci/linux-packages.txt ~/apt-packages
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      # Installs the release named in rust-toolchain.toml, with rustfmt and clippy.
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Prepare Rust backports
+        run: node scripts/prepare-rust-backports.mjs
+
+      # Keep the job id and key identical to CI, but never save to the dependency cache.
+      - id: baseline
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: ${{ env.CACHE_PREFIX }}
+          key: ${{ matrix.part }}
+          cache-on-failure: false
+          cache-bin: false
+          save-if: 'false'
+
+      - name: Require an exact dependency hit and identify this source tree
+        id: source
+        shell: bash
+        env:
+          BASELINE_HIT: ${{ steps.baseline.outputs.cache-hit }}
+          PREFIX: wc-workspace-v1-${{ github.event.number }}-${{ runner.os }}-${{ runner.arch }}
+        run: |
+          test "$BASELINE_HIT" = true
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "Measured tree: $tree"
+          echo "key=$PREFIX-$tree" >> "$GITHUB_OUTPUT"
+
+      - name: Restore only this draft's workspace delta
+        id: delta
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: workspace-delta.tar.zst
+          key: ${{ steps.source.outputs.key }}
+
+      - name: Demand a matched rerun, never a second seed
+        if: steps.delta.outputs.cache-hit != 'true' && (steps.delta.outputs.cache-matched-key != '' || github.event.action != 'opened' || github.run_attempt != 1)
+        run: exit 1
+
+      - name: Unpack the warm candidate before any builds
+        if: steps.delta.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          wc -c workspace-delta.tar.zst
+          time tar --zstd -xf workspace-delta.tar.zst
+
+      # The streams and media tests need a real ffmpeg, and the browser check tests a real Deno; they skip without one, so Linux CI is where they are proven. Each is the build the media add-on installs, from the add-on's pinned address and checked against its pinned SHA-256 (`crates/addons/src/manifest.rs`, printed by the media_tool_release example), and the cache keeps it until that file changes.
+      - name: Restore ffmpeg
+        id: ffmpeg
+        if: runner.os == 'Linux' && matrix.part == 'test'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ffmpeg
+          key: ffmpeg-${{ runner.os }}-${{ hashFiles('crates/addons/src/manifest.rs') }}
+
+      - name: Download ffmpeg
+        if: runner.os == 'Linux' && matrix.part == 'test' && steps.ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          release=$(cargo run --quiet --locked -p wirecatch-core --example media_tool_release -- ffmpeg)
+          read -r url sha256 program <<< "$release"
+          curl --fail --location --retry 3 --silent --show-error --output "$RUNNER_TEMP/ffmpeg.tar.xz" "$url"
+          echo "$sha256  $RUNNER_TEMP/ffmpeg.tar.xz" | sha256sum --check --strict
+          mkdir -p ~/ffmpeg
+          tar -xJf "$RUNNER_TEMP/ffmpeg.tar.xz" -C ~/ffmpeg
+          echo "$program" > ~/ffmpeg/program
+
+      - name: Use ffmpeg
+        if: runner.os == 'Linux' && matrix.part == 'test'
+        run: |
+          ffmpeg="$HOME/ffmpeg/$(cat ~/ffmpeg/program)"
+          "$ffmpeg" -hide_banner -version | head -n 1
+          echo "WIRECATCH_TEST_FFMPEG=$ffmpeg" >> "$GITHUB_ENV"
+          echo "WIRECATCH_REQUIRE_FFMPEG=1" >> "$GITHUB_ENV"
+
+      - name: Restore Deno
+        id: deno
+        if: runner.os == 'Linux' && matrix.part == 'test'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/deno
+          key: deno-${{ runner.os }}-${{ hashFiles('crates/addons/src/manifest.rs') }}
+
+      - name: Download Deno
+        if: runner.os == 'Linux' && matrix.part == 'test' && steps.deno.outputs.cache-hit != 'true'
+        run: |
+          release=$(cargo run --quiet --locked -p wirecatch-core --example media_tool_release -- deno)
+          read -r url sha256 program <<< "$release"
+          curl --fail --location --retry 3 --silent --show-error --output "$RUNNER_TEMP/deno.zip" "$url"
+          echo "$sha256  $RUNNER_TEMP/deno.zip" | sha256sum --check --strict
+          mkdir -p ~/deno
+          unzip -q "$RUNNER_TEMP/deno.zip" -d ~/deno
+          echo "$program" > ~/deno/program
+
+      - name: Use Deno
+        if: runner.os == 'Linux' && matrix.part == 'test'
+        run: |
+          deno="$HOME/deno/$(cat ~/deno/program)"
+          "$deno" --version | head -n 1
+          echo "WIRECATCH_TEST_DENO=$deno" >> "$GITHUB_ENV"
+          echo "WIRECATCH_REQUIRE_DENO=1" >> "$GITHUB_ENV"
+
+      - name: Install pinned yt-dlp
+        if: matrix.part == 'test'
+        shell: pwsh
+        run: |
+          $release = cargo run --quiet --locked -p wirecatch-core --example media_tool_release -- ytdlp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $url, $sha256, $program = $release -split ' ', 3
+          $binary = Join-Path $env:RUNNER_TEMP $program
+          Invoke-WebRequest -Uri $url -OutFile $binary
+          if ((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash -ne $sha256) {
+            throw 'The downloaded yt-dlp does not match the add-on manifest.'
+          }
+          if ($IsLinux) { chmod +x -- $binary }
+          & $binary --ignore-config --no-plugin-dirs --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "WIRECATCH_TEST_YTDLP=$binary" >> $env:GITHUB_ENV
+          "WIRECATCH_REQUIRE_YTDLP=1" >> $env:GITHUB_ENV
+
+      # Every test binary runs even after one fails, so one failure cannot hide what the others would show. Only a test that hangs ends the run, by name, well inside the job's limit (D174).
+      # Windows leaves out `clippy-linux`, a partial Linux lint for machines without Linux: the Ubuntu job lints Linux in full.
+      - name: Gate (Rust ${{ matrix.part }})
+        run: node scripts/gate.mjs rust-${{ matrix.part }} --no-fail-fast ${{ runner.os == 'Windows' && matrix.part == 'lint' && '--skip=clippy-linux' || '' }}
+
+      # Reproduce the member-only delta of pinned rust-cache's cache-workspace-crates.
+      # It keeps package names and library-like targets, not examples or excluded backports.
+      - name: Measure the cold seed after the complete gate
+        id: seed
+        if: steps.delta.outputs.cache-hit != 'true' && github.event.action == 'opened' && github.run_attempt == 1
+        shell: bash
+        run: |
+          node <<'NODE' > workspace-files.txt
+          const { execFileSync } = require('node:child_process');
+          const { readdirSync } = require('node:fs');
+          const args = ['metadata', '--locked', '--format-version', '1', '--all-features', '--no-deps'];
+          const { packages } = JSON.parse(execFileSync('cargo', args, { maxBuffer: 16 * 1024 * 1024 }));
+          const libs = new Set(['lib', 'cdylib', 'dylib', 'rlib', 'staticlib', 'proc-macro']);
+          const members = new Set();
+          const deps = new Set();
+          for (const pkg of packages) {
+            members.add(pkg.name);
+            const names = pkg.targets.filter(t => t.kind.some(k => libs.has(k))).map(t => t.name);
+            for (const name of names) members.add(name.replaceAll('-', '_'));
+            for (const name of [pkg.name, ...names]) {
+              const stem = name.replaceAll('-', '_');
+              deps.add(stem);
+              deps.add('lib' + stem);
+            }
+          }
+          for (const dir of ['deps', 'build', '.fingerprint']) {
+            const keep = dir === 'deps' ? deps : members;
+            const root = 'target/debug/' + dir;
+            for (const name of readdirSync(root)) {
+              if (keep.has(name) || keep.has(name.replace(/-[^-]+$/, ''))) console.log(root + '/' + name);
+            }
+          }
+          NODE
+          test -s workspace-files.txt
+          wc -l workspace-files.txt
+          time tar --posix --zstd -cf workspace-delta.tar.zst -T workspace-files.txt
+          bytes=$(wc -c < workspace-delta.tar.zst)
+          echo "Workspace delta: $bytes bytes"
+          # Leave 2 MiB for the action's outer archive. Report only if over budget.
+          if (( bytes <= 248 * 1024 * 1024 )); then
+            echo 'bounded=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::No upload: workspace delta exceeds the 248 MiB payload budget.'
+            if grep -E '/(lib)?wirecatch[-_](core|engine)(-|$)' workspace-files.txt > focused.txt; then
+              echo 'Core and engine only, compressed bytes (measurement only):'
+              tar --posix --zstd -cf - -T focused.txt | wc -c
+            fi
+          fi
+
+      - name: Save the bounded seed only in this draft's namespace
+        if: steps.seed.outputs.bounded == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: workspace-delta.tar.zst
+          key: ${{ steps.source.outputs.key }}
+
+      - name: Check that the seed exists
+        if: steps.seed.outputs.bounded == 'true'
+        id: saved
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          lookup-only: true
+          path: workspace-delta.tar.zst
+          key: ${{ steps.source.outputs.key }}
+
+      - name: Require confirmation of the exact seed
+        if: steps.seed.outputs.bounded == 'true' && steps.saved.outputs.cache-hit != 'true'
+        run: exit 1
+
+      - name: Disk margin
+        if: always()
+        shell: bash
+        run: |
+          df -h .
+          free_gib=$(df -k . | awk 'NR == 2 { print int($4 / 1048576) }')
+          if [ "$free_gib" -lt "$DISK_WARNING_GIB" ]; then
+            echo "::warning::Only ${free_gib} GiB of disk left after the Rust checks (warning below ${DISK_WARNING_GIB} GiB). Free more of the runner or shrink the build before it runs out."
+          fi
