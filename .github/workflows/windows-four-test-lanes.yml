@@ -1,0 +1,118 @@
+# Temporary three-way benchmark for this draft only. Regular CI is the unmodified control.
+name: Windows retry comparisons
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-windows-four-lanes-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  NODE_VERSION: '22'
+  NODE_NEWEST: '24'
+  CACHE_PREFIX: v1-rust
+  DISK_WARNING_GIB: '4'
+
+jobs:
+  rust:
+    name: Windows four bounded lanes (${{ matrix.waits }} waits)
+    strategy:
+      fail-fast: false
+      matrix:
+        waits: [full, short]
+    if: >-
+      github.repository == 'ehsan18t/wirecatch-oss-dm' &&
+      github.run_attempt == '1' &&
+      github.event.pull_request.draft &&
+      github.event.pull_request.number == 722 &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'test/verify-full-cli-retry-budget' &&
+      github.base_ref == 'main'
+    timeout-minutes: 20
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      # Installs the release named in rust-toolchain.toml, with rustfmt and clippy.
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Prepare Rust backports
+        run: node scripts/prepare-rust-backports.mjs
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: ${{ env.CACHE_PREFIX }}
+          key: test
+          cache-on-failure: true
+          cache-bin: false
+          save-if: 'false'
+
+      - name: Install pinned yt-dlp
+        shell: pwsh
+        run: |
+          $release = cargo run --quiet --locked -p wirecatch-core --example media_tool_release -- ytdlp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $url, $sha256, $program = $release -split ' ', 3
+          $binary = Join-Path $env:RUNNER_TEMP $program
+          Invoke-WebRequest -Uri $url -OutFile $binary
+          if ((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash -ne $sha256) {
+            throw 'The downloaded yt-dlp does not match the add-on manifest.'
+          }
+          if ($IsLinux) { chmod +x -- $binary }
+          & $binary --ignore-config --no-plugin-dirs --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "WIRECATCH_TEST_YTDLP=$binary" >> $env:GITHUB_ENV
+          "WIRECATCH_REQUIRE_YTDLP=1" >> $env:GITHUB_ENV
+
+      # Only this disposable checkout builds a second CLI. It gets no build cache of its own.
+      - name: Prepare an additional CLI with shorter retry pauses for four fault cases
+        if: matrix.waits == 'short'
+        run: node .github/retry-probe.mjs
+
+      - name: Gate (Rust test)
+        run: node scripts/gate.mjs rust-test --no-fail-fast --windows-test-lanes
+
+      - name: Verify the two CLI executables in the short-wait trial
+        if: matrix.waits == 'short'
+        shell: pwsh
+        run: |
+          $stock = Get-Item -LiteralPath 'target/debug/wirecatch.exe' -ErrorAction Stop
+          $probe = Get-Item -LiteralPath 'target/debug/wirecatch-retry-probe.exe' -ErrorAction Stop
+          $stockHash = (Get-FileHash -LiteralPath $stock.FullName -Algorithm SHA256).Hash
+          $probeHash = (Get-FileHash -LiteralPath $probe.FullName -Algorithm SHA256).Hash
+          Write-Host "Stock CLI: $($stock.Length) bytes, SHA256 $stockHash"
+          Write-Host "Retry probe: $($probe.Length) bytes, SHA256 $probeHash"
+          if ($stockHash -eq $probeHash) { throw 'Expected two distinct CLI executables.' }
+
+      - name: Disk margin
+        if: always()
+        shell: bash
+        run: |
+          df -h .
+          free_gib=$(df -k . | awk 'NR == 2 { print int($4 / 1048576) }')
+          if [ "$free_gib" -lt "$DISK_WARNING_GIB" ]; then
+            echo "::warning::Only ${free_gib} GiB of disk left after the Rust checks (warning below ${DISK_WARNING_GIB} GiB). Free more of the runner or shrink the build before it runs out."
+          fi
+
+      - name: Record VM topology after all timed work
+        if: always()
+        shell: pwsh
+        run: |
+          node -e "const os = require('node:os'); console.log('Node logical CPUs:', os.cpus().length, 'available parallelism:', os.availableParallelism())"
+          $cpu = @(Get-CimInstance -ClassName Win32_Processor -Property NumberOfCores,NumberOfLogicalProcessors)
+          $cores = ($cpu | Measure-Object -Property NumberOfCores -Sum).Sum
+          $logical = ($cpu | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
+          Write-Host "Guest-visible processors: sockets=$($cpu.Count) cores=$cores logical=$logical available=$([Environment]::ProcessorCount)"
