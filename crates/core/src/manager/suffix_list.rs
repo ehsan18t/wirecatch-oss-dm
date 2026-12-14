@@ -218,6 +218,13 @@ impl Manager {
     ) -> std::result::Result<Option<Arc<SuffixList>>, NotTaken> {
         let proxy = self.lock().app_proxy();
         let options = crate::headers::download_options(SUFFIX_NETWORK, proxy);
+        // A test can shorten the pauses without skipping any connection attempts.
+        #[cfg(test)]
+        let options = {
+            let mut options = options;
+            options.retry_backoff = self.inner.retry_backoff;
+            options
+        };
         let cancel = self.inner.stopped.child_token();
         let fetched = tokio::time::timeout(FETCH_TIMEOUT, async {
             let fetcher =
@@ -581,7 +588,9 @@ mod tests {
         let source = Url::parse(&format!("http://{}/list", free.local_addr().unwrap())).unwrap();
         drop(free);
         let folders = KnownFolders::under_home(dir.path().join("home"));
+        let pause = Duration::from_millis(1);
         let config = ManagerConfig::for_tests(dir.path().join("data"), folders)
+            .with_retry_backoff(wirecatch_engine::Backoff::new(pause, pause))
             .with_suffix_list_source(source);
         let manager = Manager::open(config).await.unwrap();
 
