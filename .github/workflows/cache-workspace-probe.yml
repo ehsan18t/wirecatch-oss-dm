@@ -326,7 +326,9 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          node scripts/gate.mjs rust-test --no-fail-fast 2>&1 | node "$RUNNER_TEMP/wc-trace.cjs"
+          {
+            node scripts/gate.mjs rust-test --no-fail-fast
+          } 2>&1 | node "$RUNNER_TEMP/wc-trace.cjs"
 
       - name: Disk margin
         if: always()
