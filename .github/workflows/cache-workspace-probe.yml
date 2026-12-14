@@ -4,7 +4,7 @@ name: Workspace cache probe
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize]
+    types: [synchronize]
 
 permissions:
   contents: read
@@ -102,7 +102,7 @@ jobs:
           key: ${{ steps.source.outputs.key }}
 
       - name: Demand a matched rerun, never a second seed
-        if: steps.delta.outputs.cache-hit != 'true' && (steps.delta.outputs.cache-matched-key != '' || github.event.action != 'opened' || github.run_attempt != 1)
+        if: steps.delta.outputs.cache-hit != 'true' && (steps.delta.outputs.cache-matched-key != '' || github.event.before != '4575b10f0f19fe2406209ab0002e8b8706d6c78d' || github.run_attempt != 1)
         run: exit 1
 
       - name: Unpack the warm candidate before any builds
@@ -191,15 +191,15 @@ jobs:
         run: node scripts/gate.mjs rust-${{ matrix.part }} --no-fail-fast ${{ runner.os == 'Windows' && matrix.part == 'lint' && '--skip=clippy-linux' || '' }}
 
       # Reproduce the member-only delta of pinned rust-cache's cache-workspace-crates.
-      # It keeps package names and library-like targets, not examples or excluded backports.
+      # V2 keeps complete build-unit directories, including test executables, not excluded backports.
       - name: Measure the cold seed after the complete gate
         id: seed
-        if: steps.delta.outputs.cache-hit != 'true' && github.event.action == 'opened' && github.run_attempt == 1
+        if: steps.delta.outputs.cache-hit != 'true' && github.event.before == '4575b10f0f19fe2406209ab0002e8b8706d6c78d' && github.run_attempt == 1
         shell: bash
         run: |
           node <<'NODE' > workspace-files.txt
           const { execFileSync } = require('node:child_process');
-          const { readdirSync } = require('node:fs');
+          const { existsSync, readdirSync, writeFileSync } = require('node:fs');
           const args = ['metadata', '--locked', '--format-version', '1', '--all-features', '--no-deps'];
           const { packages } = JSON.parse(execFileSync('cargo', args, { maxBuffer: 16 * 1024 * 1024 }));
           const libs = new Set(['lib', 'cdylib', 'dylib', 'rlib', 'staticlib', 'proc-macro']);
@@ -215,13 +215,30 @@ jobs:
               deps.add('lib' + stem);
             }
           }
-          for (const dir of ['deps', 'build', '.fingerprint']) {
+          const built = new Set();
+          const libraries = [];
+          for (const dir of ['build', 'deps', '.fingerprint']) {
             const keep = dir === 'deps' ? deps : members;
             const root = 'target/debug/' + dir;
+            // Cargo 1.100 nests the fingerprint and output in each build unit.
+            if (dir !== 'build' && !existsSync(root)) continue;
             for (const name of readdirSync(root)) {
-              if (keep.has(name) || keep.has(name.replace(/-[^-]+$/, ''))) console.log(root + '/' + name);
+              if (!keep.has(name) && !keep.has(name.replace(/-[^-]+$/, ''))) continue;
+              const path = root + '/' + name;
+              console.log(path);
+              if (dir !== 'build' || !members.has(name)) continue;
+              built.add(name);
+              for (const unit of readdirSync(path)) {
+                const base = path + '/' + unit;
+                const out = base + '/out';
+                if (existsSync(out) && readdirSync(out).some(file => file.endsWith('.rlib'))) libraries.push(base);
+              }
             }
           }
+          const missing = packages.filter(pkg => !built.has(pkg.name)).map(pkg => pkg.name);
+          console.error('Workspace members:', packages.length, 'not in V2 build:', missing, 'library units:', libraries.length);
+          if (packages.length !== 26 || missing.length) throw new Error('Incomplete workspace delta');
+          writeFileSync('libraries.txt', libraries.join('\n'));
           NODE
           test -s workspace-files.txt
           wc -l workspace-files.txt
@@ -233,6 +250,10 @@ jobs:
             echo 'bounded=true' >> "$GITHUB_OUTPUT"
           else
             echo '::notice::No upload: workspace delta exceeds the 248 MiB payload budget.'
+            if test -s libraries.txt; then
+              echo 'Workspace library units only, compressed bytes (measurement only):'
+              tar --posix --zstd -cf - -T libraries.txt | wc -c
+            fi
             if grep -E '/(lib)?wirecatch[-_](core|engine)(-|$)' workspace-files.txt > focused.txt; then
               echo 'Core and engine only, compressed bytes (measurement only):'
               tar --posix --zstd -cf - -T focused.txt | wc -c
