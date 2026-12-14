@@ -14,11 +14,12 @@ use wirecatch_protocol::extension::ExtensionSettingsPatch;
 use wirecatch_protocol::languages::LANGUAGES;
 use wirecatch_shell::host;
 
-use super::{Typing, change, choice, current, list_field, switch};
+use super::choices::{LANGUAGE_WIDTH, Options, named, picker, picker_width, state_key};
+use super::{Pickers, Typing, change, choice, current, list_field, switch};
 use crate::download_windows::media_output::subtitle_toggle;
 use crate::library::Library;
 use crate::text::{ASK_EACH_VIDEO, AUDIO_FORMATS, REMEMBER_CHOICES, VIDEO_FORMATS};
-use crate::ui::picker::SearchSelect;
+use crate::ui::picker::{Choice, SearchSelect};
 
 const QUALITIES: &[(VideoQuality, &str)] = &[
     (VideoQuality::Best, "Best available"),
@@ -39,13 +40,13 @@ const UNEMBEDDED: &[(UnembeddedSubtitles, &str)] = &[
     (UnembeddedSubtitles::Files, "Save them as separate files"),
     (UnembeddedSubtitles::Skip, "Leave them out"),
 ];
-const USUAL: &str = "usual";
 const NEEDS_ADDON: &str = "Install the media add-on above to use these settings.";
 const SUBTITLE_LANGUAGES_HELP: &str = "The creator's subtitles, or auto-generated ones if allowed. Languages a video doesn't have are skipped. With none chosen, the video's own language is used.";
 
-pub(super) fn page(library: &Entity<Library>, cx: &App) -> SettingPage {
+pub(super) fn page(pickers: Pickers<'_>, cx: &App) -> SettingPage {
+    let library = pickers.library;
     let ready = addon_ready(&library.read(cx).addons);
-    let video = needing_addon("Video", video(library, cx), ready);
+    let video = needing_addon("Video", video(pickers, cx), ready);
     SettingPage::new(super::Page::Media.title())
         .resettable(false)
         .groups([
@@ -57,8 +58,8 @@ pub(super) fn page(library: &Entity<Library>, cx: &App) -> SettingPage {
             } else {
                 video.description(NEEDS_ADDON)
             },
-            needing_addon("Video subtitles", video_subtitles(library, cx), ready),
-            needing_addon("Audio", audio(library, cx), ready),
+            needing_addon("Video subtitles", video_subtitles(pickers, cx), ready),
+            needing_addon("Audio", audio(pickers, cx), ready),
         ])
 }
 
@@ -101,55 +102,50 @@ fn audio_patch(patch: OutputDefaultsPatch) -> AppSettingsPatch {
 
 /// Every quality to offer, with the saved one when the list does not hold it: the quality window
 /// saves any height a video has.
-fn quality_options(saved: VideoQuality) -> Vec<(VideoQuality, SharedString)> {
-    let mut options: Vec<(VideoQuality, SharedString)> = QUALITIES
-        .iter()
-        .map(|&(quality, name)| (quality, name.into()))
-        .collect();
+fn quality_options(saved: VideoQuality) -> Vec<Choice<VideoQuality>> {
+    let mut options = named(QUALITIES);
     if let VideoQuality::Height(height) = saved
-        && !options.iter().any(|(quality, _)| *quality == saved)
+        && !options.iter().any(|choice| choice.value == saved)
     {
-        let taller = |quality: &VideoQuality| {
-            matches!(quality, VideoQuality::Best)
-                || matches!(quality, VideoQuality::Height(other) if *other > height)
-        };
         let place = options
             .iter()
-            .take_while(|(quality, _)| taller(quality))
+            .take_while(|choice| {
+                matches!(choice.value, VideoQuality::Best)
+                    || matches!(choice.value, VideoQuality::Height(other) if other > height)
+            })
             .count();
-        options.insert(place, (saved, format!("{height}p").into()));
+        options.insert(
+            place,
+            Choice {
+                value: saved,
+                title: format!("{height}p").into(),
+            },
+        );
     }
     options
 }
 
-fn quality_field(library: &Entity<Library>, cx: &App) -> SettingField<SharedString> {
-    let saved = current(library, cx, |s| s.media.quality, VideoQuality::Best);
-    let options = quality_options(saved);
-    let names = options
-        .iter()
-        .map(|(_, name)| (name.clone(), name.clone()))
-        .collect();
-    let library = library.clone();
-    let shown = options.clone();
-    SettingField::dropdown(
-        names,
-        move |cx| {
-            let saved = current(&library, cx, |s| s.media.quality, VideoQuality::Best);
-            shown
-                .iter()
-                .find(|(quality, _)| *quality == saved)
-                .map_or_else(SharedString::default, |(_, name)| name.clone())
+fn quality_field(pickers: Pickers<'_>) -> SettingItem {
+    picker(
+        "resolution",
+        "Resolution",
+        pickers,
+        None,
+        |library| {
+            let saved = library
+                .settings
+                .as_ref()
+                .map_or(VideoQuality::Best, |s| s.media.quality);
+            Options::new(quality_options(saved), Some(saved))
         },
-        move |name, cx| {
-            if let Some((quality, _)) = options.iter().find(|(_, shown)| *shown == name) {
-                change(
-                    media(MediaDefaultsPatch {
-                        quality: Some(*quality),
-                        ..MediaDefaultsPatch::default()
-                    }),
-                    cx,
-                );
-            }
+        |_, quality, cx| {
+            change(
+                media(MediaDefaultsPatch {
+                    quality: Some(quality),
+                    ..MediaDefaultsPatch::default()
+                }),
+                cx,
+            );
         },
     )
 }
@@ -176,7 +172,8 @@ pub(super) fn ask_each_video(library: &Entity<Library>, cx: &App) -> SettingItem
     .keywords(["ask", "quality window", "prompt", "video"])
 }
 
-fn video(library: &Entity<Library>, cx: &App) -> Vec<SettingItem> {
+fn video(pickers: Pickers<'_>, cx: &App) -> Vec<SettingItem> {
+    let library = pickers.library;
     let by_height = current(
         library,
         cx,
@@ -195,27 +192,26 @@ fn video(library: &Entity<Library>, cx: &App) -> Vec<SettingItem> {
         )
         .description("Saves your quality window picks as the settings below. Off, they apply to that video only.")
         .keywords(["remember", "save", "last", "quality window"]),
-        SettingItem::new("Resolution", quality_field(library, cx))
+        quality_field(pickers)
             .description(format!("Used when {} doesn't ask, and chosen first in the quality window. Audio-only downloads use the audio settings.", host::CHANNEL.name()))
             .keywords(["quality", "1080p", "4k", "720p", "best"]),
     ];
     if by_height {
-        items.push(fallback(library));
+        items.push(fallback(pickers));
     }
     items.extend([
-        SettingItem::new(
+        choice(
+            "video-format",
             "Save videos as",
-            choice(
-                library,
-                VIDEO_FORMATS,
-                |s| s.media.video.format,
-                |format| {
-                    video_patch(OutputDefaultsPatch {
-                        format: Some(format),
-                        ..OutputDefaultsPatch::default()
-                    })
-                },
-            ),
+            pickers,
+            VIDEO_FORMATS,
+            |s| s.media.video.format,
+            |format| {
+                video_patch(OutputDefaultsPatch {
+                    format: Some(format),
+                    ..OutputDefaultsPatch::default()
+                })
+            },
         )
         .description("Original keeps the site's format. Other formats convert only when needed.")
         .keywords(["format", "mp4", "mkv", "webm", "convert"]),
@@ -242,20 +238,19 @@ fn video(library: &Entity<Library>, cx: &App) -> Vec<SettingItem> {
 }
 
 /// What is picked when a video lacks the saved resolution.
-fn fallback(library: &Entity<Library>) -> SettingItem {
-    SettingItem::new(
+fn fallback(pickers: Pickers<'_>) -> SettingItem {
+    choice(
+        "resolution-fallback",
         "If a video doesn't offer that resolution",
-        choice(
-            library,
-            FALLBACKS,
-            |s| s.media.fallback,
-            |fallback| {
-                media(MediaDefaultsPatch {
-                    fallback: Some(fallback),
-                    ..MediaDefaultsPatch::default()
-                })
-            },
-        ),
+        pickers,
+        FALLBACKS,
+        |s| s.media.fallback,
+        |fallback| {
+            media(MediaDefaultsPatch {
+                fallback: Some(fallback),
+                ..MediaDefaultsPatch::default()
+            })
+        },
     )
     .description("Take the next lower or next higher resolution, or ask with the quality window.")
     .keywords(["fallback", "lower", "higher"])
@@ -328,14 +323,18 @@ fn subtitle_field(
 
 /// Which subtitle languages to take.
 fn languages_item(
-    library: &Entity<Library>,
+    pickers: Pickers<'_>,
     key: &'static str,
     read: fn(&AppSettings) -> Vec<String>,
     patch: fn(Vec<String>) -> AppSettingsPatch,
 ) -> SettingItem {
-    SettingItem::new("Subtitle languages", languages(library, key, read, patch))
-        .description(SUBTITLE_LANGUAGES_HELP)
-        .keywords(["subtitles", "captions", "languages"])
+    SettingItem::new(
+        "Subtitle languages",
+        languages(pickers.library, key, read, patch),
+    )
+    .layout(pickers.languages)
+    .description(SUBTITLE_LANGUAGES_HELP)
+    .keywords(["subtitles", "captions", "languages"])
 }
 
 fn auto_subtitles_item(
@@ -349,7 +348,8 @@ fn auto_subtitles_item(
 }
 
 /// How a video keeps its subtitles, then what only applies when it keeps them.
-fn video_subtitles(library: &Entity<Library>, cx: &App) -> Vec<SettingItem> {
+fn video_subtitles(pickers: Pickers<'_>, cx: &App) -> Vec<SettingItem> {
+    let library = pickers.library;
     let choice_now = current(
         library,
         cx,
@@ -380,7 +380,7 @@ fn video_subtitles(library: &Entity<Library>, cx: &App) -> Vec<SettingItem> {
     }
     items.extend([
         languages_item(
-            library,
+            pickers,
             "video-languages",
             |s| s.media.video.subtitle_languages.clone(),
             |languages| {
@@ -404,19 +404,18 @@ fn video_subtitles(library: &Entity<Library>, cx: &App) -> Vec<SettingItem> {
     // Asked only while subtitles go inside the video (D93).
     if choice_now == SubtitleChoice::Inside {
         items.push(
-            SettingItem::new(
+            choice(
+                "unembedded-subtitles",
                 "If the format can't hold subtitles",
-                choice(
-                    library,
-                    UNEMBEDDED,
-                    |s| s.media.video.unembedded_subtitles,
-                    |when| {
-                        video_patch(OutputDefaultsPatch {
-                            unembedded_subtitles: Some(when),
-                            ..OutputDefaultsPatch::default()
-                        })
-                    },
-                ),
+                pickers,
+                UNEMBEDDED,
+                |s| s.media.video.unembedded_subtitles,
+                |when| {
+                    video_patch(OutputDefaultsPatch {
+                        unembedded_subtitles: Some(when),
+                        ..OutputDefaultsPatch::default()
+                    })
+                },
             )
             .description("MP4, MKV and WebM hold subtitles. Original keeps the site's file as it is, which may not, and audio files hold none.")
             .keywords(["subtitles", "srt"]),
@@ -425,7 +424,8 @@ fn video_subtitles(library: &Entity<Library>, cx: &App) -> Vec<SettingItem> {
     items
 }
 
-fn audio(library: &Entity<Library>, cx: &App) -> Vec<SettingItem> {
+fn audio(pickers: Pickers<'_>, cx: &App) -> Vec<SettingItem> {
+    let library = pickers.library;
     let format = current(
         library,
         cx,
@@ -433,18 +433,18 @@ fn audio(library: &Entity<Library>, cx: &App) -> Vec<SettingItem> {
         OutputFormat::Original,
     );
     let mut items = vec![
-        SettingItem::new("Save audio as", audio_format(library))
+        audio_format(pickers)
             .description("Downloaded audio is converted to this format. MP3, M4A and FLAC files include the title, artist and cover art.")
             .keywords(["audio", "music", "mp3", "m4a", "opus", "flac", "wav"]),
     ];
     if !format.kbps_choices().is_empty() {
         items.push(
-            SettingItem::new("Audio quality", audio_quality(library, format))
+            audio_quality(pickers)
                 .description("Higher bit rates sound better and make larger files.")
                 .keywords(["bitrate", "kbps", "quality"]),
         );
     }
-    audio_subtitles(&mut items, library, cx);
+    audio_subtitles(&mut items, pickers, cx);
     items.push(
         SettingItem::new(
             "Add chapters",
@@ -466,7 +466,8 @@ fn audio(library: &Entity<Library>, cx: &App) -> Vec<SettingItem> {
 }
 
 /// How audio keeps its subtitles, then what only applies when it keeps them.
-fn audio_subtitles(items: &mut Vec<SettingItem>, library: &Entity<Library>, cx: &App) {
+fn audio_subtitles(items: &mut Vec<SettingItem>, pickers: Pickers<'_>, cx: &App) {
+    let library = pickers.library;
     let on = current(
         library,
         cx,
@@ -497,7 +498,7 @@ fn audio_subtitles(items: &mut Vec<SettingItem>, library: &Entity<Library>, cx: 
     if on {
         items.extend([
             languages_item(
-                library,
+                pickers,
                 "audio-languages",
                 |s| s.media.audio.subtitle_languages.clone(),
                 |languages| {
@@ -528,31 +529,21 @@ fn audio_subtitles_shown(settings: &AppSettings) -> SubtitleChoice {
 }
 
 /// The audio format; a new one keeps the bit rate nearest the one chosen, when it has a choice.
-fn audio_format(library: &Entity<Library>) -> SettingField<SharedString> {
-    let options = AUDIO_FORMATS
-        .iter()
-        .map(|&(_, name)| (SharedString::from(name), SharedString::from(name)))
-        .collect();
-    let (reading, picking) = (library.clone(), library.clone());
-    SettingField::dropdown(
-        options,
-        move |cx| {
-            let format = current(
-                &reading,
-                cx,
-                |s| s.media.audio.format,
-                OutputFormat::Original,
-            );
-            AUDIO_FORMATS
-                .iter()
-                .find(|(known, _)| *known == format)
-                .map_or_else(SharedString::default, |&(_, name)| name.into())
+fn audio_format(pickers: Pickers<'_>) -> SettingItem {
+    picker(
+        "audio-format",
+        "Save audio as",
+        pickers,
+        None,
+        |library| {
+            let saved = library
+                .settings
+                .as_ref()
+                .map_or(OutputFormat::Original, |s| s.media.audio.format);
+            Options::new(named(AUDIO_FORMATS), Some(saved))
         },
-        move |name, cx| {
-            let Some(&(format, _)) = AUDIO_FORMATS.iter().find(|(_, n)| *n == name.as_ref()) else {
-                return;
-            };
-            let kept = current(&picking, cx, |s| s.media.audio.audio_kbps, None);
+        |library, format, cx| {
+            let kept = current(library, cx, |s| s.media.audio.audio_kbps, None);
             change(
                 audio_patch(OutputDefaultsPatch {
                     format: Some(format),
@@ -565,27 +556,19 @@ fn audio_format(library: &Entity<Library>) -> SettingField<SharedString> {
     )
 }
 
-/// The bit rates `format` offers, after its usual one.
-fn audio_quality(library: &Entity<Library>, format: OutputFormat) -> SettingField<SharedString> {
-    let mut options = vec![(
-        SharedString::from(USUAL),
-        SharedString::from("Usual quality"),
-    )];
-    options.extend(format.kbps_choices().iter().map(|kbps| {
-        (
-            SharedString::from(kbps.to_string()),
-            SharedString::from(format!("{kbps} kbps")),
-        )
-    }));
-    let reading = library.clone();
-    SettingField::dropdown(
-        options,
-        move |cx| {
-            current(&reading, cx, |s| s.media.audio.audio_kbps, None)
-                .map_or_else(|| USUAL.into(), |kbps| kbps.to_string().into())
+/// The bit rates the selected format offers, after its usual one.
+fn audio_quality(pickers: Pickers<'_>) -> SettingItem {
+    picker(
+        "audio-quality",
+        "Audio quality",
+        pickers,
+        None,
+        |library| {
+            let audio = library.settings.as_ref().map(|s| &s.media.audio);
+            let format = audio.map_or(OutputFormat::Original, |a| a.format);
+            audio_rates(format, audio.and_then(|a| a.audio_kbps))
         },
-        |key, cx| {
-            let kbps = key.as_ref().parse::<u32>().ok();
+        |_, kbps, cx| {
             change(
                 audio_patch(OutputDefaultsPatch {
                     audio_kbps: Update::Set(kbps),
@@ -595,6 +578,25 @@ fn audio_quality(library: &Entity<Library>, format: OutputFormat) -> SettingFiel
             );
         },
     )
+}
+
+fn audio_rates(format: OutputFormat, saved: Option<u32>) -> Options<Option<u32>> {
+    let mut items = vec![Choice {
+        title: "Usual quality".into(),
+        value: None,
+    }];
+    items.extend(format.kbps_choices().iter().map(|kbps| Choice {
+        title: format!("{kbps} kbps").into(),
+        value: Some(*kbps),
+    }));
+    let mut rates = Options::new(items, Some(saved));
+    // Imported settings can hold a rate that this format does not offer.
+    if let Some(rate) = saved
+        && !format.kbps_choices().contains(&rate)
+    {
+        rates.fallback = format!("{rate} kbps").into();
+    }
+    rates
 }
 
 /// The bit rate to keep when the audio format becomes `format`: the one nearest `kbps` when the
@@ -664,7 +666,7 @@ fn languages(
     let library = library.clone();
     SettingField::render(move |options, window, cx| {
         let saved = current(&library, cx, read, Vec::new());
-        let picker = window.use_keyed_state(key, cx, |window, cx| {
+        let picker = window.use_keyed_state(state_key(key, options), cx, |window, cx| {
             let picker = SearchSelect::multiple(
                 language_choices(&saved),
                 &saved,
@@ -696,9 +698,8 @@ fn languages(
             .field()
             .with_size(options.size())
             .disabled(options.is_disabled())
-            .w(px(280.))
             .placeholder("The video's language")
-            .into_any_element()
+            .w(picker_width(options, px(LANGUAGE_WIDTH)))
     })
 }
 
@@ -712,9 +713,9 @@ mod tests {
     fn a_saved_height_the_list_lacks_shows_as_itself_in_height_order() {
         let saved = VideoQuality::Height(1200);
         let options = quality_options(saved);
-        let place = options.iter().position(|(quality, _)| *quality == saved);
+        let place = options.iter().position(|choice| choice.value == saved);
         assert_eq!(place, Some(3));
-        assert_eq!(options[3].1.as_ref(), "1200p");
+        assert_eq!(options[3].title.as_ref(), "1200p");
         assert_eq!(options.len(), QUALITIES.len() + 1);
     }
 
@@ -747,6 +748,14 @@ mod tests {
     fn the_menus_offer_only_formats_that_save_their_kind() {
         assert!(VIDEO_FORMATS.iter().all(|(format, _)| format.saves_video()));
         assert!(AUDIO_FORMATS.iter().all(|(format, _)| format.saves_audio()));
+    }
+
+    #[test]
+    fn an_imported_bit_rate_is_shown_without_offering_it_as_a_preset() {
+        let rates = audio_rates(OutputFormat::Mp3, Some(200));
+        assert_eq!(rates.fallback.as_ref(), "200 kbps");
+        assert_eq!(rates.saved, Some(Some(200)));
+        assert!(!rates.items.iter().any(|row| row.value == Some(200)));
     }
 
     #[test]

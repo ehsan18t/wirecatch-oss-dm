@@ -4,20 +4,23 @@
 use gpui_kit::component::setting::{
     NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage,
 };
-use gpui_kit::{App, Axis, Entity, SharedString};
+use gpui_kit::{Axis, Entity};
 use wirecatch_engine::numeric::{approx_f64, f64_to_u64};
 use wirecatch_engine::units::MIB;
 use wirecatch_protocol::app::AppSettingsPatch;
 use wirecatch_protocol::extension::{ExtensionSettings, ExtensionSettingsPatch};
 use wirecatch_shell::host;
 
-use super::{Typing, change, current, list_field, switch};
+use super::choices::{Options, picker};
+use super::{Pickers, Typing, change, current, list_field, switch};
 use crate::library::Library;
+use crate::ui::picker::Choice;
 
-pub(super) fn page(library: &Entity<Library>, cx: &App) -> SettingPage {
+pub(super) fn page(pickers: Pickers<'_>) -> SettingPage {
+    let library = pickers.library;
     SettingPage::new(super::Page::Browser.title())
         .resettable(false)
-        .groups([capture(library), what_is_caught(library, cx)])
+        .groups([capture(library), what_is_caught(pickers)])
 }
 
 fn extension(patch: ExtensionSettingsPatch) -> AppSettingsPatch {
@@ -72,7 +75,8 @@ fn capture(library: &Entity<Library>) -> SettingGroup {
 }
 
 /// Which downloads are caught, and the queue they join.
-fn what_is_caught(library: &Entity<Library>, cx: &App) -> SettingGroup {
+fn what_is_caught(pickers: Pickers<'_>) -> SettingGroup {
+    let library = pickers.library;
     let sites = extension_list(
         library,
         "ignored-sites",
@@ -115,7 +119,7 @@ fn what_is_caught(library: &Entity<Library>, cx: &App) -> SettingGroup {
                 .keywords(["size", "small", "minimum"]),
         )
         .item(
-            SettingItem::new("Queue for browser downloads", default_queue(library, cx))
+            default_queue(pickers)
                 .description("Downloads captured from the browser are added to this queue.")
                 .keywords(["queue", "default"]),
         )
@@ -208,36 +212,29 @@ fn min_size(library: &Entity<Library>) -> SettingField<f64> {
     )
 }
 
-fn default_queue(library: &Entity<Library>, cx: &App) -> SettingField<SharedString> {
-    let options = library
-        .read(cx)
-        .queues
-        .iter()
-        .map(|queue| {
-            (
-                SharedString::from(queue.id.0.to_string()),
-                SharedString::from(queue.settings.name.clone()),
-            )
-        })
-        .collect();
-    let (reading, picking) = (library.clone(), library.clone());
-    SettingField::dropdown(
-        options,
-        move |cx| {
-            current(&reading, cx, |s| Some(s.extension.default_queue), None)
-                .map_or_default(|id| id.0.to_string().into())
-        },
-        move |key, cx| {
-            let picked = picking
-                .read(cx)
+fn default_queue(pickers: Pickers<'_>) -> SettingItem {
+    picker(
+        "browser-queue",
+        "Queue for browser downloads",
+        pickers,
+        Some("Search queues"),
+        |library| {
+            let items = library
                 .queues
                 .iter()
-                .find(|queue| queue.id.0.to_string() == key.as_ref())
-                .map(|queue| queue.id);
-            if let Some(queue) = picked {
+                .map(|queue| Choice {
+                    title: queue.settings.name.clone().into(),
+                    value: queue.id,
+                })
+                .collect();
+            let saved = library.settings.as_ref().map(|s| s.extension.default_queue);
+            Options::new(items, saved)
+        },
+        |library, picked, cx| {
+            if library.read(cx).queue(picked).is_some() {
                 change(
                     extension(ExtensionSettingsPatch {
-                        default_queue: Some(queue),
+                        default_queue: Some(picked),
                         ..ExtensionSettingsPatch::default()
                     }),
                     cx,

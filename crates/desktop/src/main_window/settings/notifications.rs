@@ -7,7 +7,7 @@ use wirecatch_protocol::app::{
     AppSettingsPatch, FinishNoticeTime, NotifyOnFinish, NotifyOnStart, StartNoticeTime,
 };
 
-use super::{choice, current, switch};
+use super::{Pickers, choice, current, switch};
 use crate::library::Library;
 
 const ON_FINISH: &[(NotifyOnFinish, &str)] = &[
@@ -39,13 +39,14 @@ const START_TIMES: &[(StartNoticeTime, &str)] = &[
 /// Said under a notice's time while no notice is shown in the browser (D85.10).
 const ONLY_IN_BROWSER: &str = "Used only with Show a notice in the browser.";
 
-pub(super) fn page(library: &Entity<Library>, cx: &App) -> SettingPage {
+pub(super) fn page(pickers: Pickers<'_>, cx: &App) -> SettingPage {
     SettingPage::new(super::Page::Notifications.title())
         .resettable(false)
-        .groups([started(library, cx), finished(library, cx)])
+        .groups([started(pickers, cx), finished(pickers, cx)])
 }
 
-fn finished(library: &Entity<Library>, cx: &App) -> SettingGroup {
+fn finished(pickers: Pickers<'_>, cx: &App) -> SettingGroup {
+    let library = pickers.library;
     let on_finish = current(
         library,
         cx,
@@ -55,17 +56,16 @@ fn finished(library: &Entity<Library>, cx: &App) -> SettingGroup {
     SettingGroup::new()
         .title("Finishing")
         .item(
-            SettingItem::new(
+            choice(
+                "notify-finish",
                 "When a download finishes",
-                choice(
-                    library,
-                    ON_FINISH,
-                    |s| s.notify_on_finish,
-                    |value| AppSettingsPatch {
-                        notify_on_finish: Some(value),
-                        ..AppSettingsPatch::default()
-                    },
-                ),
+                pickers,
+                ON_FINISH,
+                |s| s.notify_on_finish,
+                |value| AppSettingsPatch {
+                    notify_on_finish: Some(value),
+                    ..AppSettingsPatch::default()
+                },
             )
             .description("Failed downloads are told the same way, right away.")
             .keywords([
@@ -78,17 +78,16 @@ fn finished(library: &Entity<Library>, cx: &App) -> SettingGroup {
             ]),
         )
         .item(
-            SettingItem::new(
+            choice(
+                "finish-time",
                 "Hide the notice after",
-                choice(
-                    library,
-                    FINISH_TIMES,
-                    |s| s.finish_notice_time,
-                    |value| AppSettingsPatch {
-                        finish_notice_time: Some(value),
-                        ..AppSettingsPatch::default()
-                    },
-                ),
+                pickers,
+                FINISH_TIMES,
+                |s| s.finish_notice_time,
+                |value| AppSettingsPatch {
+                    finish_notice_time: Some(value),
+                    ..AppSettingsPatch::default()
+                },
             )
             .browser_only(
                 on_finish == NotifyOnFinish::Browser,
@@ -99,7 +98,8 @@ fn finished(library: &Entity<Library>, cx: &App) -> SettingGroup {
         .item(do_not_disturb(library))
 }
 
-fn started(library: &Entity<Library>, cx: &App) -> SettingGroup {
+fn started(pickers: Pickers<'_>, cx: &App) -> SettingGroup {
+    let library = pickers.library;
     let on_start = current(library, cx, |s| s.notify_on_start, NotifyOnStart::default());
     SettingGroup::new()
         .title("Starting")
@@ -107,14 +107,16 @@ fn started(library: &Entity<Library>, cx: &App) -> SettingGroup {
         .item(super::media::ask_each_video(library, cx))
         .item(super::browser::show_progress(library))
         .item(
-            SettingItem::new(
+            choice(
+                "notify-start",
                 "When a download starts",
-                choice(library, ON_START, |s| s.notify_on_start, |value| {
-                    AppSettingsPatch {
-                        notify_on_start: Some(value),
-                        ..AppSettingsPatch::default()
-                    }
-                }),
+                pickers,
+                ON_START,
+                |s| s.notify_on_start,
+                |value| AppSettingsPatch {
+                    notify_on_start: Some(value),
+                    ..AppSettingsPatch::default()
+                },
             )
             .description(
                 "For browser downloads that start without asking: a notice in the current tab, or a system notification while the browser is in the background.",
@@ -122,14 +124,16 @@ fn started(library: &Entity<Library>, cx: &App) -> SettingGroup {
             .keywords(["started", "begin", "notice", "browser", "tab"]),
         )
         .item(
-            SettingItem::new(
+            choice(
+                "start-time",
                 "Hide the notice after",
-                choice(library, START_TIMES, |s| s.start_notice_time, |value| {
-                    AppSettingsPatch {
-                        start_notice_time: Some(value),
-                        ..AppSettingsPatch::default()
-                    }
-                }),
+                pickers,
+                START_TIMES,
+                |s| s.start_notice_time,
+                |value| AppSettingsPatch {
+                    start_notice_time: Some(value),
+                    ..AppSettingsPatch::default()
+                },
             )
             .browser_only(
                 on_start == NotifyOnStart::Browser,

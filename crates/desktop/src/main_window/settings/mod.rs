@@ -4,6 +4,7 @@
 mod about;
 mod addon;
 mod browser;
+mod choices;
 mod files;
 mod general;
 mod media;
@@ -31,6 +32,7 @@ use wirecatch_core::{Manager, SettingEdit};
 use wirecatch_protocol::app::{AppSettings, AppSettingsPatch};
 use wirecatch_shell::api;
 
+use self::choices::{Pickers, choice};
 use super::{MainWindow, Screen, sidebar};
 use crate::backend::act;
 use crate::closing::may_have_closed;
@@ -41,12 +43,13 @@ use crate::ui::{Disclosure, Role, Typed as _, tokens};
 impl MainWindow {
     /// The settings pages with their own navigation, under the way back to the downloads and over
     /// the foot the main navigation has. gpui-kit's settings own that column, so both lie over it.
-    pub(super) fn settings(&self, cx: &mut Context<'_, Self>) -> Div {
+    pub(super) fn settings(&self, window: &Window, cx: &mut Context<'_, Self>) -> Div {
         let pages = screen(
             &self.library,
             &cx.entity().downgrade(),
             self.settings_on,
             &self.advanced_shown,
+            window,
             cx,
         );
         let foot = self.foot(cx);
@@ -189,7 +192,7 @@ pub(super) struct OpenOn {
 
 fn page(
     page: Page,
-    library: &Entity<Library>,
+    pickers: Pickers<'_>,
     main: &WeakEntity<MainWindow>,
     advanced: bool,
     cx: &App,
@@ -200,13 +203,13 @@ fn page(
         main: main.clone(),
     };
     match page {
-        Page::General => general::page(library, &fold),
-        Page::Files => files::page(library),
-        Page::Notifications => notifications::page(library, cx),
-        Page::Browser => browser::page(library, cx),
-        Page::Media => media::page(library, cx),
-        Page::Speed => speed::page(library, main, cx),
-        Page::Network => network::page(library, &fold, cx),
+        Page::General => general::page(pickers, &fold),
+        Page::Files => files::page(pickers),
+        Page::Notifications => notifications::page(pickers, cx),
+        Page::Browser => browser::page(pickers),
+        Page::Media => media::page(pickers, cx),
+        Page::Speed => speed::page(pickers.library, main, cx),
+        Page::Network => network::page(pickers, &fold),
     }
     .icon(Icon::new(page.icon()))
 }
@@ -269,9 +272,11 @@ fn screen(
     main: &WeakEntity<MainWindow>,
     open_on: OpenOn,
     advanced: &HashSet<Page>,
+    window: &Window,
     cx: &App,
 ) -> Settings {
     let header = page_header(cx);
+    let pickers = Pickers::new(library, window);
     let first = open_on
         .page
         .and_then(|page| PAGES.iter().position(|known| *known == page))
@@ -287,7 +292,7 @@ fn screen(
         .header_style(&StyleRefinement::default().mt(px(BACK_HEIGHT)))
         .with_group_variant(GroupBoxVariant::Outline)
         .pages(PAGES.map(|shown| {
-            page(shown, library, main, advanced.contains(&shown), cx).header_style(&header)
+            page(shown, pickers, main, advanced.contains(&shown), cx).header_style(&header)
         }))
 }
 
@@ -338,35 +343,6 @@ fn switch(
     SettingField::switch(
         move |cx| current(&library, cx, read, false),
         move |on, cx| change(patch(on), cx),
-    )
-}
-
-/// A setting with a few named values; each value is offered under its name in `choices`.
-fn choice<T: Copy + PartialEq + 'static>(
-    library: &Entity<Library>,
-    choices: &'static [(T, &'static str)],
-    read: fn(&AppSettings) -> T,
-    patch: fn(T) -> AppSettingsPatch,
-) -> SettingField<SharedString> {
-    let library = library.clone();
-    let options = choices
-        .iter()
-        .map(|&(_, name)| (SharedString::from(name), SharedString::from(name)))
-        .collect();
-    SettingField::dropdown(
-        options,
-        move |cx| {
-            let value = current(&library, cx, |settings| Some(read(settings)), None);
-            choices
-                .iter()
-                .find(|(choice, _)| Some(*choice) == value)
-                .map_or_else(SharedString::default, |&(_, name)| name.into())
-        },
-        move |name, cx| {
-            if let Some(&(value, _)) = choices.iter().find(|(_, choice)| *choice == name.as_ref()) {
-                change(patch(value), cx);
-            }
-        },
     )
 }
 

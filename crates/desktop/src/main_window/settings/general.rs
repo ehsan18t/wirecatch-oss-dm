@@ -16,7 +16,7 @@ use wirecatch_protocol::app::{ACCENTS, Accent, AppSettingsPatch, ClockFormat, Th
 use wirecatch_shell::{api, host};
 
 use super::super::backup_dialog::{self, Direction};
-use super::{change, choice, current, field_row, switch};
+use super::{Pickers, change, choice, current, field_row, switch};
 use crate::app_update::Stage;
 use crate::backend::{Backend, said};
 use crate::library::Library;
@@ -41,11 +41,12 @@ const THEMES: &[(Theme, &str)] = &[
 
 const SWATCH: f32 = 22.;
 
-pub(super) fn page(library: &Entity<Library>, fold: &super::Fold) -> SettingPage {
+pub(super) fn page(pickers: Pickers<'_>, fold: &super::Fold) -> SettingPage {
+    let library = pickers.library;
     SettingPage::new(super::Page::General.title())
         .resettable(false)
         .groups([
-            appearance(library),
+            appearance(pickers),
             startup(library),
             updates(library),
             backup(library),
@@ -54,7 +55,8 @@ pub(super) fn page(library: &Entity<Library>, fold: &super::Fold) -> SettingPage
         ])
 }
 
-fn appearance(library: &Entity<Library>) -> SettingGroup {
+fn appearance(pickers: Pickers<'_>) -> SettingGroup {
+    let library = pickers.library;
     let swatches = {
         let library = library.clone();
         SettingField::render(move |_, _, cx| accent_swatches(&library, cx))
@@ -62,17 +64,16 @@ fn appearance(library: &Entity<Library>) -> SettingGroup {
     SettingGroup::new()
         .title("Appearance")
         .item(
-            SettingItem::new(
+            choice(
+                "theme",
                 "Theme",
-                choice(
-                    library,
-                    THEMES,
-                    |s| s.theme,
-                    |value| AppSettingsPatch {
-                        theme: Some(value),
-                        ..AppSettingsPatch::default()
-                    },
-                ),
+                pickers,
+                THEMES,
+                |s| s.theme,
+                |value| AppSettingsPatch {
+                    theme: Some(value),
+                    ..AppSettingsPatch::default()
+                },
             )
             .description("Follow the system, or always use light or dark.")
             .keywords(["dark mode", "light mode", "appearance", "colours"]),
@@ -83,17 +84,16 @@ fn appearance(library: &Entity<Library>) -> SettingGroup {
                 .keywords(["color", "highlight", "tint"]),
         )
         .item(
-            SettingItem::new(
+            choice(
+                "clock",
                 "Time format",
-                choice(
-                    library,
-                    CLOCKS,
-                    |s| s.clock,
-                    |value| AppSettingsPatch {
-                        clock: Some(value),
-                        ..AppSettingsPatch::default()
-                    },
-                ),
+                pickers,
+                CLOCKS,
+                |s| s.clock,
+                |value| AppSettingsPatch {
+                    clock: Some(value),
+                    ..AppSettingsPatch::default()
+                },
             )
             .description("How times show, such as 3:42:07 PM or 15:42:07.")
             .keywords(["clock", "12-hour", "24-hour", "am", "pm", "time"]),
