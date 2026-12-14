@@ -41,15 +41,20 @@ impl Mask {
         if !first && !window.is_window_active() {
             return;
         }
+        let scale = if first {
+            layout.scale
+        } else {
+            window.scale_factor()
+        };
         let shape = Shape {
-            root: layout.root.to_device_pixels(layout.scale),
+            root: layout.root.to_device_pixels(scale),
             // The list snaps its two edges independently at fractional DPI.
             child: child.map(|bounds| {
                 Bounds::from_corners(
                     window.pixel_snap_point(bounds.origin),
                     window.pixel_snap_point(bounds.bottom_right()),
                 )
-                .to_device_pixels(layout.scale)
+                .to_device_pixels(scale)
             }),
         };
         if self.last == Some(shape) {

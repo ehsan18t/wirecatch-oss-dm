@@ -10,7 +10,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Bounds, Context, DisplayId, Div, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point, Render,
     ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, UniformListScrollHandle, Window, WindowBackgroundAppearance, WindowBounds,
     WindowHandle, WindowKind, WindowOptions, div, point, px, size, uniform_list,
@@ -291,7 +291,23 @@ impl Panel {
         }
     }
 
-    fn hover(&mut self, entry: Entry, inside: bool, cx: &mut Context<'_, Self>) {
+    fn aiming_at_choices(&self, from: Point<Pixels>, to: Point<Pixels>) -> bool {
+        let dx = to.x - from.x;
+        if dx.abs() < px(8.) {
+            return false;
+        }
+        let list = self.scroll.0.borrow().base_handle.bounds();
+        let edge = if self.layout.left() {
+            list.right()
+        } else {
+            list.left()
+        };
+        let distance = (edge - from.x) / dx;
+        let y = from.y + (to.y - from.y) * distance;
+        distance >= 1. && (list.top() - px(INSET)..=list.bottom() + px(INSET)).contains(&y)
+    }
+
+    fn hover(&mut self, entry: Entry, inside: bool, window: &Window, cx: &mut Context<'_, Self>) {
         if !inside {
             if self.pending.as_ref().is_some_and(|(row, _)| *row == entry) {
                 self.pending = None;
@@ -303,13 +319,28 @@ impl Panel {
             self.point_at(entry, cx);
             return;
         }
-        // A diagonal path to a tall flyout can briefly cross a sibling. Leaving
-        // that row cancels the change; a click never waits for this timer.
-        let task = cx.spawn(async move |panel, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(170))
-                .await;
-            closing::may_have_closed(panel.update(cx, |panel, cx| panel.point_at(entry, cx)));
+        // Sample once per dwell, not on every mouse move. Keep the current
+        // choices while a diagonal path still points through their near edge.
+        let mut from = window.mouse_position();
+        let task = cx.spawn_in(window, async move |panel, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(170))
+                    .await;
+                let aiming = panel.update_in(cx, |panel, window, cx| {
+                    let to = window.mouse_position();
+                    if panel.aiming_at_choices(from, to) {
+                        from = to;
+                        true
+                    } else {
+                        panel.point_at(entry, cx);
+                        false
+                    }
+                });
+                if !matches!(aiming, Ok(true)) {
+                    break;
+                }
+            }
         });
         self.pending = Some((entry, task));
     }
@@ -505,7 +536,9 @@ impl Panel {
                 keyboard,
                 cx,
             )
-            .on_hover(cx.listener(move |panel, inside, _, cx| panel.hover(entry, *inside, cx)));
+            .on_hover(cx.listener(move |panel, inside, window, cx| {
+                panel.hover(entry, *inside, window, cx);
+            }));
         if let Entry::Submenu(section) = entry {
             let expanded = self.section == Some(section);
             row = row.aria_expanded(expanded).when(
@@ -800,6 +833,46 @@ mod tests {
         view.run_until_parked();
         view.simulate_keystrokes("enter enter");
         assert!(matches!(rx.try_recv(), Ok(Clicked::Menu(id)) if id == "speed:off"));
+    }
+
+    #[gpui_kit::test]
+    fn moving_slowly_across_proxy_to_the_last_speed_keeps_the_speed_choices(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::component::init);
+        let choices = cx.new(|_| Choices {
+            speeds: tray_speed::items(None),
+            proxies: tray_proxy::items(&wirecatch_protocol::proxy::ProxySettings::default(), &[]),
+            ..Choices::default()
+        });
+        let (clicks, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let handle = crate::tests::open_window(cx, |cx| {
+            let icon = Rect {
+                position: PhysicalPosition::new(310., 450.),
+                size: PhysicalSize::new(40, 40),
+            };
+            let work = Bounds::new(point(px(0.), px(0.)), size(px(736.), px(352.)));
+            let display = cx.primary_display().unwrap();
+            open(
+                choices,
+                clicks,
+                display.id(),
+                placement(icon, 1.25, work).unwrap(),
+                cx,
+            )
+        });
+        let mut view = VisualTestContext::from_window(handle.into(), cx);
+        view.simulate_scale_factor_change(1.25);
+        for step in 0..=35_u16 {
+            let t = f32::from(step) / 35.;
+            let at = point(px(60. + t * 316.), px(208. + t * 66.));
+            view.simulate_mouse_move(at, None, Modifiers::none());
+            view.executor()
+                .advance_clock(std::time::Duration::from_millis(17));
+            view.run_until_parked();
+        }
+        view.simulate_click(point(px(376.), px(274.)), Modifiers::none());
+        assert!(matches!(rx.try_recv(), Ok(Clicked::Menu(id)) if id == "speed:104857600"));
     }
 
     fn launch(
