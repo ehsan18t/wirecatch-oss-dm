@@ -10,9 +10,9 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, px,
+    AnyElement, App, Context, Entity, EventEmitter, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, px,
 };
 use wirecatch_protocol::app::{
     AddonId, AddonInfo, AddonState, Category, MediaChoice, MediaOption, MediaSelection,
@@ -811,7 +811,7 @@ fn install_wait(addon: Option<&AddonInfo>, before: Option<&AddonState>) -> Insta
 mod tests {
     use std::cell::RefCell;
 
-    use gpui_kit::{TestAppContext, VisualTestContext};
+    use gpui_kit::{AppContext as _, TestAppContext, VisualTestContext};
     use wirecatch_protocol::app::MediaDefaults;
     use wirecatch_protocol::rules::QueueReason;
 
@@ -890,6 +890,39 @@ mod tests {
         form.update(cx, |form, cx| form.answer(false, cx));
         cx.run_until_parked();
         sent.take().expect("the form answered")
+    }
+
+    #[gpui_kit::test]
+    fn a_filtered_subtitle_pick_keeps_the_other_language_when_the_menu_closes(
+        cx: &mut TestAppContext,
+    ) {
+        let mut choice = video_called("Evening news");
+        choice.subtitles = [("en", "English"), ("fr", "French")]
+            .into_iter()
+            .map(|(code, name)| wirecatch_protocol::app::MediaSubtitle {
+                id: format!("manual-{code}"),
+                language: code.into(),
+                name: name.into(),
+                auto: false,
+            })
+            .collect();
+        choice.start.subtitles = vec!["manual-en".to_owned()];
+        choice.start.subtitle_files = true;
+        let (form, cx) = open_form(choice, cx);
+        let field = form.read_with(cx, |form, _| form.subtitles.state.clone());
+        cx.update(|window, cx| field.update(cx, |state, cx| state.focus(window, cx)));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("french");
+        cx.simulate_keystrokes("enter");
+        form.read_with(cx, |form, _| {
+            assert_eq!(form.output.subtitles, ["manual-en", "manual-fr"]);
+        });
+        cx.simulate_keystrokes("escape");
+        assert_eq!(
+            form.read_with(cx, |form, _| form.subtitles_shown()),
+            SubtitleChoice::Files
+        );
     }
 
     #[gpui_kit::test]

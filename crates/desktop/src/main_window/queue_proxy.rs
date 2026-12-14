@@ -17,7 +17,7 @@ use wirecatch_protocol::app::Setting;
 use wirecatch_protocol::proxy::{ProxySettings, ProxyUse, QueueExceptions};
 
 use super::proxy_dialog;
-use crate::library::{Library, Revisions};
+use crate::library::Library;
 use crate::text;
 use crate::ui::picker::{Choice, SearchSelect, Single, list_search};
 use crate::ui::{Field, Role, Typed as _, choice};
@@ -34,8 +34,6 @@ pub struct ProxyForm {
     exceptions: Setting<QueueExceptions>,
     choices: Single<Choice<Setting<ProxyUse>>>,
     hosts: Entity<TextareaState>,
-    /// What the proxy list was last read from.
-    listed: Revisions,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -49,10 +47,10 @@ impl ProxyForm {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let listed = library.read(cx).revisions;
-        let items = proxy_choices(&library, cx);
+        let mut listed = library.read(cx).revisions;
+        let mut items = proxy_choices(&library, cx);
         let search = list_search(items.len(), "Search proxies");
-        let choices = SearchSelect::single(items, Some(&proxy), search, window, cx);
+        let choices = SearchSelect::single(items.clone(), Some(&proxy), search, window, cx);
         let own_hosts = exceptions
             .own_ref()
             .map_or_default(|own| own.hosts.join("\n"));
@@ -66,16 +64,24 @@ impl ProxyForm {
             form.proxy = *picked;
             Self::changed(cx);
         });
-        // A proxy added or renamed while the editor is open shows in the list.
-        let listing = cx.observe_in(&library, window, |form: &mut Self, library, window, cx| {
-            let read = library.read(cx).revisions;
-            if (form.listed.proxies, form.listed.settings) == (read.proxies, read.settings) {
-                return;
-            }
-            form.listed = read;
-            let items = proxy_choices(&library, cx);
-            form.choices.replace(items, Some(&form.proxy), window, cx);
-        });
+        // A background proxy test changes the revision but not the choices. Replacing
+        // unchanged items would clear a search in progress.
+        let listing = cx.observe_in(
+            &library,
+            window,
+            move |form: &mut Self, library, window, cx| {
+                let read = library.read(cx).revisions;
+                if (listed.proxies, listed.settings) == (read.proxies, read.settings) {
+                    return;
+                }
+                listed = read;
+                let next = proxy_choices(&library, cx);
+                if items != next {
+                    items.clone_from(&next);
+                    form.choices.replace(next, Some(&form.proxy), window, cx);
+                }
+            },
+        );
         let typing = cx.subscribe(&hosts, |_: &mut Self, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 Self::changed(cx);
@@ -87,7 +93,6 @@ impl ProxyForm {
             exceptions,
             choices,
             hosts,
-            listed,
             _subscriptions: vec![picking, listing, typing],
         }
     }
@@ -301,4 +306,66 @@ fn proxy_choices(library: &Entity<Library>, cx: &App) -> Vec<Choice<Setting<Prox
         value: Setting::Own(choice.value),
     }));
     items
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+    use wirecatch_protocol::ProxyServerId;
+    use wirecatch_protocol::proxy::{ProxyServer, ProxyServerSettings};
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn a_proxy_search_survives_a_background_update_and_commits_only_on_enter(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::component::init);
+        let library = cx.update(|cx| {
+            cx.new(|_| {
+                let mut library = Library::empty();
+                library.proxies = (1..=20)
+                    .map(|id| ProxyServer {
+                        id: ProxyServerId(id),
+                        settings: ProxyServerSettings {
+                            name: format!("Office {id}"),
+                            ..Default::default()
+                        },
+                        has_password: false,
+                        last_test: None,
+                    })
+                    .collect();
+                library
+            })
+        });
+        let (form, cx) = cx.add_window_view(|window, cx| {
+            ProxyForm::new(
+                library.clone(),
+                Setting::Global,
+                Setting::Global,
+                window,
+                cx,
+            )
+        });
+        let field = form.read_with(cx, |form, _| form.choices.state.clone());
+        cx.update(|window, cx| field.update(cx, |state, cx| state.focus(window, cx)));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("13");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(form.read_with(cx, |form, _| form.proxy()), Setting::Global);
+
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("17");
+        library.update(cx, |library, cx| {
+            library.revisions.proxies += 1;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            form.read_with(cx, |form, _| form.proxy()),
+            Setting::Own(ProxyUse::Server(ProxyServerId(17)))
+        );
+    }
 }
