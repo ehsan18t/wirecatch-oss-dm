@@ -2,10 +2,9 @@
 //! and what to do when a video lacks it, and what videos and audio alone are saved as. Whether
 //! a video asks first sits on Notifications (D262).
 
-use gpui_kit::component::combobox::{Combobox, ComboboxEvent, ComboboxState};
-use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
+use gpui_kit::component::searchable_list::SearchableListItem;
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
-use gpui_kit::component::{Disableable as _, IndexPath};
+use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::{App, Axis, Entity, IntoElement as _, SharedString, Styled as _, px};
 use wirecatch_protocol::app::{
     AddonId, AddonInfo, AppSettings, AppSettingsPatch, MediaDefaultsPatch, OutputDefaultsPatch,
@@ -19,6 +18,7 @@ use super::{Typing, change, choice, current, list_field, switch};
 use crate::download_windows::media_output::subtitle_toggle;
 use crate::library::Library;
 use crate::text::{ASK_EACH_VIDEO, AUDIO_FORMATS, REMEMBER_CHOICES, VIDEO_FORMATS};
+use crate::ui::picker::SearchSelect;
 
 const QUALITIES: &[(VideoQuality, &str)] = &[
     (VideoQuality::Best, "Best available"),
@@ -320,6 +320,7 @@ fn subtitle_field(
             move |pick, _, cx| change(patch(*pick), cx),
             cx,
         )
+        .with_size(options.size())
         .disabled(options.is_disabled())
         .into_any_element()
     })
@@ -663,46 +664,40 @@ fn languages(
     let library = library.clone();
     SettingField::render(move |options, window, cx| {
         let saved = current(&library, cx, read, Vec::new());
-        let state = window.use_keyed_state(SharedString::from(key), cx, |window, cx| {
-            let choices = language_choices(&saved);
-            let picked = saved
-                .iter()
-                .filter_map(|code| choices.iter().position(|choice| &choice.code == code))
-                .map(|row| IndexPath::default().row(row))
-                .collect();
-            let state = ComboboxState::new(SearchableVec::new(choices), picked, window, cx)
-                .multiple(true)
-                .searchable(true);
-            cx.subscribe_self(
-                move |_, event: &ComboboxEvent<SearchableVec<LanguageChoice>>, cx| {
-                    if let ComboboxEvent::Change(codes) = event {
-                        change(patch(codes.clone()), cx);
-                    }
-                },
-            )
-            .detach();
-            state
+        let picker = window.use_keyed_state(key, cx, |window, cx| {
+            let picker = SearchSelect::multiple(
+                language_choices(&saved),
+                &saved,
+                "Search languages",
+                window,
+                cx,
+            );
+            picker
+                .on_change(cx, move |_, codes, cx| change(patch(codes.to_vec()), cx))
+                .detach();
+            (picker, saved.clone())
         });
-        // The list keeps its own selection: follow the saved one when it changes elsewhere, such
-        // as an import. Comparing with the last saved value leaves a pick not yet saved alone.
-        let last = window.use_keyed_state(SharedString::from(format!("{key}-saved")), cx, {
-            let saved = saved.clone();
-            move |_, _| saved
-        });
-        if *last.read(cx) != saved {
-            last.update(cx, |last, _| last.clone_from(&saved));
-            if state.read(cx).selected_values() != saved {
-                state.update(cx, |state, cx| {
-                    state.set_selected_values(&saved, window, cx);
-                });
-            }
+        // A redraw before a save lands must not roll back the pick. An import may also
+        // introduce a language code that was not in the list when the field opened.
+        if picker.read(cx).1 != saved {
+            picker.update(cx, |(picker, last), cx| {
+                if picker.state.read(cx).selected_values() != saved {
+                    picker.state.update(cx, |state, cx| {
+                        state.set_items(language_choices(&saved).into(), window, cx);
+                        state.set_selected_values(&saved, window, cx);
+                    });
+                }
+                *last = saved;
+            });
         }
-        Combobox::new(&state)
+        picker
+            .read(cx)
+            .0
+            .field()
+            .with_size(options.size())
             .disabled(options.is_disabled())
             .w(px(280.))
             .placeholder("The video's language")
-            .search_placeholder("Search languages")
-            .highlight_matches(true)
             .into_any_element()
     })
 }

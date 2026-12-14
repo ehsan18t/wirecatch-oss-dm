@@ -7,12 +7,11 @@ use std::rc::Rc;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
-use gpui_kit::component::select::{Select, SelectEvent, SelectItem, SelectState};
-use gpui_kit::component::{ActiveTheme as _, IconName, IndexPath, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+    ParentElement as _, Render, Styled as _, Subscription, Window, div,
 };
 use wirecatch_protocol::app::Setting;
 use wirecatch_protocol::proxy::{ProxySettings, ProxyUse, QueueExceptions};
@@ -20,29 +19,11 @@ use wirecatch_protocol::proxy::{ProxySettings, ProxyUse, QueueExceptions};
 use super::proxy_dialog;
 use crate::library::{Library, Revisions};
 use crate::text;
+use crate::ui::picker::{Choice, SearchSelect, Single, list_search};
 use crate::ui::{Field, Role, Typed as _, choice};
 
 /// How the hosts that skip the proxy are typed, in Settings and in a queue's proxy.
 pub(super) const BYPASS_HELP: &str = "One per line. A host covers its subdomains. IP addresses and ranges (10.0.0.0/8) work too. Add <local> to reach names without a dot directly, such as a printer or router.";
-
-/// One entry of the proxy list: the global proxy, or one of the queue's own.
-#[derive(Clone)]
-struct ProxyChoice {
-    title: SharedString,
-    proxy: Setting<ProxyUse>,
-}
-
-impl SelectItem for ProxyChoice {
-    type Value = Setting<ProxyUse>;
-
-    fn title(&self) -> SharedString {
-        self.title.clone()
-    }
-
-    fn value(&self) -> &Self::Value {
-        &self.proxy
-    }
-}
 
 /// Emitted when any proxy or exception control changes.
 pub(super) struct Changed;
@@ -51,7 +32,7 @@ pub struct ProxyForm {
     library: Entity<Library>,
     proxy: Setting<ProxyUse>,
     exceptions: Setting<QueueExceptions>,
-    choices: Entity<SelectState<Vec<ProxyChoice>>>,
+    choices: Single<Choice<Setting<ProxyUse>>>,
     hosts: Entity<TextareaState>,
     /// What the proxy list was last read from.
     listed: Revisions,
@@ -70,15 +51,8 @@ impl ProxyForm {
     ) -> Self {
         let listed = library.read(cx).revisions;
         let items = proxy_choices(&library, cx);
-        let picked = items.iter().position(|item| item.proxy == proxy);
-        let choices = cx.new(|cx| {
-            SelectState::new(
-                items,
-                picked.map(|row| IndexPath::default().row(row)),
-                window,
-                cx,
-            )
-        });
+        let search = list_search(items.len(), "Search proxies");
+        let choices = SearchSelect::single(items, Some(&proxy), search, window, cx);
         let own_hosts = exceptions
             .own_ref()
             .map_or_default(|own| own.hosts.join("\n"));
@@ -88,16 +62,10 @@ impl ProxyForm {
                 .placeholder("intranet.example.com")
                 .default_value(own_hosts)
         });
-        let picking = cx.subscribe(
-            &choices,
-            |form: &mut Self, _, event: &SelectEvent<Vec<ProxyChoice>>, cx| {
-                let SelectEvent::Confirm(Some(picked)) = event else {
-                    return;
-                };
-                form.proxy = *picked;
-                Self::changed(cx);
-            },
-        );
+        let picking = choices.on_confirm(cx, |form, picked, cx| {
+            form.proxy = *picked;
+            Self::changed(cx);
+        });
         // A proxy added or renamed while the editor is open shows in the list.
         let listing = cx.observe_in(&library, window, |form: &mut Self, library, window, cx| {
             let read = library.read(cx).revisions;
@@ -106,11 +74,7 @@ impl ProxyForm {
             }
             form.listed = read;
             let items = proxy_choices(&library, cx);
-            let proxy = form.proxy;
-            form.choices.update(cx, |state, cx| {
-                state.set_items(items, window, cx);
-                state.set_selected_value(&proxy, window, cx);
-            });
+            form.choices.replace(items, Some(&form.proxy), window, cx);
         });
         let typing = cx.subscribe(&hosts, |_: &mut Self, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -162,7 +126,7 @@ impl ProxyForm {
             crate::closing::may_have_closed(form.update(cx, |form, cx| {
                 form.proxy = Setting::Own(ProxyUse::Server(id));
                 let picked = form.proxy;
-                form.choices.update(cx, |state, cx| {
+                form.choices.state.update(cx, |state, cx| {
                     state.set_selected_value(&picked, window, cx);
                 });
                 Self::changed(cx);
@@ -192,7 +156,7 @@ impl Render for ProxyForm {
         };
         let picker = h_flex()
             .gap_2()
-            .child(div().flex_1().child(Select::new(&self.choices)))
+            .child(div().flex_1().min_w_0().child(self.choices.field("Proxy")))
             .child(
                 Button::new("queue-new-proxy")
                     .outline()
@@ -317,40 +281,24 @@ impl ProxyForm {
 }
 
 /// Every proxy a queue may use, the global one first, named after what it is now.
-fn proxy_choices(library: &Entity<Library>, cx: &App) -> Vec<ProxyChoice> {
+fn proxy_choices(library: &Entity<Library>, cx: &App) -> Vec<Choice<Setting<ProxyUse>>> {
     let read = library.read(cx);
     let global = read
         .settings
         .as_ref()
         .map_or(ProxyUse::System, |s| s.proxy.proxy);
-    let name = |proxy: ProxyUse| match proxy {
-        ProxyUse::System => "System proxy".to_owned(),
-        ProxyUse::Direct => "No proxy".to_owned(),
-        ProxyUse::Server(id) => read
-            .proxies
-            .iter()
-            .find(|server| server.id == id)
-            .map_or_else(
-                || "A deleted proxy".to_owned(),
-                |server| server.settings.shown_name(),
-            ),
-    };
-    let mut items = vec![ProxyChoice {
-        title: format!("Global proxy ({})", name(global)).into(),
-        proxy: Setting::Global,
+    let choices = proxy_dialog::choices(read.proxies.iter());
+    let name = choices
+        .iter()
+        .find(|choice| choice.value == global)
+        .map_or("A deleted proxy", |choice| choice.title.as_ref());
+    let mut items = vec![Choice {
+        title: format!("Global proxy ({name})").into(),
+        value: Setting::Global,
     }];
-    items.extend(
-        [ProxyUse::System, ProxyUse::Direct]
-            .into_iter()
-            .chain(
-                read.proxies
-                    .iter()
-                    .map(|server| ProxyUse::Server(server.id)),
-            )
-            .map(|proxy| ProxyChoice {
-                title: name(proxy).into(),
-                proxy: Setting::Own(proxy),
-            }),
-    );
+    items.extend(choices.into_iter().map(|choice| Choice {
+        title: choice.title,
+        value: Setting::Own(choice.value),
+    }));
     items
 }

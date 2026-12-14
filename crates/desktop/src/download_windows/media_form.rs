@@ -2,12 +2,9 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::IndexPath;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
-use gpui_kit::component::combobox::{Combobox, ComboboxEvent, ComboboxState};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
-use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::searchable_list::SearchableListItem;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
@@ -34,6 +31,7 @@ use super::proposed_name::ProposedName;
 use crate::backend::Backend;
 use crate::library::Library;
 use crate::text;
+use crate::ui::picker::{Choice, Multi, SearchSelect, Single};
 use crate::ui::{Role, Typed as _};
 
 const LABEL_WIDTH: f32 = 64.;
@@ -45,25 +43,6 @@ const BEST_TINT: f32 = 0.14;
 pub enum MediaAnswer {
     Cancel,
     Choose(Box<MediaSelection>),
-}
-
-/// One entry of a plain select.
-#[derive(Clone)]
-struct Choice<T> {
-    title: SharedString,
-    value: T,
-}
-
-impl<T: Clone + PartialEq> SearchableListItem for Choice<T> {
-    type Value = T;
-
-    fn title(&self) -> SharedString {
-        self.title.clone()
-    }
-
-    fn value(&self) -> &T {
-        &self.value
-    }
 }
 
 /// A quality, with its size and whether it is the best one on the right.
@@ -124,21 +103,13 @@ impl SearchableListItem for Quality {
         window: &mut Window,
         cx: &mut App,
     ) -> impl IntoElement {
-        // The library's highlighter is crate-private; a plain `Choice` reaches it through the default.
-        let title = Choice {
-            title: self.title.clone(),
-            value: (),
-        };
-        self.row(title.render_highlighted(query, window, cx))
+        self.row(self.title.render_highlighted(query, window, cx))
     }
 
     fn value(&self) -> &String {
         &self.id
     }
 }
-
-type Picker<T> = Entity<SelectState<SearchableVec<Choice<T>>>>;
-type Subtitles = Entity<ComboboxState<SearchableVec<Choice<String>>>>;
 
 pub struct MediaForm {
     library: Entity<Library>,
@@ -164,10 +135,10 @@ pub struct MediaForm {
     addon_before: Option<AddonState>,
     /// Why the last install asked for here did not work.
     install_problem: Option<String>,
-    quality: Entity<SelectState<SearchableVec<Quality>>>,
-    format: Picker<OutputFormat>,
-    kbps: Picker<Option<u32>>,
-    subtitles: Subtitles,
+    quality: Single<Quality>,
+    format: Single<Choice<OutputFormat>>,
+    kbps: Single<Choice<Option<u32>>>,
+    subtitles: Multi<Choice<String>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -183,12 +154,9 @@ impl MediaForm {
         let output = OutputChoice::proposed(&choice.start, &choice.subtitles);
         let option_id = choice.start.option_id.clone();
 
-        let quality = cx.new(|cx| {
-            SelectState::new(SearchableVec::new(Vec::new()), None, window, cx).searchable(true)
-        });
-        let format =
-            cx.new(|cx| SelectState::new(SearchableVec::new(Vec::new()), None, window, cx));
-        let kbps = cx.new(|cx| SelectState::new(SearchableVec::new(Vec::new()), None, window, cx));
+        let quality = SearchSelect::single(Vec::new(), None, Some("Search qualities"), window, cx);
+        let format = SearchSelect::single(Vec::new(), None, None, window, cx);
+        let kbps = SearchSelect::single(Vec::new(), None, None, window, cx);
         let subtitles = subtitle_picker(&choice, &output, window, cx);
         let audio_folder = Backend::now(cx).0.and_then(|manager| {
             let folder = manager.type_folder(Category::Audio).ok()?;
@@ -329,11 +297,8 @@ impl MediaForm {
                 }
             })
             .collect();
-        let option_id = self.option_id.clone();
-        self.quality.update(cx, |state, cx| {
-            state.set_items(SearchableVec::new(qualities), window, cx);
-            state.set_selected_value(&option_id, window, cx);
-        });
+        self.quality
+            .replace(qualities, Some(&self.option_id), window, cx);
 
         let picked = self.picked().cloned();
         let formats: Vec<Choice<OutputFormat>> = picked
@@ -345,10 +310,7 @@ impl MediaForm {
             })
             .collect();
         let format = self.output.format;
-        self.format.update(cx, |state, cx| {
-            state.set_items(SearchableVec::new(formats), window, cx);
-            state.set_selected_value(&format, window, cx);
-        });
+        self.format.replace(formats, Some(&format), window, cx);
 
         let fit = picked.as_ref().and_then(|option| fit_for(option, format));
         let mut rates: Vec<Choice<Option<u32>>> = Vec::new();
@@ -367,16 +329,13 @@ impl MediaForm {
             title: format!("{kbps} kbps").into(),
             value: Some(*kbps),
         }));
-        let kbps = self.output.kbps;
-        self.kbps.update(cx, |state, cx| {
-            state.set_items(SearchableVec::new(rates), window, cx);
-            state.set_selected_value(&kbps, window, cx);
-        });
+        self.kbps
+            .replace(rates, Some(&self.output.kbps), window, cx);
 
-        let languages = self.output.subtitles.clone();
-        self.subtitles.update(cx, |state, cx| {
-            if state.selected_values() != languages {
-                state.set_selected_values(&languages, window, cx);
+        let languages = &self.output.subtitles;
+        self.subtitles.state.update(cx, |state, cx| {
+            if state.selected_values() != *languages {
+                state.set_selected_values(languages, window, cx);
             }
         });
     }
@@ -564,17 +523,13 @@ impl MediaForm {
                 h_flex()
                     .w_full()
                     .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Select::new(&self.format).accessibility_label("Format")),
-                    )
+                    .child(div().flex_1().min_w_0().child(self.format.field("Format")))
                     .when(rates, |line| {
                         line.child(
-                            div().flex_1().min_w_0().child(
-                                Select::new(&self.kbps).accessibility_label("Audio quality"),
-                            ),
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(self.kbps.field("Audio quality")),
                         )
                     }),
                 cx,
@@ -608,12 +563,7 @@ impl MediaForm {
             rows.push(
                 div()
                     .ml(px(NOTE_INSET))
-                    .child(
-                        Combobox::new(&self.subtitles)
-                            .placeholder("None")
-                            .search_placeholder("Search languages")
-                            .highlight_matches(true),
-                    )
+                    .child(self.subtitles.field().placeholder("None"))
                     .into_any_element(),
             );
         }
@@ -742,14 +692,7 @@ impl Render for MediaForm {
                     "This video doesn't offer {missing}, your saved resolution."
                 )))
             })
-            .child(row(
-                "Quality",
-                Select::new(&self.quality)
-                    .accessibility_label("Quality")
-                    .search_placeholder("Search qualities")
-                    .highlight_matches(true),
-                cx,
-            ))
+            .child(row("Quality", self.quality.field("Quality"), cx))
             .children(self.format_row(cx))
             .children(addon.map(|text| note(text, cx)))
             .children(text::media_install_hint(offered).map(|hint| note(hint.to_owned(), cx)))
@@ -772,7 +715,7 @@ fn subtitle_picker(
     output: &OutputChoice,
     window: &mut Window,
     cx: &mut Context<'_, MediaForm>,
-) -> Subtitles {
+) -> Multi<Choice<String>> {
     let languages: Vec<Choice<String>> = shown_subtitles(&choice.subtitles)
         .into_iter()
         .map(|(id, label)| Choice {
@@ -780,62 +723,28 @@ fn subtitle_picker(
             value: id,
         })
         .collect();
-    let ticked = output
-        .subtitles
-        .iter()
-        .filter_map(|id| languages.iter().position(|each| &each.value == id))
-        .map(|row| IndexPath::default().row(row))
-        .collect();
-    cx.new(|cx| {
-        ComboboxState::new(SearchableVec::new(languages), ticked, window, cx)
-            .multiple(true)
-            .searchable(true)
-    })
+    SearchSelect::multiple(languages, &output.subtitles, "Search languages", window, cx)
 }
 
 fn follow_pickers(
-    quality: &Entity<SelectState<SearchableVec<Quality>>>,
-    format: &Picker<OutputFormat>,
-    kbps: &Picker<Option<u32>>,
-    subtitles: &Subtitles,
+    quality: &Single<Quality>,
+    format: &Single<Choice<OutputFormat>>,
+    kbps: &Single<Choice<Option<u32>>>,
+    subtitles: &Multi<Choice<String>>,
     cx: &mut Context<'_, MediaForm>,
 ) -> Vec<Subscription> {
     vec![
-        cx.subscribe(
-            quality,
-            |form, _, event: &SelectEvent<SearchableVec<Quality>>, cx| {
-                if let SelectEvent::Confirm(Some(id)) = event {
-                    form.pick_quality(id.clone(), cx);
-                }
-            },
-        ),
-        cx.subscribe(
-            format,
-            |form, _, event: &SelectEvent<SearchableVec<Choice<OutputFormat>>>, cx| {
-                if let SelectEvent::Confirm(Some(format)) = event {
-                    form.pick_format(*format, cx);
-                }
-            },
-        ),
-        cx.subscribe(
-            kbps,
-            |form, _, event: &SelectEvent<SearchableVec<Choice<Option<u32>>>>, cx| {
-                if let SelectEvent::Confirm(Some(kbps)) = event {
-                    form.output.kbps = *kbps;
-                    form.stale = true;
-                    cx.notify();
-                }
-            },
-        ),
-        cx.subscribe(
-            subtitles,
-            |form, _, event: &ComboboxEvent<SearchableVec<Choice<String>>>, cx| {
-                if let ComboboxEvent::Change(ids) = event {
-                    form.output.pick_languages(ids);
-                    cx.notify();
-                }
-            },
-        ),
+        quality.on_confirm(cx, |form, id, cx| form.pick_quality(id.clone(), cx)),
+        format.on_confirm(cx, |form, format, cx| form.pick_format(*format, cx)),
+        kbps.on_confirm(cx, |form, kbps, cx| {
+            form.output.kbps = *kbps;
+            form.stale = true;
+            cx.notify();
+        }),
+        subtitles.on_change(cx, |form, ids, cx| {
+            form.output.pick_languages(ids);
+            cx.notify();
+        }),
     ]
 }
 
@@ -1004,7 +913,9 @@ mod tests {
 
         let (form, cx) = open_form(choice, cx);
         form.update_in(cx, MediaForm::refresh);
-        let shown = form.read_with(cx, |form, cx| form.kbps.read(cx).selected_value().copied());
+        let shown = form.read_with(cx, |form, cx| {
+            form.kbps.state.read(cx).selected_value().copied()
+        });
         let sent = answer_sent(&form, cx);
         assert_eq!(shown, Some(Some(320)));
         assert_eq!(
