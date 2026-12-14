@@ -3,7 +3,7 @@
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, Size, StyleSized as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, Size, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Axis, ElementId, Entity, InteractiveElement as _, IntoElement as _,
@@ -114,7 +114,6 @@ fn download_folder(library: &Entity<Library>, size: Size, cx: &App) -> AnyElemen
                 .flex_1()
                 .min_w_0()
                 .px_2()
-                .input_h(size)
                 .form_size(Control::Field)
                 .border_1()
                 .border_color(theme.border)

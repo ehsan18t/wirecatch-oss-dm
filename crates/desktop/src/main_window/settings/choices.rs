@@ -17,7 +17,7 @@ pub(super) const LANGUAGE_WIDTH: f32 = 280.;
 pub(super) struct Pickers<'a> {
     pub library: &'a Entity<Library>,
     layout: Axis,
-    pub languages: Axis,
+    pub subtitles: Axis,
 }
 
 impl<'a> Pickers<'a> {
@@ -37,7 +37,8 @@ impl<'a> Pickers<'a> {
         Self {
             library,
             layout: layout(rem * PICKER_REMS),
-            languages: layout(px(LANGUAGE_WIDTH)),
+            // Leave room for either the language picker or the three subtitle options.
+            subtitles: layout(px(LANGUAGE_WIDTH).max(rem * 16.)),
         }
     }
 }

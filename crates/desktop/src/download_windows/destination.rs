@@ -9,8 +9,8 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Window, div, px,
+    AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Styled as _, Window, div, px,
 };
 use wirecatch_protocol::QueueId;
 use wirecatch_protocol::app::{DownloadStatus, DownloadSummary, Queue};
@@ -114,7 +114,11 @@ pub(super) fn queue_badge_picker(
             menu
         });
     // The menu's own wrapper keeps the button's full width, which would run a long name under Cancel.
-    div().min_w_0().child(opener).into_any_element()
+    div()
+        .debug_selector(|| id.into())
+        .min_w_0()
+        .child(opener)
+        .into_any_element()
 }
 
 fn automatic_item(lead: &str, value: Option<&str>) -> PopupMenuItem {

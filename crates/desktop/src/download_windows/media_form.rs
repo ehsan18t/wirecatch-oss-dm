@@ -629,19 +629,21 @@ impl MediaForm {
                 cx.notify();
             }));
         });
-        h_flex()
-            .w_full()
-            .pt_1()
+        let queue = queue_badge_picker(
+            "media-queue",
+            self.library.read(cx),
+            self.choice.queue,
+            &self.choice.queue_reason,
+            self.queue,
+            choose,
+            cx,
+        );
+        let actions = h_flex()
+            .debug_selector(|| "media-actions".into())
+            .ml_auto()
+            .flex_wrap()
+            .justify_end()
             .gap_2()
-            .child(h_flex().flex_1().min_w_0().child(queue_badge_picker(
-                "media-queue",
-                self.library.read(cx),
-                self.choice.queue,
-                &self.choice.queue_reason,
-                self.queue,
-                choose,
-                cx,
-            )))
             .child(
                 Button::new("media-cancel")
                     .form_size(Control::BorderlessButton)
@@ -669,7 +671,15 @@ impl MediaForm {
                     .with_variant(ButtonVariant::Primary)
                     .disabled(busy)
                     .on_click(cx.listener(|form, _, _, cx| form.answer(false, cx))),
-            )
+            );
+        // A long queue name or "Install and download" can push the actions to a second line.
+        h_flex()
+            .w_full()
+            .pt_1()
+            .gap_2()
+            .flex_wrap()
+            .child(queue)
+            .child(actions)
     }
 }
 
@@ -897,6 +907,39 @@ mod tests {
         form.update(cx, |form, cx| form.answer(false, cx));
         cx.run_until_parked();
         sent.take().expect("the form answered")
+    }
+
+    #[gpui_kit::test]
+    fn installing_does_not_squeeze_the_queue_badge_out_of_the_footer(cx: &mut TestAppContext) {
+        use wirecatch_protocol::app::{DOWNLOAD_WINDOW_WIDTH, Queue, QueueSettings, QueueStatus};
+
+        let mut choice = video_called("Evening news");
+        choice.options[0].needs_ffmpeg = true;
+        let (form, cx) = open_form(choice, cx);
+        form.update(cx, |form, cx| {
+            form.library.update(cx, |library, _| {
+                library.queues.push(Queue {
+                    id: form.choice.queue,
+                    is_default: true,
+                    settings: QueueSettings::new("Main"),
+                    status: QueueStatus::default(),
+                });
+            });
+            cx.notify();
+        });
+
+        cx.simulate_resize(gpui_kit::size(px(800.), px(700.)));
+        cx.run_until_parked();
+        let full = cx.debug_bounds("media-queue").unwrap();
+        // The download window has one rem of padding on each side.
+        let width = gpui_kit::Pixels::from(DOWNLOAD_WINDOW_WIDTH) - px(32.);
+        cx.simulate_resize(gpui_kit::size(width, px(700.)));
+        cx.run_until_parked();
+        let badge = cx.debug_bounds("media-queue").unwrap();
+        let actions = cx.debug_bounds("media-actions").unwrap();
+        assert!(badge.size.width >= full.size.width - px(1.));
+        assert!(badge.right() <= actions.left() || badge.bottom() <= actions.top());
+        assert!(actions.left() >= px(0.) && actions.right() <= width);
     }
 
     #[gpui_kit::test]

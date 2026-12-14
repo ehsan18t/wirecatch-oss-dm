@@ -370,7 +370,6 @@ impl MainWindow {
             .flex_1()
             .mx_1()
             // The command bar's field is this tall, so swapping the two moves nothing under the pointer.
-            .h_8()
             .form_size(Control::Frame)
             .pl(px(list::PAD - 2.))
             .pr_2()

@@ -161,7 +161,6 @@ impl Render for TagField {
             .flex_wrap()
             .items_center()
             .gap_1p5()
-            .min_h_8()
             .form_size(Control::Wrapping)
             .px_1()
             .py_0p5()

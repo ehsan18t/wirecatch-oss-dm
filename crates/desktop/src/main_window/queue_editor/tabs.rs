@@ -4,9 +4,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, Input, NumberInput};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::time_field::TimeField;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, StyleSized as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -88,14 +86,12 @@ impl QueueForm {
                     )
                     .child(
                         Button::new("queue-page-cancel")
-                            .input_h(HEADER_SIZE)
                             .form_size(Control::Button)
                             .label("Cancel")
                             .on_click(cx.listener(|form, _, window, cx| form.cancel(window, cx))),
                     )
                     .child(
                         Button::new("queue-page-save")
-                            .input_h(HEADER_SIZE)
                             .form_size(Control::BorderlessButton)
                             .primary()
                             .label(if self.original.is_some() {

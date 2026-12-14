@@ -332,7 +332,7 @@ fn languages_item(
         "Subtitle languages",
         languages(pickers.library, key, read, patch),
     )
-    .layout(pickers.languages)
+    .layout(pickers.subtitles)
     .description(SUBTITLE_LANGUAGES_HELP)
     .keywords(["subtitles", "captions", "languages"])
 }
@@ -372,6 +372,7 @@ fn video_subtitles(pickers: Pickers<'_>, cx: &App) -> Vec<SettingItem> {
                 },
             ),
         )
+        .layout(pickers.subtitles)
         .description("In the video file, where players show them, or as .srt files next to it.")
         .keywords(["subtitles", "captions", "srt", "embed", "off"]),
     ];
@@ -490,6 +491,7 @@ fn audio_subtitles(items: &mut Vec<SettingItem>, pickers: Pickers<'_>, cx: &App)
                 },
             ),
         )
+        .layout(pickers.subtitles)
         .description(
             "Audio files cannot hold subtitles, so they are saved as .srt files next to the file.",
         )

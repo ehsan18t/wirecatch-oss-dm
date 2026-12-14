@@ -6,8 +6,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, StyleSized as _, h_flex,
-    v_flex,
+    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -141,7 +140,6 @@ impl Render for IconPicker {
         let trigger = Button::new("queue-icon-trigger")
             .outline()
             .with_size(HEADER_SIZE)
-            .size_with(HEADER_SIZE)
             .form_size(Control::Square)
             .icon(Icon::new(chosen).with_size(tokens::ICON))
             .accessibility_label(trigger_label.clone())

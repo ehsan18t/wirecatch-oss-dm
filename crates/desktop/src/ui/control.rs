@@ -3,9 +3,8 @@
 
 use gpui_kit::{Rems, Styled, rems};
 
-/// None keeps Kit's native sizes, including compact settings and the large page title.
-/// For a uniform form height, use e.g. Some(rems(2.25)) or Some(rems(2.5)).
-const FORM_HEIGHT: Option<Rems> = None;
+/// Shared by form controls and windows that reserve space for their action row.
+pub const FORM_HEIGHT: Rems = rems(2.25);
 
 // Kit centers button content vertically. Match that inset horizontally, allowing
 // for the 1px border at the reference 16px rem. Keep a full line in text fields.
@@ -27,9 +26,7 @@ pub enum Control {
 
 pub trait FormSized: Styled + Sized {
     fn form_size(self, control: Control) -> Self {
-        let Some(height) = FORM_HEIGHT else {
-            return self;
-        };
+        let height = FORM_HEIGHT;
         let inset = |line: f32, border: f32| rems((height.0 - line) / 2. - border);
         match control {
             Control::Field => self
