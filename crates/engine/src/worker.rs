@@ -472,6 +472,65 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn repeated_cutoffs_wait_out_the_default_retry_budget() {
+        use crate::proxy::Proxies;
+        use crate::retry::Retries;
+        use crate::{Backoff, DownloadOptions, Retry, Url};
+
+        let url = Url::parse("https://example.com/file").unwrap();
+        let retries = Retries::for_link(&DownloadOptions::default(), &Proxies::default(), &url);
+        assert_eq!(
+            retries.backoff,
+            Backoff::new(Duration::from_millis(500), Duration::from_secs(10))
+        );
+        let mut attempts = Attempts::new(Refusals::StepBack, retries);
+        let mut table = SegmentTable::new(Some(8 * MIB), MIB);
+        let mine = table.acquire(0).unwrap().index;
+        let table = SharedTable::new(table);
+        let receiving = Receivers::default();
+        let cancel = CancellationToken::new();
+        let cutoff = Failure::from(Error::PrematureEof {
+            at: MIB,
+            end: 8 * MIB,
+        });
+
+        // Only the first response makes progress. Repeating its prefix uses
+        // the budget, with no other receiver to take the segment.
+        for (progressed, attempt, millis) in [
+            (true, 1, 500),
+            (false, 1, 500),
+            (false, 2, 1000),
+            (false, 3, 2000),
+            (false, 4, 4000),
+            (false, 5, 8000),
+            (false, 6, 10_000),
+        ] {
+            let next = attempts.after_request_failure(&cutoff, progressed, false);
+            let started = Instant::now();
+            let (delay, waited) = match next {
+                Next::Retry(d) if attempt == 1 => (d, wait(&cancel, d).await),
+                Next::StepBackOrRetry(d) if attempt > 1 => (
+                    d,
+                    wait_or_step_back(&table, &receiving, &cancel, mine, d).await,
+                ),
+                other => panic!("retry {attempt}: unexpected decision {other:?}"),
+            };
+            let base = Duration::from_millis(millis);
+            assert!(
+                (base..base + Duration::from_millis(250)).contains(&delay),
+                "retry {attempt}: expected {base:?} plus jitter, got {delay:?}"
+            );
+            assert_eq!(attempts.last_retry(), Some(Retry { attempt, of: 6 }));
+            assert_eq!(waited, Waited::Out);
+            assert!(started.elapsed() >= delay, "retry {attempt} started early");
+        }
+        assert_eq!(
+            attempts.after_request_failure(&cutoff, false, false),
+            Next::GiveUp
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn cancelling_ends_a_refused_connections_wait() {
         let mut table = SegmentTable::new(Some(8 * MIB), MIB);
         let mine = table.acquire(0).unwrap().index;

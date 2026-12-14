@@ -1,6 +1,8 @@
 //! Servers that say a wrong size, through the real command line.
 
-use std::time::Duration;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use wirecatch_engine::{Error, IoAction};
 use wirecatch_test_support::PATIENCE;
@@ -9,6 +11,8 @@ use wirecatch_test_support::faults::{Ended, FaultServer, Generated, Req, Scratch
 const EXE: &str = env!("CARGO_BIN_EXE_wirecatch");
 const MIB: u64 = 1024 * 1024;
 const LEN: u64 = 16 * MIB;
+// The first attempt without progress and the CLI's six default retries.
+const NO_PROGRESS_ATTEMPTS: usize = 7;
 const BOUND: Duration = PATIENCE.saturating_mul(2);
 
 fn exact(name: &str, server: &FaultServer, seed: u64) {
@@ -32,13 +36,18 @@ fn refused(name: &str, server: &FaultServer, seed: u64) -> String {
 
 fn refused_after_cutoff(name: &str, server: &FaultServer, seed: u64) {
     let error = refused(name, server, seed);
-    assert!(
-        server
-            .log()
-            .iter()
-            .any(|seen| seen.req.sent_before >= LEN / 3),
-        "no retry after the cut-off body: {error}"
-    );
+    // Only the first answer advances the download.
+    let answers = server.log();
+    assert_eq!(answers.len(), 1 + NO_PROGRESS_ATTEMPTS, "{error}");
+    for answer in &answers {
+        assert_eq!(answer.status, 200, "{error}");
+        assert_eq!(
+            answer.req.sent_before,
+            answer.req.no as u64 * (LEN / 3),
+            "{error}"
+        );
+    }
+    assert_eq!(server.sent(), answers.len() as u64 * (LEN / 3), "{error}");
 }
 
 fn refused_past_end(name: &str, server: &FaultServer, seed: u64) {
@@ -65,8 +74,11 @@ fn content_length_larger_than_the_body_once() {
 
 #[test]
 fn content_length_larger_than_the_body_once_without_ranges() {
+    let arrivals = Arc::new(Mutex::new(Vec::new()));
+    let seen = arrivals.clone();
     let file = Generated::new(2, LEN);
     let server = FaultServer::start(move |req| {
+        seen.lock().unwrap().push(Instant::now());
         let mut plan = file.whole();
         if req.no == 0 {
             plan.send = LEN / 3;
@@ -74,6 +86,13 @@ fn content_length_larger_than_the_body_once_without_ranges() {
         plan
     });
     exact("short-once-whole", &server, 2);
+    let arrivals = arrivals.lock().unwrap();
+    assert_eq!(arrivals.len(), 2);
+    let gap = arrivals[1] - arrivals[0];
+    assert!(
+        gap >= Duration::from_millis(500),
+        "first retry after {gap:?}"
+    );
 }
 
 #[test]
@@ -292,12 +311,22 @@ fn empty_partial_answers_forever_end_the_run() {
         plan
     });
     let error = refused("empty-answers", &server, 13);
+    assert_eq!(server.sent(), MIB, "{error}");
+    // One connection must exhaust its retries. Others can step back, and
+    // a new owner can try the same offset with a fresh budget.
+    let mut attempts = BTreeMap::<_, usize>::new();
+    for answer in server.log() {
+        if answer.req.no != 0 {
+            assert_eq!(answer.status, 206, "{error}");
+            let (start, _) = answer.req.range.expect("a request for a range");
+            *attempts.entry(start).or_default() += 1;
+        }
+    }
     assert!(
-        server
-            .log()
-            .iter()
-            .any(|seen| seen.req.no > 0 && seen.status == 206),
-        "no empty partial answer: {error}"
+        attempts
+            .values()
+            .any(|&count| count >= NO_PROGRESS_ATTEMPTS),
+        "no range exhausted its retries: {attempts:?}: {error}"
     );
 }
 
