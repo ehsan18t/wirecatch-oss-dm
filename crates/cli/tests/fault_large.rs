@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use wirecatch_test_support::faults::{
-    FaultServer, Generated, Req, Scratch, check_kept, cli, create_sparse, kept_now, wait_for,
+    FaultServer, Generated, Req, Scratch, check_kept, cli, create_sparse, fills_overlapping,
+    kept_now, wait_for,
 };
 use wirecatch_test_support::resume::write_resume_file;
 use wirecatch_test_support::{PATIENCE, TestResult};
@@ -126,7 +127,8 @@ fn a_run_dropped_and_killed_above_4_gib_continues_to_the_end() -> TestResult {
     });
     run.kill();
     assert!(dropped.load(Ordering::SeqCst), "no connection was dropped");
-    let kept = kept_now(&state, LEN).map_or(kept, above);
+    let mut kept = kept_now(&state, LEN).map_or(kept, above);
+    assert!(!kept.is_empty(), "no saved tail after the kill");
     if let Err(e) = check_kept(&part, &kept, 2) {
         panic!("{e}");
     }
@@ -137,11 +139,15 @@ fn a_run_dropped_and_killed_above_4_gib_continues_to_the_end() -> TestResult {
     assert_eq!(ran.code, Some(0), "{}", ran.stderr);
     assert_tail_saved(&scratch, 2, &ran.stdout)?;
     let log = server.log();
-    let again: Vec<u64> = log[before + 1..]
-        .iter()
-        .map(|seen| asked_from(&seen.req))
-        .filter(|start| kept.iter().any(|&(from, to)| from <= *start && *start < to))
-        .collect();
+    let restarted = &log[before..];
+    assert!(
+        restarted.len() > 1,
+        "no fill after the probe: {restarted:?}"
+    );
+    assert_eq!(asked_from(&restarted[0].req), 0, "expected the probe first");
+    // The sparse prefix was already complete before the killed run.
+    kept.push((0, FETCH_FROM));
+    let again = fills_overlapping(restarted, &kept, LEN);
     assert!(
         again.is_empty(),
         "asked again from {again:?}, kept {kept:?}"

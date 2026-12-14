@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use wirecatch_engine::{Error, IoAction};
 use wirecatch_test_support::PATIENCE;
 use wirecatch_test_support::faults::{Ended, FaultServer, Generated, Req, Scratch, cli, safe_end};
 
@@ -10,14 +11,43 @@ const MIB: u64 = 1024 * 1024;
 const LEN: u64 = 16 * MIB;
 const BOUND: Duration = PATIENCE.saturating_mul(2);
 
-fn run(name: &str, server: &FaultServer, seed: u64) -> Ended {
+fn exact(name: &str, server: &FaultServer, seed: u64) {
     let scratch = Scratch::new(name);
     let ran = cli(EXE, &scratch, &server.url("f.bin")).ended(BOUND);
-    let ended = safe_end(&ran, &scratch, "f.bin", seed, LEN);
-    if ended == Ended::Exact {
-        assert_eq!(scratch.files(), ["f.bin"], "partial files left behind");
-    }
-    ended
+    assert_eq!(
+        safe_end(&ran, &scratch, "f.bin", seed, LEN),
+        Ended::Exact,
+        "{}",
+        ran.stderr
+    );
+    assert_eq!(scratch.files(), ["f.bin"], "partial files left behind");
+}
+
+fn refused(name: &str, server: &FaultServer, seed: u64) -> String {
+    let scratch = Scratch::new(name);
+    let ran = cli(EXE, &scratch, &server.url("f.bin")).ended(BOUND);
+    assert_eq!(safe_end(&ran, &scratch, "f.bin", seed, LEN), Ended::Refused);
+    ran.stderr
+}
+
+fn refused_after_cutoff(name: &str, server: &FaultServer, seed: u64) {
+    let error = refused(name, server, seed);
+    assert!(
+        server
+            .log()
+            .iter()
+            .any(|seen| seen.req.sent_before >= LEN / 3),
+        "no retry after the cut-off body: {error}"
+    );
+}
+
+fn refused_past_end(name: &str, server: &FaultServer, seed: u64) {
+    let error = refused(name, server, seed);
+    assert!(
+        server.log().iter().any(|seen| seen.status == 416),
+        "no request past the real end: {error}"
+    );
+    assert!(error.contains(&Error::RemoteChanged.to_string()), "{error}");
 }
 
 #[test]
@@ -30,7 +60,7 @@ fn content_length_larger_than_the_body_once() {
         }
         plan
     });
-    assert_eq!(run("short-once", &server, 1), Ended::Exact);
+    exact("short-once", &server, 1);
 }
 
 #[test]
@@ -43,7 +73,7 @@ fn content_length_larger_than_the_body_once_without_ranges() {
         }
         plan
     });
-    assert_eq!(run("short-once-whole", &server, 2), Ended::Exact);
+    exact("short-once-whole", &server, 2);
 }
 
 #[test]
@@ -54,7 +84,7 @@ fn content_length_larger_than_the_body_every_time_is_refused() {
         plan.send = LEN / 3;
         plan
     });
-    assert_eq!(run("short-always", &server, 3), Ended::Refused);
+    refused_after_cutoff("short-always", &server, 3);
 }
 
 /// The server says `CLAIM` bytes but has only `LEN`: its answers end at the real end, cut off, and past it there is a 416.
@@ -82,7 +112,7 @@ fn a_size_larger_than_the_real_file_is_refused() {
         )
         .header("Content-Length", (end - start).to_string())
     });
-    assert_eq!(run("claim-larger", &server, 4), Ended::Refused);
+    refused_past_end("claim-larger", &server, 4);
 }
 
 /// The same, with answers that end cleanly at the real end, and a past-the-end answer that keeps to the claimed size.
@@ -107,7 +137,7 @@ fn a_size_larger_than_the_real_file_with_clean_answers_is_refused() {
             format!("bytes {start}-{}/{CLAIM}", end - 1),
         )
     });
-    assert_eq!(run("claim-larger-clean", &server, 5), Ended::Refused);
+    refused_past_end("claim-larger-clean", &server, 5);
 }
 
 #[test]
@@ -126,7 +156,15 @@ fn the_size_in_later_answers_differs_from_the_first() {
             _ => plan,
         }
     });
-    assert_eq!(run("total-differs", &server, 6), Ended::Refused);
+    let error = refused("total-differs", &server, 6);
+    assert!(
+        server
+            .log()
+            .iter()
+            .any(|seen| seen.req.no > 0 && seen.status == 206),
+        "no answer with the changed total: {error}"
+    );
+    assert!(error.contains(&Error::RemoteChanged.to_string()), "{error}");
 }
 
 /// A range request answered to the end of the file, as servers that ignore the last byte of a range do.
@@ -138,7 +176,7 @@ fn answers_longer_than_the_range_asked_for() {
         open.range = req.range.map(|(start, _)| (start, None));
         file.ranged(&open)
     });
-    assert_eq!(run("longer-answers", &server, 7), Ended::Exact);
+    exact("longer-answers", &server, 7);
 }
 
 #[test]
@@ -151,7 +189,7 @@ fn every_answer_is_short_with_matching_headers() {
         short.range = Some((start, Some((start + PIECE).min(LEN))));
         file.ranged(&short)
     });
-    assert_eq!(run("always-short", &server, 8), Ended::Exact);
+    exact("always-short", &server, 8);
 }
 
 #[test]
@@ -166,7 +204,7 @@ fn content_range_promises_more_than_content_length() {
         }
         plan
     });
-    assert_eq!(run("range-over-length", &server, 9), Ended::Exact);
+    exact("range-over-length", &server, 9);
 }
 
 /// The body runs on past the range its headers name, even past the end of the file.
@@ -182,7 +220,7 @@ fn content_length_longer_than_content_range() {
         }
         plan
     });
-    assert_eq!(run("length-over-range", &server, 10), Ended::Exact);
+    exact("length-over-range", &server, 10);
 }
 
 #[test]
@@ -196,7 +234,7 @@ fn a_chunked_answer_cut_off_once() {
         }
         plan
     });
-    assert_eq!(run("chunked-once", &server, 11), Ended::Exact);
+    exact("chunked-once", &server, 11);
 }
 
 /// Nothing ties the retry to the first answer, so the run starts over from byte 0 rather than joining them.
@@ -211,7 +249,7 @@ fn a_chunked_answer_without_validators_cut_off_once_starts_over() {
         }
         plan
     });
-    assert_eq!(run("chunked-once-untagged", &server, 16), Ended::Exact);
+    exact("chunked-once-untagged", &server, 16);
 }
 
 /// Starting over never gets further than the last attempt, which is not progress: the run ends.
@@ -224,7 +262,7 @@ fn a_chunked_answer_without_validators_cut_off_every_time_is_refused() {
         plan.cut_off = true;
         plan
     });
-    assert_eq!(run("chunked-always-untagged", &server, 17), Ended::Refused);
+    refused_after_cutoff("chunked-always-untagged", &server, 17);
 }
 
 #[test]
@@ -236,7 +274,7 @@ fn a_chunked_answer_cut_off_every_time_is_refused() {
         plan.cut_off = true;
         plan
     });
-    assert_eq!(run("chunked-always", &server, 12), Ended::Refused);
+    refused_after_cutoff("chunked-always", &server, 12);
 }
 
 /// Partial answers with matching headers and no bytes at all, forever: the run has to end.
@@ -253,7 +291,14 @@ fn empty_partial_answers_forever_end_the_run() {
         }
         plan
     });
-    assert_eq!(run("empty-answers", &server, 13), Ended::Refused);
+    let error = refused("empty-answers", &server, 13);
+    assert!(
+        server
+            .log()
+            .iter()
+            .any(|seen| seen.req.no > 0 && seen.status == 206),
+        "no empty partial answer: {error}"
+    );
 }
 
 /// A partial answer may be shorter than asked (RFC 9110, section 15.3.7) and its headers say where it ends: asking for the rest is normal work, not a failure to wait out.
@@ -295,7 +340,16 @@ fn a_size_no_disk_can_hold_is_refused() {
         plan
     });
     let ran = cli(EXE, &scratch, &server.url("f.bin")).ended(BOUND);
-    assert_ne!(ran.code, Some(0));
+    assert_eq!(ran.code, Some(1), "{}", ran.stderr);
+    assert!(
+        server.log().iter().any(|seen| seen.status == 206),
+        "the file size was never offered"
+    );
+    assert!(
+        ran.stderr.contains(&IoAction::CreateFile.to_string()),
+        "{}",
+        ran.stderr
+    );
     println!("{}\nfiles: {:?}", ran.stderr.trim(), scratch.files());
     assert!(
         scratch.files().is_empty(),
