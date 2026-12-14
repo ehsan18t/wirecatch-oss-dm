@@ -2005,3 +2005,11 @@ Decided on 2026-12-13. This amends D104.1.
 
 1. A right click on Windows opens one GPUI menu on the tray icon's display. Queues, Speed limit and Proxy replace its contents rather than reserving a window beside the menu that would cover other apps. The back row, Left and Escape return to the main menu. Escape there or clicking away closes the window.
 2. The system menu stays attached as a fallback if the app cannot place or open the window. Linux keeps the system menu because the StatusNotifier host opens it. Both menus use the same order, choices and commands. Left click still opens Wirecatch.
+
+### D301. Windows tray flyouts keep the main menu visible
+
+Decided on 2026-12-14. This replaces D300.1.
+
+1. Center the main menu on the tray icon against the taskbar, or next to the icon in the overflow panel. Keep both panels in the work area, opening left when needed.
+2. Hovering over Queues, Speed limit or Proxy shows its choices beside the menu. Clicking or pressing Right enters the choices. Left or Escape returns, and Escape on the main menu or clicking away dismisses both.
+3. Both panels share one temporary GPUI window and one focus owner. Windows clips the window to the panels and their narrow connecting strip, leaving the rest of the desktop clickable. If the panels cannot fit or the region cannot be installed, use the native menu (D300.2).

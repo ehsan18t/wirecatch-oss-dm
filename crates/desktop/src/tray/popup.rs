@@ -1,5 +1,8 @@
-//! A short-lived Windows tray window. Each submenu replaces the contents of the same
-//! window: no empty flyout surface covering the desktop beside it.
+//! One short-lived Windows menu. Its two panels share focus, keyboard input and dismissal.
+
+mod layout;
+#[cfg(windows)]
+mod region;
 
 use gpui_kit::accesskit;
 use gpui_kit::assets::IconName as Lucide;
@@ -12,6 +15,7 @@ use gpui_kit::{
     Subscription, Task, UniformListScrollHandle, Window, WindowBackgroundAppearance, WindowBounds,
     WindowHandle, WindowKind, WindowOptions, div, point, px, size, uniform_list,
 };
+use layout::{Placement, center, placement};
 use tokio::sync::mpsc::UnboundedSender;
 use wirecatch_protocol::proxy::ProxyUse;
 use wirecatch_shell::tray::TrayAction;
@@ -25,53 +29,6 @@ const HEIGHT: f32 = 29.;
 const DIVIDER: f32 = 7.;
 const INSET: f32 = 6.;
 const VISIBLE_CHOICES: usize = 8;
-
-fn menu_size(list_height: Option<Pixels>) -> gpui_kit::Size<Pixels> {
-    let content = if let Some(list) = list_height {
-        px(HEIGHT + DIVIDER) + list
-    } else {
-        let groups = Entry::ALL
-            .iter()
-            .filter(|entry| entry.starts_group())
-            .count();
-        px(HEIGHT) * Entry::ALL.len() + px(DIVIDER) * groups
-    };
-    size(px(264.), content + px(2. * (INSET + 1.)))
-}
-
-fn center(icon: tray_icon::Rect) -> tray_icon::dpi::PhysicalPosition<f64> {
-    tray_icon::dpi::PhysicalPosition::new(
-        icon.position.x + f64::from(icon.size.width) / 2.,
-        icon.position.y + f64::from(icon.size.height) / 2.,
-    )
-}
-
-// Work and icon coordinates are absolute, including on displays left of the primary.
-fn root_bounds(icon: tray_icon::Rect, scale: f64, work: Bounds<Pixels>) -> Bounds<Pixels> {
-    let at = center(icon).to_logical::<f32>(scale);
-    let menu = menu_size(None);
-    let mut origin = point(px(at.x) - menu.width / 2., px(at.y) - menu.height / 2.);
-    if px(at.y) >= work.bottom() {
-        origin.y = work.bottom() - menu.height;
-    } else if px(at.y) <= work.top() {
-        origin.y = work.top();
-    } else if px(at.x) <= work.left() {
-        origin.x = work.left();
-    } else if px(at.x) >= work.right() {
-        origin.x = work.right() - menu.width;
-    } else {
-        // The overflow tray floats inside the work area. Leave its icon visible.
-        let top = px(icon.position.to_logical::<f32>(scale).y);
-        origin.y = if top - work.top() >= menu.height {
-            top - menu.height
-        } else {
-            top + px(icon.size.to_logical::<f32>(scale).height)
-        };
-    }
-    origin.x = origin.x.min(work.right() - menu.width).max(work.left());
-    origin.y = origin.y.min(work.bottom() - menu.height).max(work.top());
-    Bounds::new(origin, menu)
-}
 
 #[cfg(windows)]
 pub(super) fn show(icon: tray_icon::Rect, cx: &mut App) {
@@ -87,18 +44,24 @@ pub(super) fn show(icon: tray_icon::Rect, cx: &mut App) {
         return;
     }
     let cursor = center(icon).cast::<i32>();
-    let placement =
+    let located =
         wirecatch_shell::appearance::tray_monitor(cursor.x, cursor.y).and_then(|(id, scale)| {
             let display = cx.find_display(DisplayId::new(id))?;
-            let work = display.visible_bounds();
-            let rect = root_bounds(icon, scale, work);
-            rect.is_contained_within(&work)
-                .then_some((display.id(), rect))
+            Some((
+                display.id(),
+                placement(icon, scale, display.visible_bounds())?,
+            ))
         });
-    let Some((display, rect)) = placement else {
+    let Some((display, layout)) = located else {
         return fallback(cx);
     };
-    let opening = open(tray.choices.clone(), tray.clicks.clone(), display, rect, cx);
+    let opening = open(
+        tray.choices.clone(),
+        tray.clicks.clone(),
+        display,
+        layout,
+        cx,
+    );
     cx.global_mut::<Tray>().opening = true;
     cx.spawn(async move |cx| {
         let result = opening.await;
@@ -125,7 +88,12 @@ pub(super) fn show(icon: tray_icon::Rect, cx: &mut App) {
 #[cfg(windows)]
 fn fallback(cx: &mut App) {
     cx.spawn(async |cx| {
-        let icon = cx.update(|cx| cx.try_global::<super::Tray>().map(|tray| tray.icon.clone()));
+        let icon = cx.update(|cx| {
+            if crate::lifecycle::is_quitting(cx) {
+                return None;
+            }
+            cx.try_global::<super::Tray>().map(|tray| tray.icon.clone())
+        });
         if let Some(icon) = icon {
             icon.show_menu();
         }
@@ -137,12 +105,14 @@ fn open(
     choices: Entity<Choices>,
     clicks: UnboundedSender<Clicked>,
     display: DisplayId,
-    bounds: Bounds<Pixels>,
+    layout: Placement,
     cx: &mut App,
 ) -> Task<gpui_kit::Result<WindowHandle<Panel>>> {
     let options = WindowOptions {
         display_id: Some(display),
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(WindowBounds::Windowed(layout.window)),
+        #[cfg(windows)]
+        show: false,
         kind: WindowKind::PopUp,
         window_background: WindowBackgroundAppearance::Transparent,
         titlebar: None,
@@ -154,7 +124,7 @@ fn open(
     cx.open_window(options, move |window, cx| {
         window.set_window_title(host::CHANNEL.name());
         closing::on_close(window, cx, |_, _| true);
-        cx.new(|cx| Panel::new(choices, clicks, window, cx))
+        cx.new(|cx| Panel::new(choices, clicks, layout, window, cx))
     })
 }
 
@@ -165,7 +135,10 @@ struct Panel {
     section: Option<Section>,
     active: SharedString,
     scroll: UniformListScrollHandle,
-    requested_height: Pixels,
+    layout: Placement,
+    pending: Option<(Entry, Task<()>)>,
+    #[cfg(windows)]
+    mask: region::Mask,
     _appearance: Subscription,
     _activation: Subscription,
     _changes: Subscription,
@@ -228,16 +201,17 @@ impl Section {
     }
 }
 
-const BACK: &str = "back";
 impl Panel {
     fn new(
         choices: Entity<Choices>,
         clicks: UnboundedSender<Clicked>,
+        layout: Placement,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        #[cfg(not(windows))]
         window.defer(cx, |window, _| window.activate_window());
         Self {
             _appearance: theme::follow_system(window, cx),
@@ -252,12 +226,10 @@ impl Panel {
                     let items = section.items(choices);
                     if items.is_empty() {
                         panel.section = None;
-                        panel.active = TrayAction::Open.id().into();
-                    } else if !items.iter().any(|item| item.id == panel.active.as_ref()) {
-                        panel.active = BACK.into();
                     }
-                } else if panel.current(choices).is_none() {
-                    panel.active = TrayAction::Open.id().into();
+                    if !items.iter().any(|item| item.id == panel.active.as_ref()) {
+                        panel.active = section.label().into();
+                    }
                 }
                 cx.notify();
             }),
@@ -267,7 +239,10 @@ impl Panel {
             section: None,
             active: TrayAction::Open.id().into(),
             scroll: UniformListScrollHandle::new(),
-            requested_height: menu_size(None).height,
+            layout,
+            pending: None,
+            #[cfg(windows)]
+            mask: region::Mask::default(),
         }
     }
 
@@ -284,34 +259,73 @@ impl Panel {
         }
     }
 
-    fn activate(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let choices = self.choices.read(cx);
-        if let Some(section) = self.section {
-            if self.active.as_ref() == BACK {
-                return self.back(cx);
-            }
-            if !section
-                .items(choices)
-                .iter()
-                .any(|item| item.id == self.active.as_ref())
-            {
-                return;
-            }
+    fn enter(&mut self, section: Section, keyboard: bool, cx: &mut Context<'_, Self>) {
+        let items = section.items(self.choices.read(cx));
+        if items.is_empty() {
+            return;
+        }
+        let index = items.iter().position(|item| item.checked).unwrap_or(0);
+        if self.section != Some(section) {
+            self.scroll = UniformListScrollHandle::new();
+            self.section = Some(section);
+        }
+        self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        self.active = if keyboard {
+            items[index].id.clone().into()
         } else {
-            match self.current(choices) {
-                None => return,
-                Some(Entry::Submenu(section)) => {
-                    let items = section.items(choices);
-                    let index = items.iter().position(|item| item.checked).unwrap_or(0);
-                    self.section = Some(section);
-                    self.active = items[index].id.clone().into();
-                    self.scroll = UniformListScrollHandle::new();
-                    self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
-                    cx.notify();
-                    return;
-                }
-                Some(Entry::Action(_)) => {}
+            section.label().into()
+        };
+        cx.notify();
+    }
+
+    fn point_at(&mut self, entry: Entry, cx: &mut Context<'_, Self>) {
+        self.pending = None;
+        if let Entry::Submenu(section) = entry
+            && entry.enabled(self.choices.read(cx))
+        {
+            self.enter(section, false, cx);
+        } else {
+            self.section = None;
+            self.active = entry.id().into();
+            cx.notify();
+        }
+    }
+
+    fn hover(&mut self, entry: Entry, inside: bool, cx: &mut Context<'_, Self>) {
+        if !inside {
+            if self.pending.as_ref().is_some_and(|(row, _)| *row == entry) {
+                self.pending = None;
             }
+            return;
+        }
+        self.pending = None;
+        if self.section.is_none_or(|s| entry == Entry::Submenu(s)) {
+            self.point_at(entry, cx);
+            return;
+        }
+        // A diagonal path to a tall flyout can briefly cross a sibling. Leaving
+        // that row cancels the change; a click never waits for this timer.
+        let task = cx.spawn(async move |panel, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(170))
+                .await;
+            closing::may_have_closed(panel.update(cx, |panel, cx| panel.point_at(entry, cx)));
+        });
+        self.pending = Some((entry, task));
+    }
+
+    fn activate(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.pending = None;
+        let choices = self.choices.read(cx);
+        match self.current(choices) {
+            Some(Entry::Submenu(section)) => return self.enter(section, true, cx),
+            Some(Entry::Action(_)) => {}
+            None if self.section.is_some_and(|s| {
+                s.items(choices)
+                    .iter()
+                    .any(|item| item.id == self.active.as_ref())
+            }) => {}
+            None => return,
         }
         window.remove_window();
         super::app_may_be_quitting(&self.clicks.send(Clicked::Menu(self.active.to_string())));
@@ -346,14 +360,18 @@ impl Panel {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<'_, Self>) {
         let key = event.keystroke.key.as_str();
+        if let Some((entry, _)) = self.pending.take()
+            && matches!(key, "enter" | "space")
+        {
+            self.point_at(entry, cx);
+            cx.stop_propagation();
+            return;
+        }
         let choices = self.choices.read(cx);
         match key {
             "escape" if self.section.is_none() => window.remove_window(),
             "left" | "escape" => self.back(cx),
-            "right"
-                if self.section.is_none()
-                    && matches!(self.current(choices), Some(Entry::Submenu(_))) =>
-            {
+            "right" if matches!(self.current(choices), Some(Entry::Submenu(_))) => {
                 self.activate(window, cx);
             }
             "enter" | "space" if !event.is_held => {
@@ -371,24 +389,24 @@ impl Panel {
                     _ if previous => (index + count - 1) % count,
                     _ => (index + 1) % count,
                 };
-                if let Some(section) = self.section {
+                if let Some(section) = self.section
+                    && self.current(choices).is_none()
+                {
                     let items = section.items(choices);
-                    let current = items
+                    let Some(current) = items
                         .iter()
                         .position(|item| item.id == self.active.as_ref())
-                        .map_or(0, |i| i + 1);
-                    let index = step(current, items.len() + 1);
-                    if index == 0 {
-                        self.active = BACK.into();
-                    } else {
-                        self.active = items[index - 1].id.clone().into();
-                        self.scroll
-                            .scroll_to_item(index - 1, ScrollStrategy::Nearest);
-                    }
+                    else {
+                        return;
+                    };
+                    let index = step(current, items.len());
+                    self.active = items[index].id.clone().into();
+                    self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
                 } else {
+                    self.section = None;
                     let entries: Vec<_> = Entry::ALL
                         .into_iter()
-                        .filter(|e| e.enabled(choices))
+                        .filter(|e| e.enabled(choices) || e.id() == self.active.as_ref())
                         .collect();
                     let current = entries
                         .iter()
@@ -416,7 +434,6 @@ impl Panel {
     ) -> Stateful<Div> {
         let theme = cx.theme();
         let active = enabled && id == self.active;
-        let hover = id.clone();
         let checked = matches!(icon, Lucide::CircleDot | Lucide::SquareCheck);
         h_flex()
             .id(id.clone())
@@ -443,12 +460,6 @@ impl Panel {
             .when(enabled, |row| {
                 row.cursor_pointer()
                     .hover(|row| row.bg(theme.list_hover))
-                    .on_mouse_move(cx.listener(move |panel, _, _, cx| {
-                        if panel.active != hover {
-                            panel.active = hover.clone();
-                            cx.notify();
-                        }
-                    }))
                     .on_click(cx.listener(move |panel, _, window, cx| {
                         panel.active = id.clone();
                         panel.activate(window, cx);
@@ -485,25 +496,35 @@ impl Panel {
             Entry::Action(action) => action.label(),
             Entry::Submenu(section) => section.label().to_owned(),
         };
-        let mut row = self.row(
-            entry.id().into(),
-            label.into(),
-            entry.icon(),
-            enabled,
-            keyboard,
-            cx,
-        );
+        let mut row = self
+            .row(
+                entry.id().into(),
+                label.into(),
+                entry.icon(),
+                enabled,
+                keyboard,
+                cx,
+            )
+            .on_hover(cx.listener(move |panel, inside, _, cx| panel.hover(entry, *inside, cx)));
         if let Entry::Submenu(section) = entry {
-            row = row.aria_expanded(false);
+            let expanded = self.section == Some(section);
+            row = row.aria_expanded(expanded).when(
+                expanded && !(keyboard && self.active.as_ref() == entry.id()),
+                |row| row.bg(cx.theme().list_hover),
+            );
             if enabled && let Some(hint) = section.summary(choices) {
                 row = row
                     .aria_description(hint.clone())
                     .child(div().text_role(Role::Meta, cx).child(hint));
             }
             row = row.child(
-                Icon::new(Lucide::ChevronRight)
-                    .with_size(tokens::ICON_SMALL)
-                    .text_color(cx.theme().muted_foreground),
+                Icon::new(if self.layout.left() {
+                    Lucide::ChevronLeft
+                } else {
+                    Lucide::ChevronRight
+                })
+                .with_size(tokens::ICON_SMALL)
+                .text_color(cx.theme().muted_foreground),
             );
         }
         v_flex()
@@ -538,17 +559,22 @@ impl Panel {
                 },
             )
         };
+        let hover: SharedString = item.id.clone().into();
         self.row(
-            item.id.clone().into(),
+            hover.clone(),
             item.label.clone().into(),
             icon,
             true,
             keyboard,
             cx,
         )
-        .when(section != Section::Speed, |row| {
-            row.tooltip(crate::ui::tooltip::plain(item.label.clone()))
-        })
+        .on_mouse_move(cx.listener(move |panel, _, _, cx| {
+            panel.pending = None;
+            if panel.active != hover {
+                panel.active = hover.clone();
+                cx.notify();
+            }
+        }))
         .role(role)
         .aria_toggled(item.checked.into())
     }
@@ -565,44 +591,38 @@ fn divider(cx: &App) -> Div {
         .child(div().w_full().h(px(1.)).bg(cx.theme().border))
 }
 
+fn panel(bounds: Bounds<Pixels>, cx: &App) -> Div {
+    v_flex()
+        .absolute()
+        .left(bounds.left())
+        .top(bounds.top())
+        .w(bounds.size.width)
+        .h(bounds.size.height)
+        .p(px(INSET))
+        .bg(cx.theme().popover)
+        .rounded(px(11.))
+        .border_1()
+        .border_color(cx.theme().border)
+}
+
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = cx.theme();
         window.set_rem_size(theme.font_size);
         let keyboard = window.last_input_was_keyboard();
-        let count = self.section.map(|s| s.items(self.choices.read(cx)).len());
-        let row = window.pixel_snap(px(HEIGHT));
-        let list_height = |count: usize| row * count.min(VISIBLE_CHOICES);
-        let requested = menu_size(count.map(list_height));
-        // Windows resizes asynchronously with the top edge (and Back) fixed.
-        if self.requested_height != requested.height {
-            self.requested_height = requested.height;
-            window.resize(requested);
-        }
-        let panel = v_flex()
+        let root = panel(self.layout.root, cx)
             .id("tray-menu")
             .role(accesskit::Role::Menu)
-            .aria_label(self.section.map_or(host::CHANNEL.name(), Section::label))
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key))
-            .size_full()
-            .p(px(INSET))
-            .font_family(theme.font_family.clone())
-            .bg(theme.popover)
-            .rounded(px(11.))
-            .border_1()
-            .border_color(theme.border);
-        if let (Some(section), Some(count)) = (self.section, count) {
-            let back = self
-                .row(
-                    BACK.into(),
-                    section.label().into(),
-                    Lucide::ArrowLeft,
-                    true,
-                    keyboard,
-                    cx,
-                )
-                .aria_label(format!("Back from {}", section.label()));
+            .aria_label(host::CHANNEL.name())
+            .children(
+                Entry::ALL
+                    .into_iter()
+                    .map(|entry| self.root_row(entry, keyboard, cx)),
+            );
+        let flyout = self.section.map(|section| {
+            let count = section.items(self.choices.read(cx)).len();
+            let height = window.pixel_snap(px(HEIGHT)) * count.min(VISIBLE_CHOICES);
+            let bounds = self.layout.flyout(section, height);
             let list = uniform_list(
                 "tray-choices",
                 count,
@@ -616,16 +636,32 @@ impl Render for Panel {
             )
             .track_scroll(&self.scroll)
             .flex_shrink_0()
-            .h(list_height(count))
+            .h(height)
             .w_full();
-            panel.child(back).child(divider(cx)).child(list)
-        } else {
-            panel.children(
-                Entry::ALL
-                    .into_iter()
-                    .map(|entry| self.root_row(entry, keyboard, cx)),
-            )
-        }
+            let child = panel(bounds, cx)
+                .id(("tray-flyout", section as usize))
+                .role(accesskit::Role::Menu)
+                .aria_label(section.label())
+                .child(list);
+            (bounds, child)
+        });
+        let surface = div()
+            .id("tray-surface")
+            .role(accesskit::Role::Group)
+            .relative()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .font_family(theme.font_family.clone())
+            .child(root);
+        #[cfg(windows)]
+        self.mask.sync(
+            self.layout,
+            flyout.as_ref().map(|(bounds, _)| *bounds),
+            window,
+            cx,
+        );
+        surface.children(flyout.map(|(_, menu)| menu))
     }
 }
 
@@ -665,8 +701,9 @@ mod tests {
                 panic!("right release must open the context menu");
             };
             assert_eq!(center(icon), PhysicalPosition::new(-75., 1575.));
-            let menu = root_bounds(icon, 1.5, work);
-            assert_eq!(menu.bottom_right(), work.bottom_right());
+            let menu = placement(icon, 1.5, work).unwrap();
+            assert!(menu.left());
+            assert_eq!(menu.window.bottom_right(), work.bottom_right());
         }
     }
 
@@ -674,7 +711,7 @@ mod tests {
     fn menu_meets_the_taskbar_or_the_overflow_icon_at_fractional_scale() {
         let work = Bounds::new(point(px(-1536.), px(0.)), size(px(1536.), px(816.)));
         let menu = |x, y| {
-            root_bounds(
+            let menu = placement(
                 Rect {
                     position: PhysicalPosition::new(x, y),
                     size: PhysicalSize::new(40, 40),
@@ -682,6 +719,8 @@ mod tests {
                 1.25,
                 work,
             )
+            .unwrap();
+            Bounds::new(menu.window.origin + menu.root.origin, menu.root.size)
         };
         let bottom = menu(-270., 1020.);
         assert_eq!(bottom.bottom(), work.bottom());
@@ -691,6 +730,76 @@ mod tests {
         assert_eq!(menu(0., 480.).right(), work.right());
         assert_eq!(menu(-270., 900.).bottom(), px(720.));
         assert_eq!(menu(-270., 100.).top(), px(112.));
+    }
+
+    #[test]
+    fn a_narrow_screen_moves_the_root_only_enough_to_fit_both_panels() {
+        let icon = Rect {
+            position: PhysicalPosition::new(300., 480.),
+            size: PhysicalSize::new(40, 40),
+        };
+        let work = |width| Bounds::new(point(px(0.), px(0.)), size(px(width), px(480.)));
+        let menu = placement(icon, 1., work(640.)).unwrap();
+        let child = menu.flyout(Section::Speed, px(HEIGHT) * 8_usize);
+        assert_eq!(menu.window.right(), px(640.));
+        assert_eq!(menu.window.left(), px(156.));
+        assert_eq!(menu.root.right() + px(4.), child.left());
+        assert_eq!(child.bottom(), menu.root.bottom());
+        assert!(placement(icon, 1., work(484.)).is_some());
+        assert!(placement(icon, 1., work(483.)).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn hovering_keeps_the_root_and_crossing_a_sibling_does_not_steal_the_click(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::component::init);
+        let choices = many_queues(cx);
+        choices.update(cx, |choices, _| choices.speeds = tray_speed::items(None));
+        let (clicks, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let handle = launch(choices, clicks, cx);
+        let mut view = VisualTestContext::from_window(handle.into(), cx);
+        let pointer = |x, y| point(px(x), px(y));
+        view.simulate_mouse_move(pointer(80., 205.), None, Modifiers::none());
+        view.run_until_parked();
+        assert!(
+            handle
+                .read_with(&view, |panel, _| panel.section == Some(Section::Speed))
+                .unwrap()
+        );
+        view.simulate_mouse_move(pointer(210., 170.), None, Modifiers::none());
+        view.simulate_mouse_move(pointer(320., 209.), None, Modifiers::none());
+        view.executor()
+            .advance_clock(std::time::Duration::from_millis(250));
+        view.run_until_parked();
+        view.simulate_click(pointer(320., 209.), Modifiers::none());
+        assert!(matches!(rx.try_recv(), Ok(Clicked::Menu(id)) if id == "speed:off"));
+    }
+
+    #[gpui_kit::test]
+    fn enter_during_hover_grace_never_dispatches_a_previous_choice(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::component::init);
+        let choices = many_queues(cx);
+        choices.update(cx, |choices, _| choices.speeds = tray_speed::items(None));
+        let (clicks, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let handle = launch(choices, clicks, cx);
+        let mut view = VisualTestContext::from_window(handle.into(), cx);
+        view.simulate_keystrokes("end up right");
+        view.simulate_mouse_move(point(px(80.), px(172.)), None, Modifiers::none());
+        view.simulate_keystrokes("enter");
+        assert!(rx.try_recv().is_err());
+        assert!(
+            handle
+                .read_with(&view, |panel, _| panel.section == Some(Section::Queues))
+                .unwrap()
+        );
+        view.simulate_mouse_move(point(px(80.), px(205.)), None, Modifiers::none());
+        view.run_until_parked();
+        view.executor()
+            .advance_clock(std::time::Duration::from_millis(250));
+        view.run_until_parked();
+        view.simulate_keystrokes("enter enter");
+        assert!(matches!(rx.try_recv(), Ok(Clicked::Menu(id)) if id == "speed:off"));
     }
 
     fn launch(
@@ -705,7 +814,7 @@ mod tests {
                 choices,
                 clicks,
                 display.id(),
-                Bounds::new(area.origin, menu_size(None)),
+                placement(Rect::default(), 1., area).unwrap(),
                 cx,
             )
         });
