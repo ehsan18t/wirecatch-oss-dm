@@ -1,4 +1,4 @@
-# Temporary, draft-only A/B. Production CI is independent, including all its ordinary checks.
+# One read-only trace of B. Production CI is independent, including all its ordinary checks.
 name: Workspace cache probe
 
 on:
@@ -18,8 +18,6 @@ env:
   NODE_VERSION: '22'
   # The Node developers run, which the JavaScript job also runs on one system: runtimes differ in what their URL parser accepts (D68).
   NODE_NEWEST: '24'
-  # The first part of every Rust cache key. Raise it when a build setting changes what the caches hold so much that restoring an older one costs more than it saves.
-  CACHE_PREFIX: v1-rust
   # Free disk below which a Rust job warns: the dependency tree grows, and a link that runs out of disk fails with a bus error rather than a clear message.
   DISK_WARNING_GIB: '4'
 
@@ -28,19 +26,29 @@ jobs:
     if: >-
       github.repository == 'ehsan18t/wirecatch-oss-dm' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.number == 715 && github.run_attempt == 1 &&
+      github.event.before == 'f5435f34880d09e638312ca345fa5ced57c05f40' &&
       github.event.pull_request.draft && github.head_ref == 'experiment/cache-workspace-f4f939ec'
     name: Workspace cache probe (${{ matrix.os }})
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        part: [test]
+        include:
+          - os: ubuntu-latest
+            deps: v1-rust-test-rust-Linux-x64-ccbf7dd5-48f57433
+            bytes: '748944893'
+            sha256: bc7f4c9410da81d1e2e095fdc8638863ed945ba972c6c5c4b9283ffa2148ade6
+          - os: windows-latest
+            deps: v1-rust-test-rust-Windows_NT-x64-e0f1da24-48f57433
+            bytes: '783009772'
+            sha256: 0daa28b327c4764f924cf4da997373b9684fc27b929e1d19cc3a8af72a4f7db0
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: f5435f34880d09e638312ca345fa5ced57c05f40
+          persist-credentials: false
 
       # The system packages the desktop crate links against (scripts/ci/linux-packages.txt): from the cache when this runner image installed them before, otherwise from the fastest Ubuntu mirror, with a deadline on every mirror (D55).
       - name: Read the runner image
@@ -49,11 +57,20 @@ jobs:
         run: echo "id=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
 
       - name: Restore system packages
+        id: apt
         if: runner.os == 'Linux'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/apt-packages
           key: apt-${{ steps.image.outputs.id }}-${{ hashFiles('scripts/ci/linux-packages.*') }}
+          fail-on-cache-miss: true
+
+      - name: Require B's system packages
+        if: >-
+          runner.os == 'Linux' &&
+          (steps.apt.outputs.cache-hit != 'true' ||
+          steps.apt.outputs.cache-matched-key != 'apt-ubuntu26-20261129.15.1-5c4f6e3a60c362ef0445589604a8d0128c13e190173fc813df213a5e0f6f655c')
+        run: exit 1
 
       - name: Install system packages
         if: runner.os == 'Linux'
@@ -72,69 +89,188 @@ jobs:
       - name: Prepare Rust backports
         run: node scripts/prepare-rust-backports.mjs
 
-      # Keep the job id and key identical to CI, but never save to the dependency cache.
-      - id: baseline
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: ${{ env.CACHE_PREFIX }}
-          key: ${{ matrix.part }}
-          cache-on-failure: false
-          cache-bin: false
-          save-if: 'false'
-
-      - name: Require an exact dependency hit and identify this source tree
-        id: source
+      # Match B's absolute paths in order: they are part of the dependency cache version.
+      # The usual rust-cache action always tries a shorter restore key. Use restore-only instead.
+      - name: Confirm B and identify its dependency paths
+        id: paths
         shell: bash
-        env:
-          BASELINE_HIT: ${{ steps.baseline.outputs.cache-hit }}
-          PREFIX: wc-workspace-v1-${{ github.event.number }}-${{ runner.os }}-${{ runner.arch }}
         run: |
-          test "$BASELINE_HIT" = true
-          tree=$(git rev-parse 'HEAD^{tree}')
-          echo "Measured tree: $tree"
-          echo "key=$PREFIX-$tree" >> "$GITHUB_OUTPUT"
+          test "$(git rev-parse HEAD)" = f5435f34880d09e638312ca345fa5ced57c05f40
+          test "$(git rev-parse 'HEAD^{tree}')" = a626a43f0cc4213d1bd9c8a4c1105622d95e7a8c
+          rustc -vV | tr -d '\r' | grep -Fx 'commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf'
+          node <<'NODE' >> "$GITHUB_OUTPUT"
+          const { join } = require('node:path');
+          for (const dir of ['registry', 'git']) console.log(dir + '=' + join(require('node:os').homedir(), '.cargo', dir));
+          console.log('target=' + join(process.cwd(), 'target'));
+          NODE
 
-      - name: Restore only this draft's workspace delta
+      - name: Restore only B's dependency cache
+        id: baseline
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.paths.outputs.registry }}
+            ${{ steps.paths.outputs.git }}
+            ${{ steps.paths.outputs.target }}
+          key: ${{ matrix.deps }}
+          fail-on-cache-miss: true
+
+      - name: Restore only the original workspace delta
         id: delta
+        if: steps.baseline.outputs.cache-hit == 'true' && steps.baseline.outputs.cache-matched-key == matrix.deps
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: workspace-delta.tar.zst
-          key: ${{ steps.source.outputs.key }}
+          key: wc-workspace-v1-715-${{ runner.os }}-X64-a626a43f0cc4213d1bd9c8a4c1105622d95e7a8c
+          fail-on-cache-miss: true
 
-      - name: Demand a matched rerun, never a second seed
-        if: steps.delta.outputs.cache-hit != 'true' && (steps.delta.outputs.cache-matched-key != '' || github.event.before != 'dcb9a07b04661a5f9c94da2456d69a74ce1d12ae' || github.run_attempt != 1)
+      - name: Reject missing or partial hits before extraction
+        if: >-
+          steps.baseline.outputs.cache-hit != 'true' ||
+          steps.delta.outputs.cache-hit != 'true' ||
+          steps.delta.outputs.cache-matched-key != format('wc-workspace-v1-715-{0}-X64-a626a43f0cc4213d1bd9c8a4c1105622d95e7a8c', runner.os)
         run: exit 1
 
-      - name: Unpack the warm candidate before any builds
-        if: steps.delta.outputs.cache-hit == 'true'
+      - name: Verify B's payload before extracting
         shell: bash
         run: |
-          wc -c workspace-delta.tar.zst
-          sha256sum workspace-delta.tar.zst
-          time tar --zstd -xf workspace-delta.tar.zst
+          bytes=$(wc -c < workspace-delta.tar.zst)
+          test "$bytes" -eq ${{ matrix.bytes }}
+          echo "Verified payload bytes: $bytes"
+          echo '${{ matrix.sha256 }}  workspace-delta.tar.zst' | sha256sum --check --strict
+          tar --zstd -xf workspace-delta.tar.zst
+
+      - name: Inspect V2 member units before any Cargo build
+        shell: bash
+        run: |
+          node <<'NODE'
+          const { readdirSync, statSync, readFileSync } = require('node:fs');
+          const ls = dir => statSync(dir, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(dir) : [];
+          const totals = { members: 0, restored: 0, units: 0, outDirs: 0, nonemptyOut: 0,
+            rlibUnits: 0, fingerprintDirs: 0, fingerprintJson: 0, depUnits: 0, depWithOut: 0 };
+          for (const dir of ls('crates')) {
+            const manifest = 'crates/' + dir + '/Cargo.toml';
+            if (!statSync(manifest, { throwIfNoEntry: false })) continue;
+            const pkg = readFileSync(manifest, 'utf8').match(/^name\s*=\s*"([\w-]+)"/m)[1];
+            const base = 'target/debug/build/' + pkg;
+            totals.members++;
+            if (ls(base).length) totals.restored++;
+            for (const unit of ls(base)) {
+              const root = base + '/' + unit;
+              const out = root + '/out', fp = root + '/fingerprint';
+              const artifacts = ls(out), files = ls(fp);
+              totals.units++;
+              if (statSync(out, { throwIfNoEntry: false })?.isDirectory()) totals.outDirs++;
+              if (artifacts.length) totals.nonemptyOut++;
+              if (artifacts.some(f => f.endsWith('.rlib'))) totals.rlibUnits++;
+              if (statSync(fp, { throwIfNoEntry: false })?.isDirectory()) totals.fingerprintDirs++;
+              if (files.some(f => f.endsWith('.json'))) totals.fingerprintJson++;
+              const deps = files.filter(f => f.startsWith('dep-'));
+              if (deps.length) totals.depUnits++;
+              if (deps.length && artifacts.length) totals.depWithOut++;
+              if (!['wirecatch-files', 'wirecatch-engine'].includes(pkg)) continue;
+              for (const dep of deps.filter(f => /^dep-(test-)?lib/.test(f))) {
+                const source = statSync('crates/' + dir + '/src/lib.rs', { bigint: true }).mtimeNs;
+                const reference = statSync(fp + '/' + dep, { bigint: true }).mtimeNs;
+                console.log('V2 sample', pkg, unit, dep, 'outEntries', artifacts.length,
+                  'sourceNs', String(source), 'depNs', String(reference), 'sourceNewer', source > reference);
+              }
+            }
+          }
+          console.log('V2 totals', JSON.stringify(totals));
+          NODE
+
+      - name: Prepare in-memory Cargo fingerprint filter
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/wc-trace.cjs" <<'NODE'
+          // Only emit known categories. Debug payloads can include complete environment values.
+          const helper = process.argv[2] === 'ytdlp';
+          let phase = helper ? 'ytdlp' : 'preflight', pending;
+          const counts = new Map();
+          const add = (name, reason) => {
+            const key = [phase, name, reason].join(' ');
+            counts.set(key, (counts.get(key) || 0) + 1);
+          };
+          function category(detail) {
+            if (detail.startsWith('FsStatusOutdated(StaleItem(ChangedFile')) {
+              const source = /stale: "[^"]*[/\\]crates[/\\]+[^"]*\.rs"/.test(detail);
+              return source && /reference: "[^"]*[/\\]dep-/.test(detail)
+                ? 'source-newer-than-dep-info' : 'input-newer-than-reference';
+            }
+            if (/^FsStatusOutdated\(StaleDepFingerprint/.test(detail)) return 'dependency-fingerprint';
+            if (/^FsStatusOutdated\(StaleDependency/.test(detail)) return 'dependency-mtime';
+            if (/^FsStatusOutdated\(StaleItem\((FailedToReadMetadata|MissingFile|UnableToReadFile)/.test(detail)) {
+              return /[/\\]out[/\\]/.test(detail) ? 'missing-or-unreadable-output'
+                : /[/\\]dep-/.test(detail) ? 'missing-or-unreadable-dep-info' : 'missing-or-unreadable-file';
+            }
+            if (/^(EnvVar|FsStatusOutdated\(StaleItem\(ChangedEnv)/.test(detail)) return 'environment';
+            if (/^(UnitDependency|NumberOfDependencies)/.test(detail)) return 'dependency-change';
+            if (/^(FeaturesChanged|DeclaredFeaturesChanged)/.test(detail)) return 'features';
+            if (/^(ProfileConfiguration|Rustc|Rustflags|ConfigSettings|TargetConfiguration|CompileKind)/.test(detail)) return 'configuration';
+            return 'other-dirty';
+          }
+          function digest(raw) {
+            const line = raw.replace(/\x1b\[[0-9;]*m/g, '').trim();
+            if (line.startsWith('$ cargo test ')) {
+              phase = line.includes('--workspace') ? 'workspace' : line.includes('--features http3') ? 'http3'
+                : line.includes('activation_tests::') ? 'gpui-backport'
+                : line.includes('backport_tests::') ? 'accesskit-backport' : 'other-test';
+              add('gate', 'commands');
+            }
+            if (line.startsWith('test result: ok.')) add('gate', 'successful-summaries');
+            if (/^test .+ \.\.\. (ok|ignored|FAILED)/.test(line)) add('gate', 'test-labels');
+            const start = line.match(/fingerprint (dirty|error) for ([\w-]+)\b/);
+            if (start) {
+              const pkg = /^(wirecatch-[\w-]+|gpui-kit|gpui-pre-platform|gpui-pre-windows|accesskit_windows)$/.test(start[2])
+                ? start[2] : 'external';
+              if (pending) add(pending, 'unpaired');
+              pending = start[1] === 'dirty' ? pkg : undefined;
+              if (!pending) add(pkg, 'fingerprint-read-error');
+            } else if (pending && line.includes('dirty: ')) {
+              add(pending, category(line.split('dirty: ')[1]));
+              pending = undefined;
+            }
+          }
+          function report() {
+            if (pending) add(pending, 'unpaired');
+            console.error('Trace groups:', counts.size);
+            for (const [key, n] of [...counts].sort()) console.error('Trace', key, n);
+          }
+          if (helper) {
+            const result = require('node:child_process').spawnSync('cargo',
+              ['run', '--quiet', '--locked', '-p', 'wirecatch-core', '--example', 'media_tool_release', '--', 'ytdlp'],
+              { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+            for (const line of (result.stderr || '').split(/\r?\n/)) digest(line);
+            report();
+            if (result.status !== 0) process.exit(result.status || 1);
+            process.stdout.write(result.stdout);
+          } else {
+            const input = require('node:readline').createInterface({ input: process.stdin, crlfDelay: Infinity });
+            input.on('line', digest);
+            input.on('close', report);
+          }
+          NODE
 
       # The streams and media tests need a real ffmpeg, and the browser check tests a real Deno; they skip without one, so Linux CI is where they are proven. Each is the build the media add-on installs, from the add-on's pinned address and checked against its pinned SHA-256 (`crates/addons/src/manifest.rs`, printed by the media_tool_release example), and the cache keeps it until that file changes.
       - name: Restore ffmpeg
         id: ffmpeg
-        if: runner.os == 'Linux' && matrix.part == 'test'
+        if: runner.os == 'Linux'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/ffmpeg
           key: ffmpeg-${{ runner.os }}-${{ hashFiles('crates/addons/src/manifest.rs') }}
+          fail-on-cache-miss: true
 
-      - name: Download ffmpeg
-        if: runner.os == 'Linux' && matrix.part == 'test' && steps.ffmpeg.outputs.cache-hit != 'true'
-        run: |
-          release=$(cargo run --quiet --locked -p wirecatch-core --example media_tool_release -- ffmpeg)
-          read -r url sha256 program <<< "$release"
-          curl --fail --location --retry 3 --silent --show-error --output "$RUNNER_TEMP/ffmpeg.tar.xz" "$url"
-          echo "$sha256  $RUNNER_TEMP/ffmpeg.tar.xz" | sha256sum --check --strict
-          mkdir -p ~/ffmpeg
-          tar -xJf "$RUNNER_TEMP/ffmpeg.tar.xz" -C ~/ffmpeg
-          echo "$program" > ~/ffmpeg/program
+      - name: Require B's ffmpeg cache before any Cargo build
+        if: >-
+          runner.os == 'Linux' &&
+          (steps.ffmpeg.outputs.cache-hit != 'true' ||
+          steps.ffmpeg.outputs.cache-matched-key != 'ffmpeg-Linux-69993f7ba6737d45c4d1dc9bfe8f73207613de34ff7b1a9503775f2000c57a91')
+        run: exit 1
 
       - name: Use ffmpeg
-        if: runner.os == 'Linux' && matrix.part == 'test'
+        if: runner.os == 'Linux'
         run: |
           ffmpeg="$HOME/ffmpeg/$(cat ~/ffmpeg/program)"
           "$ffmpeg" -hide_banner -version | head -n 1
@@ -143,25 +279,22 @@ jobs:
 
       - name: Restore Deno
         id: deno
-        if: runner.os == 'Linux' && matrix.part == 'test'
+        if: runner.os == 'Linux'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/deno
           key: deno-${{ runner.os }}-${{ hashFiles('crates/addons/src/manifest.rs') }}
+          fail-on-cache-miss: true
 
-      - name: Download Deno
-        if: runner.os == 'Linux' && matrix.part == 'test' && steps.deno.outputs.cache-hit != 'true'
-        run: |
-          release=$(cargo run --quiet --locked -p wirecatch-core --example media_tool_release -- deno)
-          read -r url sha256 program <<< "$release"
-          curl --fail --location --retry 3 --silent --show-error --output "$RUNNER_TEMP/deno.zip" "$url"
-          echo "$sha256  $RUNNER_TEMP/deno.zip" | sha256sum --check --strict
-          mkdir -p ~/deno
-          unzip -q "$RUNNER_TEMP/deno.zip" -d ~/deno
-          echo "$program" > ~/deno/program
+      - name: Require B's Deno cache before any Cargo build
+        if: >-
+          runner.os == 'Linux' &&
+          (steps.deno.outputs.cache-hit != 'true' ||
+          steps.deno.outputs.cache-matched-key != 'deno-Linux-69993f7ba6737d45c4d1dc9bfe8f73207613de34ff7b1a9503775f2000c57a91')
+        run: exit 1
 
       - name: Use Deno
-        if: runner.os == 'Linux' && matrix.part == 'test'
+        if: runner.os == 'Linux'
         run: |
           deno="$HOME/deno/$(cat ~/deno/program)"
           "$deno" --version | head -n 1
@@ -169,10 +302,11 @@ jobs:
           echo "WIRECATCH_REQUIRE_DENO=1" >> "$GITHUB_ENV"
 
       - name: Install pinned yt-dlp
-        if: matrix.part == 'test'
+        env:
+          CARGO_LOG: cargo::compiler::fingerprint=info
         shell: pwsh
         run: |
-          $release = cargo run --quiet --locked -p wirecatch-core --example media_tool_release -- ytdlp
+          $release = node "$env:RUNNER_TEMP/wc-trace.cjs" ytdlp
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $url, $sha256, $program = $release -split ' ', 3
           $binary = Join-Path $env:RUNNER_TEMP $program
@@ -186,102 +320,13 @@ jobs:
           "WIRECATCH_TEST_YTDLP=$binary" >> $env:GITHUB_ENV
           "WIRECATCH_REQUIRE_YTDLP=1" >> $env:GITHUB_ENV
 
-      # Every test binary runs even after one fails, so one failure cannot hide what the others would show. Only a test that hangs ends the run, by name, well inside the job's limit (D174).
-      # Windows leaves out `clippy-linux`, a partial Linux lint for machines without Linux: the Ubuntu job lints Linux in full.
-      - name: Gate (Rust ${{ matrix.part }})
-        run: node scripts/gate.mjs rust-${{ matrix.part }} --no-fail-fast ${{ runner.os == 'Windows' && matrix.part == 'lint' && '--skip=clippy-linux' || '' }}
-
-      # Reproduce the member-only delta of pinned rust-cache's cache-workspace-crates.
-      # V2 keeps complete build-unit directories, including test executables, not excluded backports.
-      - name: Measure the cold seed after the complete gate
-        id: seed
+      - name: Gate (Rust test, including Windows backports and HTTP/3)
         env:
-          PAYLOAD_MIB: ${{ matrix.os == 'windows-latest' && '785' || '750' }}
-        if: steps.delta.outputs.cache-hit != 'true' && github.event.before == 'dcb9a07b04661a5f9c94da2456d69a74ce1d12ae' && github.run_attempt == 1
+          CARGO_LOG: cargo::compiler::fingerprint=info
         shell: bash
         run: |
-          node <<'NODE' > workspace-files.txt
-          const { execFileSync } = require('node:child_process');
-          const { existsSync, readdirSync, writeFileSync } = require('node:fs');
-          const args = ['metadata', '--locked', '--format-version', '1', '--all-features', '--no-deps'];
-          const { packages } = JSON.parse(execFileSync('cargo', args, { maxBuffer: 16 * 1024 * 1024 }));
-          const libs = new Set(['lib', 'cdylib', 'dylib', 'rlib', 'staticlib', 'proc-macro']);
-          const members = new Set();
-          const deps = new Set();
-          for (const pkg of packages) {
-            members.add(pkg.name);
-            const names = pkg.targets.filter(t => t.kind.some(k => libs.has(k))).map(t => t.name);
-            for (const name of names) members.add(name.replaceAll('-', '_'));
-            for (const name of [pkg.name, ...names]) {
-              const stem = name.replaceAll('-', '_');
-              deps.add(stem);
-              deps.add('lib' + stem);
-            }
-          }
-          const built = new Set();
-          const libraries = [];
-          for (const dir of ['build', 'deps', '.fingerprint']) {
-            const keep = dir === 'deps' ? deps : members;
-            const root = 'target/debug/' + dir;
-            // Cargo 1.100 nests the fingerprint and output in each build unit.
-            if (dir !== 'build' && !existsSync(root)) continue;
-            for (const name of readdirSync(root)) {
-              if (!keep.has(name) && !keep.has(name.replace(/-[^-]+$/, ''))) continue;
-              const path = root + '/' + name;
-              console.log(path);
-              if (dir !== 'build' || !members.has(name)) continue;
-              built.add(name);
-              for (const unit of readdirSync(path)) {
-                const base = path + '/' + unit;
-                const out = base + '/out';
-                if (existsSync(out) && readdirSync(out).some(file => file.endsWith('.rlib'))) libraries.push(base);
-              }
-            }
-          }
-          const missing = packages.filter(pkg => !built.has(pkg.name)).map(pkg => pkg.name);
-          console.error('Workspace members:', packages.length, 'not in V2 build:', missing, 'library units:', libraries.length);
-          if (packages.length !== 26 || missing.length) throw new Error('Incomplete workspace delta');
-          writeFileSync('libraries.txt', libraries.join('\n'));
-          NODE
-          test -s workspace-files.txt
-          wc -l workspace-files.txt
-          time tar --posix --zstd -cf workspace-delta.tar.zst -T workspace-files.txt
-          bytes=$(wc -c < workspace-delta.tar.zst)
-          echo "Workspace delta: $bytes bytes"
-          sha256sum workspace-delta.tar.zst
-          if (( bytes <= PAYLOAD_MIB * 1024 * 1024 )); then
-            echo 'bounded=true' >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::No upload: workspace delta exceeds the $PAYLOAD_MIB MiB payload budget."
-            if test -s libraries.txt; then
-              echo 'Workspace library units only, compressed bytes (measurement only):'
-              tar --posix --zstd -cf - -T libraries.txt | wc -c
-            fi
-            if grep -E '/(lib)?wirecatch[-_](core|engine)(-|$)' workspace-files.txt > focused.txt; then
-              echo 'Core and engine only, compressed bytes (measurement only):'
-              tar --posix --zstd -cf - -T focused.txt | wc -c
-            fi
-          fi
-
-      - name: Save the bounded seed only in this draft's namespace
-        if: steps.seed.outputs.bounded == 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: workspace-delta.tar.zst
-          key: ${{ steps.source.outputs.key }}
-
-      - name: Check that the seed exists
-        if: steps.seed.outputs.bounded == 'true'
-        id: saved
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          lookup-only: true
-          path: workspace-delta.tar.zst
-          key: ${{ steps.source.outputs.key }}
-
-      - name: Require confirmation of the exact seed
-        if: steps.seed.outputs.bounded == 'true' && steps.saved.outputs.cache-hit != 'true'
-        run: exit 1
+          set -o pipefail
+          node scripts/gate.mjs rust-test --no-fail-fast 2>&1 | node "$RUNNER_TEMP/wc-trace.cjs"
 
       - name: Disk margin
         if: always()
