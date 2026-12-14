@@ -7,7 +7,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Bounds, Context, DisplayId, Div, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point, Render,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
     ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, UniformListScrollHandle, Window, WindowBackgroundAppearance, WindowBounds,
     WindowHandle, WindowKind, WindowOptions, div, point, px, size, uniform_list,
@@ -39,27 +39,42 @@ fn menu_size(list_height: Option<Pixels>) -> gpui_kit::Size<Pixels> {
     size(px(264.), content + px(2. * (INSET + 1.)))
 }
 
-fn bounds(anchor: Point<Pixels>, work: Bounds<Pixels>) -> Bounds<Pixels> {
-    let menu = menu_size(None);
-    let place = |cursor: Pixels, start: Pixels, end: Pixels, length: Pixels| {
-        let origin = if cursor - start >= length {
-            cursor - length
-        } else {
-            cursor
-        };
-        origin.min(end - length - px(4.)).max(start + px(4.))
-    };
-    Bounds::new(
-        point(
-            place(anchor.x, work.left(), work.right(), menu.width),
-            place(anchor.y, work.top(), work.bottom(), menu.height),
-        ),
-        menu,
+fn center(icon: tray_icon::Rect) -> tray_icon::dpi::PhysicalPosition<f64> {
+    tray_icon::dpi::PhysicalPosition::new(
+        icon.position.x + f64::from(icon.size.width) / 2.,
+        icon.position.y + f64::from(icon.size.height) / 2.,
     )
 }
 
+// Work and icon coordinates are absolute, including on displays left of the primary.
+fn root_bounds(icon: tray_icon::Rect, scale: f64, work: Bounds<Pixels>) -> Bounds<Pixels> {
+    let at = center(icon).to_logical::<f32>(scale);
+    let menu = menu_size(None);
+    let mut origin = point(px(at.x) - menu.width / 2., px(at.y) - menu.height / 2.);
+    if px(at.y) >= work.bottom() {
+        origin.y = work.bottom() - menu.height;
+    } else if px(at.y) <= work.top() {
+        origin.y = work.top();
+    } else if px(at.x) <= work.left() {
+        origin.x = work.left();
+    } else if px(at.x) >= work.right() {
+        origin.x = work.right() - menu.width;
+    } else {
+        // The overflow tray floats inside the work area. Leave its icon visible.
+        let top = px(icon.position.to_logical::<f32>(scale).y);
+        origin.y = if top - work.top() >= menu.height {
+            top - menu.height
+        } else {
+            top + px(icon.size.to_logical::<f32>(scale).height)
+        };
+    }
+    origin.x = origin.x.min(work.right() - menu.width).max(work.left());
+    origin.y = origin.y.min(work.bottom() - menu.height).max(work.top());
+    Bounds::new(origin, menu)
+}
+
 #[cfg(windows)]
-pub(super) fn show(anchor: tray_icon::dpi::PhysicalPosition<f64>, cx: &mut App) {
+pub(super) fn show(icon: tray_icon::Rect, cx: &mut App) {
     use super::Tray;
     use crate::lifecycle;
 
@@ -71,13 +86,12 @@ pub(super) fn show(anchor: tray_icon::dpi::PhysicalPosition<f64>, cx: &mut App) 
         closing::may_have_closed(panel.update(cx, |_, window, _| window.remove_window()));
         return;
     }
-    let cursor = anchor.cast::<i32>();
+    let cursor = center(icon).cast::<i32>();
     let placement =
         wirecatch_shell::appearance::tray_monitor(cursor.x, cursor.y).and_then(|(id, scale)| {
             let display = cx.find_display(DisplayId::new(id))?;
             let work = display.visible_bounds();
-            let at = anchor.to_logical::<f32>(scale);
-            let rect = bounds(point(px(at.x), px(at.y)), work);
+            let rect = root_bounds(icon, scale, work);
             rect.is_contained_within(&work)
                 .then_some((display.id(), rect))
         });
@@ -638,32 +652,45 @@ mod tests {
     }
 
     #[test]
-    fn right_release_uses_the_icon_when_the_cursor_is_on_another_display() {
+    fn right_release_centers_on_the_icon_even_if_the_cursor_is_elsewhere() {
         assert!(matches!(
             click(MouseButton::Left, MouseButtonState::Up, -70.),
             Some(Clicked::Icon)
         ));
         assert!(click(MouseButton::Right, MouseButtonState::Down, -70.).is_none());
         let work = Bounds::new(point(px(-1920.), px(0.)), size(px(1920.), px(1040.)));
-        for (x, expected) in [(-70., -70.), (500., -75.)] {
-            let Some(Clicked::Context(anchor)) = click(MouseButton::Right, MouseButtonState::Up, x)
+        for x in [-70., 500.] {
+            let Some(Clicked::Context(icon)) = click(MouseButton::Right, MouseButtonState::Up, x)
             else {
                 panic!("right release must open the context menu");
             };
-            assert_eq!(anchor, PhysicalPosition::new(expected, 1575.));
-            let at = anchor.to_logical::<f32>(1.5);
-            let menu = bounds(point(px(at.x), px(at.y)), work);
-            assert!(menu.is_contained_within(&work));
-            assert_eq!(menu.bottom(), work.bottom() - px(4.));
+            assert_eq!(center(icon), PhysicalPosition::new(-75., 1575.));
+            let menu = root_bounds(icon, 1.5, work);
+            assert_eq!(menu.bottom_right(), work.bottom_right());
         }
-        for corner in [
-            work.origin,
-            work.top_right(),
-            work.bottom_left(),
-            work.bottom_right(),
-        ] {
-            assert!(bounds(corner, work).is_contained_within(&work));
-        }
+    }
+
+    #[test]
+    fn menu_meets_the_taskbar_or_the_overflow_icon_at_fractional_scale() {
+        let work = Bounds::new(point(px(-1536.), px(0.)), size(px(1536.), px(816.)));
+        let menu = |x, y| {
+            root_bounds(
+                Rect {
+                    position: PhysicalPosition::new(x, y),
+                    size: PhysicalSize::new(40, 40),
+                },
+                1.25,
+                work,
+            )
+        };
+        let bottom = menu(-270., 1020.);
+        assert_eq!(bottom.bottom(), work.bottom());
+        assert_eq!(bottom.center().x, px(-200.));
+        assert_eq!(menu(-270., -40.).top(), work.top());
+        assert_eq!(menu(-1960., 480.).left(), work.left());
+        assert_eq!(menu(0., 480.).right(), work.right());
+        assert_eq!(menu(-270., 900.).bottom(), px(720.));
+        assert_eq!(menu(-270., 100.).top(), px(112.));
     }
 
     fn launch(
@@ -678,7 +705,7 @@ mod tests {
                 choices,
                 clicks,
                 display.id(),
-                bounds(area.bottom_right(), area),
+                Bounds::new(area.origin, menu_size(None)),
                 cx,
             )
         });
