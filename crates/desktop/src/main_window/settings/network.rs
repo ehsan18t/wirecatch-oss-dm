@@ -11,8 +11,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Axis, ElementId, Entity, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div,
+    AnyElement, App, Axis, ElementId, Entity, IntoElement, ParentElement as _, Styled as _, Window,
+    div,
 };
 use wirecatch_protocol::ProxyServerId;
 use wirecatch_protocol::app::{AppSettingsPatch, Setting, Update};
@@ -21,27 +21,27 @@ use wirecatch_protocol::proxy::{
 };
 use wirecatch_shell::api;
 
-use super::{SettingEdit, Typing, change, current, edit, list_field};
+use super::choices::{Options, picker};
+use super::{Pickers, SettingEdit, Typing, change, current, edit, list_field};
 use crate::backend::{command, command_saying};
 use crate::library::Library;
 use crate::main_window::proxy_dialog::{self, Users};
 use crate::text;
 use crate::ui::{Role, Typed as _};
 
-const SYSTEM: &str = "system";
-const DIRECT: &str = "direct";
-
-pub(super) fn page(library: &Entity<Library>, fold: &super::Fold, cx: &App) -> SettingPage {
+pub(super) fn page(pickers: Pickers<'_>, fold: &super::Fold) -> SettingPage {
+    let library = pickers.library;
     SettingPage::new(super::Page::Network.title())
         .resettable(false)
         .groups([
-            proxy(library, cx),
+            proxy(pickers),
             local_network(library),
             advanced(library, fold),
         ])
 }
 
-fn proxy(library: &Entity<Library>, cx: &App) -> SettingGroup {
+fn proxy(pickers: Pickers<'_>) -> SettingGroup {
+    let library = pickers.library;
     let servers = {
         let library = library.clone();
         SettingField::render(move |_, _, cx| servers(&library, cx))
@@ -53,7 +53,7 @@ fn proxy(library: &Entity<Library>, cx: &App) -> SettingGroup {
     SettingGroup::new()
         .title("Proxy")
         .item(
-            SettingItem::new("Global proxy", global_proxy(library, cx))
+            global_proxy(pickers)
                 .description("Used by every queue without a proxy of its own. Updates and add-ons use the Main queue's proxy.")
                 .keywords(["proxy", "socks", "socks5", "http", "firewall", "vpn", "office", "direct", "system"]),
         )
@@ -117,42 +117,31 @@ fn local_network(library: &Entity<Library>) -> SettingGroup {
 }
 
 /// The global proxy: the system's, none, or a saved server.
-fn global_proxy(library: &Entity<Library>, cx: &App) -> SettingField<SharedString> {
-    let mut options = vec![
-        (
-            SharedString::from(SYSTEM),
-            SharedString::from("System proxy"),
-        ),
-        (SharedString::from(DIRECT), SharedString::from("No proxy")),
-    ];
-    options.extend(library.read(cx).proxies.iter().map(|proxy| {
-        (
-            SharedString::from(proxy.id.0.to_string()),
-            SharedString::from(proxy.settings.shown_name()),
-        )
-    }));
-    let (reading, picking) = (library.clone(), library.clone());
-    SettingField::dropdown(
-        options,
-        move |cx| match current(&reading, cx, |s| s.proxy.proxy, ProxyUse::System) {
-            ProxyUse::System => SYSTEM.into(),
-            ProxyUse::Direct => DIRECT.into(),
-            ProxyUse::Server(id) => id.0.to_string().into(),
+fn global_proxy(pickers: Pickers<'_>) -> SettingItem {
+    picker(
+        "global-proxy",
+        "Global proxy",
+        pickers,
+        Some("Search proxies"),
+        |library| {
+            let items = proxy_dialog::choices(library.proxies.iter());
+            let saved = library
+                .settings
+                .as_ref()
+                .map_or(ProxyUse::System, |s| s.proxy.proxy);
+            Options::new(items, Some(saved))
         },
-        move |key, cx| {
-            let picked = match key.as_ref() {
-                SYSTEM => Some(ProxyUse::System),
-                DIRECT => Some(ProxyUse::Direct),
-                key => picking
+        |library, picked, cx| {
+            if let ProxyUse::Server(id) = picked
+                && !library
                     .read(cx)
                     .proxies
                     .iter()
-                    .find(|proxy| proxy.id.0.to_string() == key)
-                    .map(|proxy| ProxyUse::Server(proxy.id)),
-            };
-            if let Some(picked) = picked {
-                edit(SettingEdit::Proxy(picked), cx);
+                    .any(|server| server.id == id)
+            {
+                return;
             }
+            edit(SettingEdit::Proxy(picked), cx);
         },
     )
 }

@@ -3,7 +3,7 @@
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, Size, StyleSized as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Axis, ElementId, Entity, InteractiveElement as _, IntoElement as _,
@@ -14,7 +14,7 @@ use wirecatch_protocol::app::{
     AppSettingsPatch, Category, CategoryRule, PortablePath, WhenFileExists,
 };
 
-use super::{SettingEdit, Typing, change, choice, current, edit, list_field};
+use super::{Pickers, SettingEdit, Typing, change, choice, current, edit, list_field};
 use crate::backend::Backend;
 use crate::library::Library;
 use crate::ui::{PathText, Role, Typed as _, tooltip};
@@ -39,16 +39,17 @@ const FOLDER_WIDTH: f32 = 220.;
 /// Wrap the folder and Change together before the editor gets narrower than its placeholder.
 const EXTENSIONS_WIDTH: f32 = 160.;
 
-pub(super) fn page(library: &Entity<Library>) -> SettingPage {
+pub(super) fn page(pickers: Pickers<'_>) -> SettingPage {
     SettingPage::new(super::Page::Files.title())
         .resettable(false)
-        .groups([where_files_go(library)])
+        .groups([where_files_go(pickers)])
 }
 
-fn where_files_go(library: &Entity<Library>) -> SettingGroup {
+fn where_files_go(pickers: Pickers<'_>) -> SettingGroup {
+    let library = pickers.library;
     let folder = {
         let library = library.clone();
-        SettingField::render(move |_, _, cx| download_folder(&library, cx))
+        SettingField::render(move |options, _, cx| download_folder(&library, options.size(), cx))
     };
     let types = {
         let library = library.clone();
@@ -63,17 +64,16 @@ fn where_files_go(library: &Entity<Library>) -> SettingGroup {
                 .keywords(["location", "directory", "path", "save", "destination"]),
         )
         .item(
-            SettingItem::new(
+            choice(
+                "file-exists",
                 "If the file is already in the folder",
-                choice(
-                    library,
-                    WHEN_FILE_EXISTS,
-                    |s| s.when_file_exists,
-                    |when| AppSettingsPatch {
-                        when_file_exists: Some(when),
-                        ..AppSettingsPatch::default()
-                    },
-                ),
+                pickers,
+                WHEN_FILE_EXISTS,
+                |s| s.when_file_exists,
+                |when| AppSettingsPatch {
+                    when_file_exists: Some(when),
+                    ..AppSettingsPatch::default()
+                },
             )
             .description("A file counts as already there when it has the same name and size, and came from the same link. A file that only shares the name is always saved under a new name.")
             .keywords(["duplicate", "exists", "overwrite", "replace", "skip", "rename", "keep both", "ask"]),
@@ -97,7 +97,7 @@ fn shown_folder(folder: &PortablePath, cx: &App) -> String {
         )
 }
 
-fn download_folder(library: &Entity<Library>, cx: &App) -> AnyElement {
+fn download_folder(library: &Entity<Library>, size: Size, cx: &App) -> AnyElement {
     let folder = current(
         library,
         cx,
@@ -109,12 +109,12 @@ fn download_folder(library: &Entity<Library>, cx: &App) -> AnyElement {
         .w_full()
         .gap_2()
         .child(
-            div()
+            h_flex()
                 .id("download-folder")
                 .flex_1()
                 .min_w_0()
                 .px_2()
-                .py_1()
+                .input_h(size)
                 .border_1()
                 .border_color(theme.border)
                 .rounded(theme.radius)
@@ -124,7 +124,7 @@ fn download_folder(library: &Entity<Library>, cx: &App) -> AnyElement {
         )
         .child(
             Button::new("change-download-folder")
-                .small()
+                .with_size(size)
                 .outline()
                 .label("Change")
                 .on_click(|_, _, cx| {

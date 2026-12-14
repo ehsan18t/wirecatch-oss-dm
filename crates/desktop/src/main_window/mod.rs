@@ -914,7 +914,7 @@ impl Render for MainWindow {
                     div(),
                     div().flex_1().min_h_0().children(self.queue_page.clone()),
                 ),
-                Screen::Settings => self.settings(cx),
+                Screen::Settings => self.settings(window, cx),
                 Screen::Shortcuts => layout::body(
                     self.navigation(rail, cx),
                     div(),
