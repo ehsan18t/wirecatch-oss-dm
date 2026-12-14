@@ -773,7 +773,7 @@ pub fn kept_bytes(kept: &[(u64, u64)]) -> u64 {
 pub enum Ended {
     /// Exit status 0, and the file is exactly the expected one.
     Exact,
-    /// Another exit status, and nothing at the file's final name.
+    /// Exit status 1 for a download error, and nothing at the file's final name.
     Refused,
 }
 
@@ -794,6 +794,7 @@ pub fn safe_end(ran: &Ran, scratch: &Scratch, name: &str, seed: u64, len: u64) -
         }
         Ended::Exact
     } else {
+        assert_eq!(ran.code, Some(1), "unexpected exit; stderr: {}", ran.stderr);
         assert!(
             !path.exists(),
             "exit status {:?} but a file is at the final name; stderr: {}",
