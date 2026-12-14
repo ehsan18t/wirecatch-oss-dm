@@ -12,10 +12,10 @@ use wirecatch_protocol::app::{
 };
 use wirecatch_protocol::extension::MediaKind;
 
-use crate::common::{Harness, TestResult, extension, test_data};
+use crate::common::{Harness, PATIENCE, TestResult, extension, test_data};
 use crate::media_support::{
-    FileServer, Releases, choice_requested, harness, install, media_capture, mp4_data, publish,
-    real_ffmpeg, select, tell_tool, use_real_ffmpeg, ytdlp_calls,
+    FileServer, Releases, choice_requested, harness, hold_tool, install, media_capture, mp4_data,
+    publish, real_ffmpeg, select, tell_tool, use_real_ffmpeg, ytdlp_calls,
 };
 use wirecatch_engine::units::{KIB, KIB_USIZE};
 
@@ -199,14 +199,14 @@ async fn a_page_offers_formats_subtitles_and_chapters() -> TestResult {
 async fn a_video_saved_as_mp4_is_converted_with_subtitles_and_chapters() -> TestResult {
     let server = FileServer::start().await;
     let h = ready(&server).await?;
-    tell_tool(&h, "ffmpeg-delay-ms", "1500")?;
     let choice = choice_for(&h, &server, 2).await?;
     let uhd = choice.options[0].id.clone();
     let mut pick = selection(&uhd, OutputFormat::Mp4);
     pick.subtitles = vec!["sub:en".into(), "auto:de-orig".into()];
     pick.languages = LanguageSource::Picked;
     pick.chapters = true;
-    let id = h.manager.choose_media(choice.id, pick).await.unwrap();
+    let conversion = hold_tool(&h, "hold-conversion")?;
+    let id = tokio::time::timeout(PATIENCE, h.manager.choose_media(choice.id, pick)).await??;
 
     let converting = h
         .wait_for(id, "the conversion with its progress", |r| {
@@ -215,6 +215,7 @@ async fn a_video_saved_as_mp4_is_converted_with_subtitles_and_chapters() -> Test
         })
         .await;
     assert_eq!(converting.status, DownloadStatus::Processing);
+    drop(conversion);
     let done = h.wait_status(id, DownloadStatus::Completed).await;
     assert_eq!(
         extension(&done.file_name),

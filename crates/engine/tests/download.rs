@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use wirecatch_engine::units::{KIB, KIB_USIZE, MIB, MIB_USIZE};
 use wirecatch_engine::{
-    CancellationToken, DownloadRequest, Error, ExistingFile, Outcome, PathRejected, PrivateNetwork,
-    Progress, RemoteFile, download,
+    Backoff, CancellationToken, DownloadRequest, Error, ExistingFile, Outcome, PathRejected,
+    PrivateNetwork, Progress, RemoteFile, download,
 };
 use wirecatch_test_support::http::{Busy, Config, TestServer};
 use wirecatch_test_support::resume::{SavedRun, asked_again, kept_ranges, write_resume_file};
@@ -807,12 +807,15 @@ async fn retries_dropped_connections() {
     .await;
     let dir = private_dir("retry").unwrap();
 
-    let outcome = run(request(&server, "flaky.bin", &dir, 4)).await.unwrap();
+    let mut req = request(&server, "flaky.bin", &dir, 4);
+    req.options.retry_backoff = Backoff::new(Duration::from_millis(10), Duration::from_millis(40));
+    let outcome = run(req).await.unwrap();
 
     let Outcome::Completed { path, .. } = outcome else {
         panic!("not completed: {outcome:?}")
     };
     assert_eq!(std::fs::read(path).unwrap(), server.data);
+    assert_eq!(server.stats.disconnects.load(Ordering::SeqCst), 3);
     assert!(server.stats.requests.load(Ordering::SeqCst) > 3);
     dir.remove().unwrap();
 }

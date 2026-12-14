@@ -170,6 +170,8 @@ pub struct Stats {
     pub requests: AtomicUsize,
     /// Most bodies served at the same time.
     pub max_concurrent: AtomicUsize,
+    /// Bodies actually cut short by `drop_first`.
+    pub disconnects: AtomicUsize,
     /// Requests turned away by `max_connections`.
     pub refused: AtomicUsize,
     /// Every request, in the order they arrived.
@@ -623,6 +625,7 @@ fn body(
             if let Some(after) = abort_after
                 && sent >= after
             {
+                live.0.disconnects.fetch_add(1, Ordering::SeqCst);
                 let err =
                     std::io::Error::new(std::io::ErrorKind::ConnectionReset, "injected disconnect");
                 return Some((Err(err), (end, sent, live)));
