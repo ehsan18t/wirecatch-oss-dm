@@ -56,7 +56,7 @@ enum Clicked {
     Icon,
     Menu(String),
     #[cfg(any(windows, test))]
-    Context(tray_icon::dpi::PhysicalPosition<f64>),
+    Context(tray_icon::Rect),
 }
 
 fn icon_click(event: &TrayIconEvent) -> Option<Clicked> {
@@ -74,19 +74,12 @@ fn icon_click(event: &TrayIconEvent) -> Option<Clicked> {
             rect,
             ..
         } => {
-            // Keyboard invocation can leave the cursor on another monitor.
-            let origin = rect.position;
-            let (w, h) = (f64::from(rect.size.width), f64::from(rect.size.height));
-            let mut anchor = *position;
-            if w > 0.
-                && h > 0.
-                && (!(origin.x..origin.x + w).contains(&position.x)
-                    || !(origin.y..origin.y + h).contains(&position.y))
-            {
-                anchor.x = origin.x + w / 2.;
-                anchor.y = origin.y + h / 2.;
+            let mut icon = *rect;
+            if icon.size.width == 0 || icon.size.height == 0 {
+                icon.position = *position;
+                icon.size = tray_icon::dpi::PhysicalSize::default();
             }
-            Some(Clicked::Context(anchor))
+            Some(Clicked::Context(icon))
         }
         _ => None,
     }
@@ -360,7 +353,7 @@ fn on_click(click: Clicked, cx: &mut App) {
     }
     let id = match click {
         #[cfg(windows)]
-        Clicked::Context(anchor) => return popup::show(anchor, cx),
+        Clicked::Context(icon) => return popup::show(icon, cx),
         #[cfg(all(test, not(windows)))]
         Clicked::Context(_) => return,
         Clicked::Icon => return main_window::bring_up(&Asked::Window, cx),
