@@ -1111,7 +1111,10 @@ mod tests {
                 "never reaches the file",
             ),
             (
-                EngineError::RedirectWithoutLocation { url: "u".into() },
+                EngineError::RedirectWithoutLocation {
+                    status: 302,
+                    url: "u".into(),
+                },
                 "broken redirect",
             ),
         ] {
