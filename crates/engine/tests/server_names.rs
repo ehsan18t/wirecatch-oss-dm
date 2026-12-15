@@ -93,7 +93,7 @@ async fn name_from_disposition(value: &str, tag: &str) -> TestResult<String> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_raw_byte_in_the_plain_name_does_not_lose_the_encoded_name() -> TestResult {
     let name = name_from_header(
-        b"Content-Disposition: attachment; filename=\"r\xC3\xA9sum\xC3\xA9.pdf\"; filename*=UTF-8''r%C3%A9sum%C3%A9.pdf\r\n",
+        b"Content-Disposition: attachment; filename=\"caf\xC3\xA9.pdf\"; filename*=UTF-8''r%C3%A9sum%C3%A9.pdf\r\n",
         "raw-plain-and-encoded",
     )
     .await?;

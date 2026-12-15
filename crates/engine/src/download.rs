@@ -779,7 +779,7 @@ mod tests {
             status,
             url: "https://x/f".into(),
         };
-        for code in REFUSED_LINK_STATUSES {
+        for code in [401, 403, 404, 410] {
             assert!(still_stands(&saved, &Err(status(code))), "{code}");
         }
         let proves_nothing = [

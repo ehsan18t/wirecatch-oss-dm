@@ -15,6 +15,7 @@ const RESULT = /\btest (.+) \.\.\. /;
 const TEST_MODE = / - (?:should panic|compile fail|compile)$/;
 /** A binary's first and last lines: one that aborts prints no last line. */
 const BINARY_EDGE = /\btest result: |\brunning \d+ tests?\b/;
+const PASSED = /^test result: ok\. [1-9]\d* passed;/;
 
 /** The signals that end this process: the test binaries, in their own group, would run on. */
 const ENDING_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
@@ -126,6 +127,7 @@ export function runWithTestLimit(
     limitMs = singleThread ? NOTICE_MS + LIMIT_AFTER_NOTICE_MS : LIMIT_AFTER_NOTICE_MS,
     drainMs = DRAIN_MS,
     output = process.stdout,
+    requirePassingTest = false,
   } = {},
 ) {
   return new Promise((resolve, reject) => {
@@ -139,6 +141,7 @@ export function runWithTestLimit(
     });
     let hung = null;
     let rest = '';
+    let sawPassingTest = false;
     const live = () => child.pid && child.exitCode === null && child.signalCode === null;
     const stop = () => {
       if (live()) stopTree(child);
@@ -160,7 +163,10 @@ export function runWithTestLimit(
       output.write(chunk);
       const lines = (rest + chunk).split('\n');
       rest = lines.pop();
-      lines.forEach(watch.line);
+      for (const line of lines) {
+        watch.line(line);
+        if (requirePassingTest && PASSED.test(line)) sawPassingTest = true;
+      }
       watch.partial?.(rest);
     });
     child.on('exit', () => {
@@ -177,7 +183,12 @@ export function runWithTestLimit(
       else if (signal && killedBy)
         reject(new GateError(`${describe(command, args)} stopped by ${killedBy}.`));
       else if (status === 0) {
-        resolve();
+        // Cargo exits successfully even when a filter matches no tests.
+        if (requirePassingTest && !sawPassingTest) {
+          reject(new TestCommandFailed(`${describe(command, args)} passed no tests.`));
+        } else {
+          resolve();
+        }
       } else {
         reject(
           new TestCommandFailed(`${describe(command, args)} failed with status ${String(status)}.`),

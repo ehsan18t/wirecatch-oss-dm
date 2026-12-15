@@ -858,7 +858,10 @@ async fn pausing_while_a_connection_waits_for_a_greeting_returns_at_once() {
     let cancel = CancellationToken::new();
     let progress = Arc::new(Progress::default());
     let seen = progress.clone();
-    cancel_when(&cancel, move || seen.done() >= MIB);
+    let stats = server.stats.clone();
+    cancel_when(&cancel, move || {
+        seen.done() >= MIB && stats.max_sessions.load(Ordering::SeqCst) >= 2
+    });
     let outcome = tokio::time::timeout(
         PATIENCE,
         download(
@@ -872,6 +875,7 @@ async fn pausing_while_a_connection_waits_for_a_greeting_returns_at_once() {
     .unwrap();
 
     assert!(matches!(outcome, Outcome::Paused { .. }), "{outcome:?}");
+    assert!(server.stats.max_sessions.load(Ordering::SeqCst) >= 2);
     dir.remove().unwrap();
 }
 

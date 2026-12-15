@@ -786,6 +786,9 @@ fn asks_too_much(headers: &HeaderMap, max: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{self, ErrorKind};
+    use std::sync::atomic::Ordering;
+
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
 
@@ -825,7 +828,7 @@ Host: test
     }
 
     /// Asks `server` for a file and reads until it ends the answer, whole or broken off.
-    async fn ask(server: &TestServer) {
+    async fn ask(server: &TestServer) -> (Vec<u8>, io::Result<usize>) {
         let url = server.url("file");
         let address = (url.host_str().unwrap(), url.port().unwrap());
         let mut stream = TcpStream::connect(address).await.unwrap();
@@ -834,9 +837,10 @@ Host: test
             .await
             .unwrap();
         let mut answer = Vec::new();
-        let ended = tokio::time::timeout(PATIENCE, stream.read_to_end(&mut answer));
-        // A broken-off answer may end in a reset; what the server sent is what the test reads.
-        let (Ok(Ok(_) | Err(_)) | Err(_)) = ended.await;
+        let ended = tokio::time::timeout(PATIENCE, stream.read_to_end(&mut answer))
+            .await
+            .expect("the response must close, not stall");
+        (answer, ended)
     }
 
     #[tokio::test]
@@ -846,10 +850,33 @@ Host: test
             ..Config::default()
         };
         let server = TestServer::start(vec![7; 10_000], config).await;
-        ask(&server).await;
-        ask(&server).await;
+        let (cut_off, ended) = ask(&server).await;
+        if let Err(error) = ended {
+            assert!(
+                matches!(
+                    error.kind(),
+                    ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
+                ),
+                "an unexpected read error: {error}"
+            );
+        }
+        assert!(
+            cut_off.len() < server.data.len(),
+            "the first answer was not cut off"
+        );
+
+        let (whole, ended) = ask(&server).await;
+        ended.unwrap();
+        assert!(whole.starts_with(b"HTTP/1.1 200 OK\r\n"));
+        let header_end = whole
+            .windows(4)
+            .position(|bytes| bytes == b"\r\n\r\n")
+            .unwrap();
+        assert_eq!(&whole[header_end + 4..], server.data);
+
         let sent: Vec<_> = server.stats.seen().iter().map(super::Seen::sent).collect();
         assert_eq!(sent, [1000, 10_000]);
+        assert_eq!(server.stats.disconnects.load(Ordering::SeqCst), 1);
     }
 
     #[test]

@@ -10,6 +10,7 @@ use wirecatch_engine::{
     Backoff, CancellationToken, DownloadRequest, Error, ExistingFile, Outcome, PathRejected,
     PrivateNetwork, Progress, RemoteFile, download,
 };
+use wirecatch_test_support::files::FileServer;
 use wirecatch_test_support::http::{Busy, Config, TestServer};
 use wirecatch_test_support::resume::{SavedRun, asked_again, kept_ranges, write_resume_file};
 use wirecatch_test_support::{PATIENCE, QUIET, TestResult, files_in, private_dir, test_data};
@@ -761,26 +762,29 @@ async fn a_disk_error_names_the_file_and_what_failed() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn starts_over_when_the_remote_file_changed() {
-    let server = TestServer::start(
-        test_data(2 * MIB_USIZE),
-        Config {
-            ranges: true,
-            etag: Some("\"v1\"".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    server.hold_bodies_after(256 * KIB);
+    let file = "c.bin";
+    let saved_bytes = 256 * KIB;
+    let old = test_data(2 * MIB_USIZE);
+    let new: Vec<_> = old.iter().map(|byte| !byte).collect();
+    let server = FileServer::start().await;
+    server.put(file, old);
+    server.set_version(file, Some("\"v1\""), true);
+    server.hold_after(file, saved_bytes);
     let dir = private_dir("changed").unwrap();
+    let request = || {
+        let mut req = DownloadRequest::new(server.url(file), dir.to_path_buf());
+        req.options.connections = 4;
+        req.options.min_split = 128 * KIB;
+        req
+    };
 
-    let paused = pause_midway(request(&server, "c.bin", &dir, 4), 256 * KIB)
-        .await
-        .unwrap();
+    let paused = pause_midway(request(), saved_bytes).await.unwrap();
     assert!(matches!(paused, Outcome::Paused { .. }));
 
-    server.release_bodies();
-    server.configure(|c| c.etag = Some("\"v2\"".into()));
-    let outcome = run(request(&server, "c.bin", &dir, 4)).await.unwrap();
+    server.release(file);
+    server.put(file, new.clone());
+    server.set_version(file, Some("\"v2\""), true);
+    let outcome = run(request()).await.unwrap();
 
     let Outcome::Completed {
         path, resumed_from, ..
@@ -788,9 +792,9 @@ async fn starts_over_when_the_remote_file_changed() {
     else {
         panic!("not completed: {outcome:?}")
     };
-    assert_eq!(path, dir.join("c.bin"), "should reuse the same name");
+    assert_eq!(path, dir.join(file), "should reuse the same name");
     assert_eq!(resumed_from, 0);
-    assert_eq!(std::fs::read(path).unwrap(), server.data);
+    assert_eq!(std::fs::read(path).unwrap(), new);
     dir.remove().unwrap();
 }
 
@@ -1145,19 +1149,12 @@ async fn exact_path_continues_after_the_link_changes() {
     dir.remove().unwrap();
 }
 
-/// A server whose first answer is `503` with `Retry-After: 1`, so there is a
-/// second during which the link has not been proven yet.
-async fn slow_to_answer(content_disposition: &str) -> TestServer {
+async fn named_response(content_disposition: &str) -> TestServer {
     TestServer::start(
         test_data(256 * KIB_USIZE),
         Config {
             ranges: true,
             content_disposition: Some(content_disposition.to_string()),
-            busy: Some(Busy {
-                requests: 0..1,
-                status: 503,
-                retry_after: Some("1".into()),
-            }),
             ..Default::default()
         },
     )
@@ -1166,26 +1163,33 @@ async fn slow_to_answer(content_disposition: &str) -> TestServer {
 
 /// Runs `req`, checks that no path is known while the server has not answered
 /// yet, and returns the outcome with the path progress reported afterwards.
-async fn run_watching_path(req: DownloadRequest) -> TestResult<(Outcome, Option<PathBuf>)> {
+async fn run_watching_path(
+    server: &TestServer,
+    mut req: DownloadRequest,
+) -> TestResult<(Outcome, Option<PathBuf>)> {
+    let path = req.url.path().to_owned();
+    req.options.stall_timeout = 2 * PATIENCE;
     let progress = Arc::new(Progress::default());
+    server.hold();
     let task = tokio::spawn(download(req, progress.clone(), CancellationToken::new()));
-    tokio::time::sleep(QUIET).await;
+    server.wait_for_request(&path, PATIENCE).await;
     assert_eq!(
         progress.path(),
         None,
         "path known before the server answered"
     );
-    let outcome = task.await??;
+    server.release();
+    let outcome = tokio::time::timeout(PATIENCE, task).await???;
     Ok((outcome, progress.path()))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn progress_path_is_the_server_chosen_name_once_it_answers() {
-    let server = slow_to_answer("attachment; filename=\"report.pdf\"").await;
+    let server = named_response("attachment; filename=\"report.pdf\"").await;
     let dir = private_dir("progress-path").unwrap();
     std::fs::write(dir.join("report.pdf"), b"keep me").unwrap();
 
-    let (outcome, path) = run_watching_path(request(&server, "download?id=7", &dir, 4))
+    let (outcome, path) = run_watching_path(&server, request(&server, "download?id=7", &dir, 4))
         .await
         .unwrap();
 
@@ -1199,13 +1203,13 @@ async fn progress_path_is_the_server_chosen_name_once_it_answers() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn progress_path_is_the_exact_path_once_the_server_answers() {
-    let server = slow_to_answer("attachment; filename=\"ignored.pdf\"").await;
+    let server = named_response("attachment; filename=\"ignored.pdf\"").await;
     let dir = private_dir("progress-exact").unwrap();
     let target = dir.join("chosen").join("by-manager.bin");
     let mut req = request(&server, "file", &dir, 4);
     req.exact_path = Some(target.clone());
 
-    let (outcome, path) = run_watching_path(req).await.unwrap();
+    let (outcome, path) = run_watching_path(&server, req).await.unwrap();
 
     assert!(matches!(outcome, Outcome::Completed { .. }), "{outcome:?}");
     assert_eq!(path, Some(target));

@@ -510,22 +510,41 @@ async fn the_client_goes_through_the_system_proxy() {
 
 #[tokio::test]
 async fn a_stop_ends_a_check_that_has_not_answered() {
-    let cancel = CancellationToken::new();
-    let url = Url::parse("http://example.com/").unwrap();
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+    use wirecatch_test_support::PATIENCE;
+
+    let url = Url::parse("http://127.0.0.1:0/").unwrap();
     let options = DownloadOptions::default();
     let client = Clients::with_roots(&options, rustls::RootCertStore::empty())
         .build()
         .unwrap();
-    let (mut session, url) = Session::new(&url, &options, cancel.clone());
-    session.guard = Some(Guard(std::sync::Arc::new(|_| {
-        Box::pin(std::future::pending())
-    })));
-    cancel.cancel();
-    let sent = tokio::time::timeout(
-        wirecatch_test_support::PATIENCE,
-        send(&client, &url, &session, None, false),
-    )
-    .await
-    .expect("the stop ends the check");
-    assert!(matches!(sent.unwrap_err().error, Error::Cancelled));
+
+    for already_stopped in [false, true] {
+        let cancel = CancellationToken::new();
+        let checking = Arc::new(Notify::new());
+        let (mut session, url) = Session::new(&url, &options, cancel.clone());
+        let began = checking.clone();
+        session.guard = Some(Guard(Arc::new(move |_| {
+            let began = began.clone();
+            Box::pin(async move {
+                began.notify_one();
+                std::future::pending().await
+            })
+        })));
+        if already_stopped {
+            cancel.cancel();
+        }
+        let (sent, ()) = tokio::time::timeout(PATIENCE, async {
+            tokio::join!(send(&client, &url, &session, None, false), async {
+                if !already_stopped {
+                    checking.notified().await;
+                    cancel.cancel();
+                }
+            })
+        })
+        .await
+        .expect("the stop ends an unanswered check");
+        assert!(matches!(sent.unwrap_err().error, Error::Cancelled));
+    }
 }

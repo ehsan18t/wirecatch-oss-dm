@@ -590,16 +590,41 @@ mod tests {
 
     #[tokio::test]
     async fn many_frames_from_one_read_are_taken_in_order() {
+        use std::pin::Pin;
+        use std::task::{Context, Poll};
+        use tokio::io::ReadBuf;
+
+        struct Reads<'a> {
+            input: &'a [u8],
+            count: usize,
+        }
+        impl AsyncRead for Reads<'_> {
+            fn poll_read(
+                mut self: Pin<&mut Self>,
+                cx: &mut Context<'_>,
+                buf: &mut ReadBuf<'_>,
+            ) -> Poll<io::Result<()>> {
+                self.count += 1;
+                Pin::new(&mut self.input).poll_read(cx, buf)
+            }
+        }
+
         let bytes: Vec<u8> = (0..2000u32)
             .flat_map(|i| framed(i.to_string().as_bytes()))
             .collect();
-        let mut reader = bytes.as_slice();
+        let mut reader = Reads {
+            input: &bytes,
+            count: 0,
+        };
         let mut frames = FrameReader::default();
         for i in 0..2000u32 {
             assert_eq!(
                 frames.next(&mut reader).await.unwrap(),
                 Some(Frame::Body(i.to_string().into_bytes()))
             );
+            if i == 1 {
+                assert_eq!(reader.count, 1, "the second frame was buffered");
+            }
         }
         assert_eq!(frames.next(&mut reader).await.unwrap(), None);
     }
@@ -632,23 +657,25 @@ mod tests {
         let event = Message::Event {
             event: Event::QueuesChanged(Vec::new()),
         };
-        send(&mut written, event, 0).await.unwrap();
+        send(&mut written, event.clone(), 0).await.unwrap();
         assert!(
             written.is_empty(),
             "an event older clients cannot read was sent"
         );
 
+        send(&mut written, event.clone(), MIN_PROTOCOL_VERSION)
+            .await
+            .unwrap();
         send(
             &mut written,
             unsupported_call(3, CallMethod::Unknown),
-            wirecatch_protocol::MIN_PROTOCOL_VERSION,
+            MIN_PROTOCOL_VERSION,
         )
         .await
         .unwrap();
-        let sent: Message = frame::read_async(&mut written.as_slice())
-            .await
-            .unwrap()
-            .unwrap();
+        let mut reader = written.as_slice();
+        assert_eq!(frame::read_async(&mut reader).await.unwrap(), Some(event));
+        let sent: Message = frame::read_async(&mut reader).await.unwrap().unwrap();
         assert!(
             matches!(
                 sent,
@@ -662,6 +689,7 @@ mod tests {
             ),
             "{sent:?}"
         );
+        assert!(reader.is_empty(), "no extra messages");
     }
 
     /// A call the app lacks may come in a newer app; one newer than the connection should not

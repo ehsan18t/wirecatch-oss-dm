@@ -100,9 +100,8 @@ export function testArguments({ desktop, failFast }) {
 }
 
 /** The variable the tests that start the bridge read, from its one home. */
-export function bridgeVariable() {
-  const home = join('crates', 'test-support', 'src', 'bridge.rs');
-  const found = /\bBRIDGE_VARIABLE: &str = "(\w+)"/.exec(readFileSync(join(ROOT, home), 'utf8'));
+export function bridgeVariable(home = join(ROOT, 'crates', 'test-support', 'src', 'bridge.rs')) {
+  const found = /\bBRIDGE_VARIABLE: &str = "(\w+)"/.exec(readFileSync(home, 'utf8'));
   if (!found) throw new GateError(`${home} no longer names BRIDGE_VARIABLE.`);
   return found[1];
 }
@@ -143,31 +142,64 @@ export function deferTestFailure(failures, error) {
   failures.push(error.message);
 }
 
-async function test() {
-  const workspace = testArguments(options);
-  const commands = [workspace];
-  if (process.platform === 'win32' && options.desktop) {
-    // The patched crates are outside the workspace, so --workspace excludes their tests.
-    commands.push(
-      ['test', '--locked', '-p', 'gpui-pre-windows', '--lib', 'activation_tests::'],
-      accessKitBackportTest(),
-    );
-  }
-  const metadata = cargoMetadata();
-  const env = { [bridgeVariable()]: workspaceBridge(metadata) };
+async function runTestCommands(commands, run) {
   const failures = [];
-  for (const args of commands) {
+  for (const command of commands) {
     try {
-      if (options.windowsTestLanes && args === workspace) {
-        await runTestLanes(args, env, metadata.packages, failures);
-      } else {
-        await runWithTestLimit('cargo', args, { env });
-      }
+      await run(command, failures);
     } catch (error) {
       deferTestFailure(failures, error);
     }
   }
   if (failures.length > 0) throw new TestCommandFailed(failures.join('\n'));
+}
+
+async function test() {
+  const workspace = testArguments(options);
+  const commands = [{ args: workspace }];
+  if (process.platform === 'win32' && options.desktop) {
+    // The patched crates are outside the workspace, so --workspace excludes their tests.
+    commands.push(
+      {
+        args: ['test', '--locked', '-p', 'gpui-pre-windows', '--lib', 'activation_tests::'],
+        requirePassingTest: true,
+      },
+      { args: accessKitBackportTest(), requirePassingTest: true },
+    );
+  }
+  const metadata = cargoMetadata();
+  const env = { [bridgeVariable()]: workspaceBridge(metadata) };
+  await runTestCommands(commands, async ({ args, requirePassingTest }, failures) => {
+    if (options.windowsTestLanes && args === workspace) {
+      await runTestLanes(args, env, metadata.packages, failures);
+    } else {
+      await runWithTestLimit('cargo', args, { env, requirePassingTest });
+    }
+  });
+}
+
+async function testHttp3() {
+  const base = ['--locked', '--features', 'http3', ...(options.failFast ? [] : ['--no-fail-fast'])];
+  // An engine dev-dependency builds its helper library, not that library's own test harness.
+  await runTestCommands(
+    [
+      { args: ['test', '-p', ENGINE_CRATE, ...base] },
+      {
+        args: [
+          'test',
+          '-p',
+          'wirecatch-test-support',
+          ...base,
+          '--lib',
+          'http3::tests::a_range_past_the_end_is_refused_as_on_the_other_servers',
+          '--',
+          '--exact',
+        ],
+        requirePassingTest: true,
+      },
+    ],
+    ({ args, requirePassingTest }) => runWithTestLimit('cargo', args, { requirePassingTest }),
+  );
 }
 
 /** The published engine still builds with the oldest Rust its manifest promises. */
@@ -224,17 +256,7 @@ export const RUST_CHECKS = {
       ...DENY_WARNINGS,
     ),
   test,
-  // The engine with its off-by-default http3 feature, which no other check compiles into a test.
-  'test-http3': () =>
-    runWithTestLimit('cargo', [
-      'test',
-      '-p',
-      ENGINE_CRATE,
-      '--locked',
-      '--features',
-      'http3',
-      ...(options.failFast ? [] : ['--no-fail-fast']),
-    ]),
+  'test-http3': testHttp3,
   // With every feature, as docs.rs builds them (`package.metadata.docs.rs` in the engine's Cargo.toml).
   'engine-docs': () =>
     run('cargo', ['doc', '-p', ENGINE_CRATE, '--no-deps', '--locked', '--all-features'], {

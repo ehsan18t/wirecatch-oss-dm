@@ -119,12 +119,32 @@ test('a fatal peer stops the command and preserves the original reason', async (
   );
 });
 
-test('a test with a result in time passes', async () => {
-  await fake(`${say(`${NOTICE}test a::hangs ... ok\n`)}process.exit(0);`);
+async function onlyTheLaterTestHangs(boundary) {
+  const later = 'test b::hangs has been running for over 60 seconds\n';
+  await assert.rejects(fake(say(NOTICE + boundary + later) + FOREVER), (error) => {
+    assert.ok(error instanceof GateError && !(error instanceof TestCommandFailed));
+    assert.match(error.message, /from b::hangs\./);
+    assert.doesNotMatch(error.message, /a::hangs/);
+    return true;
+  });
+}
+
+test('a test with a result in time is not reported when a different test hangs', async () => {
+  await onlyTheLaterTestHangs('test a::hangs ... ok\n');
 });
 
 test('the end of a test binary forgets its tests, also one whose result line was garbled', async () => {
-  await fake(`${say(`${NOTICE}test result: ok. 1 passed\n`)}process.exit(0);`);
+  await onlyTheLaterTestHangs('test result: ok. 1 passed\n');
+});
+
+test('a filtered cargo test must pass a case', async () => {
+  const summary = (passed) => say(`test result: ok. ${String(passed)} passed; 0 failed\n`);
+  await fake(summary(1), { requirePassingTest: true });
+  await assert.rejects(fake(summary(0), { requirePassingTest: true }), (error) => {
+    assert.ok(error instanceof TestCommandFailed);
+    assert.match(error.message, /passed no tests/);
+    return true;
+  });
 });
 
 test('a new test binary forgets the tests of one that aborted', async () => {

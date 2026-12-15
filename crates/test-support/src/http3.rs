@@ -302,6 +302,7 @@ mod tests {
         let (status, out, body) = answer(&Bytes::from_static(b"0123456789"), &headers);
         assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
         assert_eq!(out[CONTENT_RANGE], "bytes */10");
+        assert_eq!(out[CONTENT_LENGTH], "0");
         assert!(body.is_empty());
     }
 }
