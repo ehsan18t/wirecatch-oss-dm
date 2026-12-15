@@ -272,21 +272,30 @@ mod tests {
     }
 
     #[test]
-    fn a_huge_paste_is_read_in_one_pass() {
+    fn a_huge_paste_keeps_link_order_and_does_not_append_known_links() {
+        use std::fmt::Write as _;
+
         const SIZE: usize = 1_000_000;
         let brackets = format!("https://example.com/a{}", ")".repeat(SIZE));
         assert_eq!(extract(&brackets), ["https://example.com/a"]);
         let squares = format!("https://example.com/a{}", "]".repeat(SIZE));
         assert_eq!(extract(&squares), ["https://example.com/a"]);
-        let quoted: Vec<String> = (0..SIZE / 10)
-            .map(|id| format!("'https://example.com/{id}',"))
-            .collect();
-        let quoted = quoted.concat();
-        assert_eq!(extract(&quoted).len(), SIZE / 10);
         let many: Vec<String> = (0..SIZE / 10)
             .map(|id| format!("https://example.com/{id}"))
             .collect();
-        assert_eq!(extract(&joined(&many.join("\n"), &many)).len(), SIZE / 10);
+        let mut quoted = String::new();
+        for link in &many {
+            write!(quoted, "'{link}',").unwrap();
+        }
+        assert!(
+            extract(&quoted) == many,
+            "the quoted links are unchanged and in order"
+        );
+        let text = many.join("\n");
+        assert!(
+            joined(&text, &many) == text,
+            "joining known links leaves the text unchanged"
+        );
     }
 
     #[test]

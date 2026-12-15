@@ -138,12 +138,16 @@ pub fn localize(mut profile: SettingsFile, folders: &KnownFolders) -> Localized 
 /// Reads a profile file, refusing one larger than any real profile could be
 /// before reading it whole. Blocks on the disk.
 pub fn read_file(path: &Path) -> Result<Vec<u8>> {
-    let file_error = |source| FileError::new(path, source);
-    let file = std::fs::File::open(path).map_err(file_error)?;
+    let file = std::fs::File::open(path).map_err(|source| FileError::new(path, source))?;
+    read_profile(file, path)
+}
+
+fn read_profile(input: impl Read, path: &Path) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    file.take(MAX_SETTINGS_FILE_BYTES + 1)
+    input
+        .take(MAX_SETTINGS_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
-        .map_err(file_error)?;
+        .map_err(|source| FileError::new(path, source))?;
     if bytes.len() as u64 > MAX_SETTINGS_FILE_BYTES {
         return Err(SettingsFileError::Invalid(format!(
             "it is larger than {} MB",
@@ -818,6 +822,16 @@ mod tests {
         let small = dir.path().join("small.json");
         std::fs::write(&small, b"{}").unwrap();
         assert_eq!(read_file(&small).unwrap(), b"{}");
+
+        let limit = MAX_SETTINGS_FILE_BYTES;
+        let mut longer = std::io::repeat(b' ').take(limit + 2);
+        assert!(matches!(
+            read_profile(&mut longer, &big),
+            Err(SettingsError::Profile(SettingsFileError::Invalid(_)))
+        ));
+        assert_eq!(longer.limit(), 1, "read only one byte past the limit");
+        let exact = std::io::repeat(b' ').take(limit);
+        assert_eq!(read_profile(exact, &big).unwrap().len() as u64, limit);
     }
 
     #[test]
@@ -891,14 +905,19 @@ mod tests {
             assert_eq!(rule.folder, in_download_folder, "{:?}", rule.category);
         }
         let report = &imported.folders;
-        assert_eq!(
-            report[0].requested,
-            PortablePath(r"\\server\share\Downloads".into())
-        );
-        assert_eq!(report[0].used, downloads);
-        for (entry, folder) in report[1..].iter().zip(special) {
+        assert_eq!(report.len(), 1 + imported.settings.categories.len());
+        for (entry, folder) in report
+            .iter()
+            .zip(std::iter::once(r"\\server\share\Downloads").chain(special))
+        {
             assert_eq!(entry.requested, PortablePath(folder.into()));
             assert_eq!(entry.used, downloads);
+            assert!(
+                entry
+                    .reason
+                    .as_ref()
+                    .is_some_and(|reason| !reason.is_empty())
+            );
         }
     }
 

@@ -1131,6 +1131,36 @@ mod tests {
         );
     }
 
+    #[gpui_kit::test]
+    fn down_moves_focus_and_selects_a_search_result(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::Focusable as _;
+
+        let (main, cx) = download_list(cx);
+        cx.update(|_, cx| super::super::bind_keys(cx));
+        cx.simulate_keystrokes("ctrl-k");
+        cx.simulate_input("file-2");
+        cx.run_until_parked();
+
+        let matching = DownloadId(2);
+        cx.update(|window, cx| {
+            let main = main.read(cx);
+            assert!(main.search.read(cx).focus_handle(cx).is_focused(window));
+            assert_eq!(main.shown_ids(cx).as_ref(), &[matching]);
+            assert_eq!(main.cursor, None);
+        });
+
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+
+        cx.update(|window, cx| {
+            let main = main.read(cx);
+            assert!(main.focus.is_focused(window));
+            assert_eq!(main.cursor, Some(matching));
+            assert_eq!(main.selected.len(), 1);
+            assert!(main.selected.contains(&matching));
+        });
+    }
+
     /// A tooltip that counts how often it is drawn.
     struct Tip(Rc<std::cell::Cell<usize>>);
 
