@@ -543,7 +543,10 @@ mod tests {
                 "[mp4 @ 0x1] Could not find tag for codec vp9, codec not currently supported in container",
                 "cannot hold",
             ),
-            ("[aac @ 0x1] something no one has seen", ""),
+            (
+                "[aac @ 0x1] something no one has seen",
+                "could not join the video and audio. Try again; the downloaded parts are kept.",
+            ),
         ] {
             let error = FfmpegError::Failed {
                 reason: said.into(),

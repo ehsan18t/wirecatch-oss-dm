@@ -144,14 +144,14 @@ mod tests {
             .unwrap();
     }
 
-    #[tokio::test]
-    async fn manual_clock_past_deadline_returns_at_once() {
+    #[test]
+    fn manual_clock_past_deadline_returns_at_once() {
+        use std::task::{Context, Poll, Waker};
+
         let clock = ManualClock::new(at(2, 0));
-        tokio::time::timeout(
-            wirecatch_test_support::PATIENCE,
-            clock.sleep_until(at(1, 0)),
-        )
-        .await
-        .unwrap();
+        let mut sleep = clock.sleep_until(at(1, 0));
+        let mut context = Context::from_waker(Waker::noop());
+
+        assert_eq!(sleep.as_mut().poll(&mut context), Poll::Ready(()));
     }
 }

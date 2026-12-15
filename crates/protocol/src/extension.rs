@@ -806,10 +806,16 @@ pub(crate) fn site_cases() -> Vec<(&'static str, Option<&'static str>)> {
     cases
 }
 
-/// Settings and the patches applied to them; `pnpm protocol:generate` writes each with what
-/// [`ExtensionSettings::apply`] makes of it, for the TypeScript port to be tested against.
+/// Settings, the patches applied to them, and the exact ignored sites each should keep.
 #[cfg(test)]
-pub(crate) fn apply_cases() -> Vec<(ExtensionSettings, ExtensionSettingsPatch)> {
+type SiteEditCase = (
+    ExtensionSettings,
+    ExtensionSettingsPatch,
+    &'static [&'static str],
+);
+
+#[cfg(test)]
+fn apply_cases() -> Vec<SiteEditCase> {
     let sites = |list: &[&str]| Some(list.iter().map(|s| (*s).to_owned()).collect());
     let before = ExtensionSettings {
         ignored_sites: vec!["a.com".into(), "b.com".into()],
@@ -825,8 +831,12 @@ pub(crate) fn apply_cases() -> Vec<(ExtensionSettings, ExtensionSettingsPatch)> 
         ],
         ..before.clone()
     };
-    vec![
-        (before.clone(), ExtensionSettingsPatch::default()),
+    let mut cases: Vec<SiteEditCase> = vec![
+        (
+            before.clone(),
+            ExtensionSettingsPatch::default(),
+            &["a.com", "b.com"],
+        ),
         (
             before.clone(),
             ExtensionSettingsPatch {
@@ -840,6 +850,7 @@ pub(crate) fn apply_cases() -> Vec<(ExtensionSettings, ExtensionSettingsPatch)> 
                 private_windows: Some(false),
                 ..ExtensionSettingsPatch::default()
             },
+            &["a.com", "b.com"],
         ),
         (
             before.clone(),
@@ -848,6 +859,7 @@ pub(crate) fn apply_cases() -> Vec<(ExtensionSettings, ExtensionSettingsPatch)> 
                 remove_ignored_sites: sites(&["B.com."]),
                 ..ExtensionSettingsPatch::default()
             },
+            &["a.com", "www.c.com", "c.com"],
         ),
         (
             before.clone(),
@@ -857,6 +869,7 @@ pub(crate) fn apply_cases() -> Vec<(ExtensionSettings, ExtensionSettingsPatch)> 
                 remove_ignored_sites: sites(&["e.com", "a.com"]),
                 ..ExtensionSettingsPatch::default()
             },
+            &["d.com", "f.com"],
         ),
         (
             before,
@@ -865,22 +878,37 @@ pub(crate) fn apply_cases() -> Vec<(ExtensionSettings, ExtensionSettingsPatch)> 
                 remove_ignored_sites: sites(&["a.com"]),
                 ..ExtensionSettingsPatch::default()
             },
+            &[],
         ),
-        // A list holding the same site twice is kept as it is unless the patch replaces it.
-        (doubled.clone(), ExtensionSettingsPatch::default()),
+    ];
+    cases.extend(repeated_site_cases(doubled));
+    cases
+}
+
+/// Edits to a saved list that already holds the same site twice.
+#[cfg(test)]
+fn repeated_site_cases(doubled: ExtensionSettings) -> [SiteEditCase; 3] {
+    [
+        (
+            doubled.clone(),
+            ExtensionSettingsPatch::default(),
+            &["a.com", "b.com", "a.com", "b.com"],
+        ),
         (
             doubled.clone(),
             ExtensionSettingsPatch {
-                add_ignored_sites: sites(&["b.com", "c.com"]),
+                add_ignored_sites: Some(vec!["b.com".into(), "c.com".into()]),
                 ..ExtensionSettingsPatch::default()
             },
+            &["a.com", "b.com", "a.com", "b.com", "c.com"],
         ),
         (
             doubled,
             ExtensionSettingsPatch {
-                remove_ignored_sites: sites(&["b.com"]),
+                remove_ignored_sites: Some(vec!["b.com".into()]),
                 ..ExtensionSettingsPatch::default()
             },
+            &["a.com", "a.com"],
         ),
     ]
 }
@@ -1017,17 +1045,30 @@ mod tests {
 
     #[test]
     fn patch_changes_only_given_fields() {
-        let mut s = ExtensionSettings::default();
+        let defaults = ExtensionSettings::default();
         assert!(
-            s.ask_before_download,
+            defaults.ask_before_download,
             "a window shows first by default (D23)"
         );
+        assert!(defaults.capture_enabled, "capture is on by default");
+        let before = ExtensionSettings {
+            capture_enabled: false,
+            ignored_sites: vec!["a.com".into()],
+            default_queue: QueueId(3),
+            ..defaults
+        };
+        let mut s = before.clone();
         s.apply(ExtensionSettingsPatch {
             ask_before_download: Some(false),
             ..Default::default()
         });
-        assert!(!s.ask_before_download);
-        assert!(s.capture_enabled);
+        assert_eq!(
+            s,
+            ExtensionSettings {
+                ask_before_download: false,
+                ..before
+            }
+        );
     }
 
     #[test]
@@ -1038,8 +1079,22 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("private_windows");
-        let read: ExtensionSettings = serde_json::from_value(from_older_app).unwrap();
+        let mut read: ExtensionSettings = serde_json::from_value(from_older_app).unwrap();
         assert!(read.private_windows, "an app from before D82 sends none");
+        read.apply(ExtensionSettingsPatch {
+            private_windows: Some(false),
+            ..Default::default()
+        });
+        assert!(!read.private_windows, "an explicit opt-out is kept");
+        read.apply(ExtensionSettingsPatch {
+            show_media_button: Some(false),
+            ..Default::default()
+        });
+        assert!(!read.show_media_button);
+        assert!(
+            !read.private_windows,
+            "an unrelated edit leaves the opt-out"
+        );
     }
 
     #[test]
@@ -1078,23 +1133,10 @@ mod tests {
 
     #[test]
     fn site_edits_are_matched_the_way_the_list_keeps_them() {
-        for (before, patch) in apply_cases() {
+        for (before, patch, kept) in apply_cases() {
             let mut applied = before.clone();
             applied.apply(patch.clone());
-            let kept: Vec<Option<String>> = applied
-                .ignored_sites
-                .iter()
-                .map(|s| normalize_site(s))
-                .collect();
-            assert!(
-                applied
-                    .ignored_sites
-                    .iter()
-                    .map(|s| Some(s.clone()))
-                    .eq(kept),
-                "{before:?} with {patch:?} kept {:?}",
-                applied.ignored_sites
-            );
+            assert_eq!(applied.ignored_sites, kept, "{before:?} with {patch:?}");
         }
         let mut s = ExtensionSettings {
             ignored_sites: vec!["a.com".into(), "b.com".into()],

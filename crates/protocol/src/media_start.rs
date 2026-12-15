@@ -605,7 +605,15 @@ mod tests {
             subtitle_languages: vec!["pt".to_owned()],
             ..OutputDefaults::default()
         };
-        assert_eq!(saved.subtitles_when_switched_on(&test_subtitles()), ["pt"]);
+        let subtitles = test_subtitles();
+        assert_eq!(saved.subtitles_when_switched_on(&subtitles), ["pt"]);
+        let missing = OutputDefaults {
+            subtitles: SubtitleChoice::Inside,
+            subtitle_languages: vec!["fr".to_owned()],
+            ..saved
+        };
+        assert_eq!(missing.subtitles_at_start(&subtitles), Vec::<String>::new());
+        assert_eq!(missing.subtitles_when_switched_on(&subtitles), ["en"]);
 
         let own = |offered: &[MediaSubtitle]| {
             OutputDefaults::default().subtitles_when_switched_on(offered)

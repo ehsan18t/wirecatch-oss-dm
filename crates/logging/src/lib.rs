@@ -400,20 +400,23 @@ mod setup {
 
         #[test]
         fn the_filter_chooses_the_lines_and_a_bad_one_falls_back_to_the_default() {
-            let folder = tempfile::tempdir().unwrap();
-            let (logging, subscriber) = logging(Some("warn"), "info");
-            tracing::subscriber::with_default(subscriber, || {
-                logging.write_to(Some(folder.path()));
-                tracing::info!("chatter");
-                tracing::warn!("trouble");
-            });
-            let text = read(folder.path());
-            assert!(
-                !text.contains("chatter") && text.contains("trouble"),
-                "{text}"
-            );
+            const INVALID: &str = "info,=[nonsense";
+            for (set, default) in [("warn", "info"), (INVALID, "warn")] {
+                let folder = tempfile::tempdir().unwrap();
+                let (logging, subscriber) = logging(Some(set), default);
+                tracing::subscriber::with_default(subscriber, || {
+                    logging.write_to(Some(folder.path()));
+                    tracing::info!("chatter");
+                    tracing::warn!("trouble");
+                });
+                let text = read(folder.path());
+                assert!(
+                    !text.contains("chatter") && text.contains("trouble"),
+                    "filter {set:?}: {text}"
+                );
+            }
 
-            let (_, problem) = filter(Some("info,=[nonsense"), "warn");
+            let (_, problem) = filter(Some(INVALID), "warn");
             let problem = problem.unwrap();
             assert!(problem.starts_with(LOG_FILTER_VARIABLE), "{problem}");
             assert!(problem.contains("\"warn\""), "{problem}");

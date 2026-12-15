@@ -62,7 +62,7 @@ pub async fn join(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ffmpeg::test_support::{make, real_ffmpeg};
+    use crate::ffmpeg::test_support::{describe, make, real_ffmpeg};
 
     fn tools(ffmpeg: &Path) -> MediaTools {
         MediaTools::for_test(ffmpeg)
@@ -207,5 +207,8 @@ mod tests {
         .unwrap();
         assert_eq!(joined, Finished::Done);
         assert!(output.is_file());
+        let text = describe(&ffmpeg, &output);
+        assert!(text.contains("Video: mpeg4"), "{text}");
+        assert!(text.contains("Audio: aac"), "{text}");
     }
 }

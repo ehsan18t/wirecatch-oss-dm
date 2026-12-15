@@ -227,7 +227,13 @@ mod tests {
     #[test]
     fn local_asks_the_network_check() {
         assert!(covers("<local>", "http://nas/f"));
-        assert!(covers("<LOCAL>", "http://nas/f"));
+        let local = SitePattern::read("<LOCAL>").unwrap();
+        let nas = url("http://nas/f");
+        assert!(local.covers(&nas, &|seen| {
+            assert_eq!(*seen, nas);
+            true
+        }));
+        assert!(!local.covers(&nas, &|_| false));
         assert!(!covers("<local>", "http://example.com/f"));
     }
 
@@ -278,6 +284,8 @@ mod tests {
         assert!(s("example.com") > s("*.example.com"));
         assert!(s("*.example.com") > s("com"));
         assert!(s("10.0.0.0/16") > s("10.*"));
-        assert!(s("10.*") > s("<local>"));
+        assert!(s("com") > s("<local>"));
+        assert!(s("10.*") > s("0.0.0.0/0"));
+        assert!(s("0.0.0.0/0") > s("<local>"));
     }
 }

@@ -1155,6 +1155,8 @@ mod tests {
             .join(windows_bridge());
         let (machine, user) = machine_and_user(&temp, &exe);
         let mut host = FakeHost::default();
+        // A live copy: cleanup for a missing executable would remove this registration too.
+        files::write(&exe, b"a bridge").unwrap();
         // This user registered on an earlier start.
         assert_eq!(install(&user, &mut host).failures, 0);
         assert_eq!(install(&machine, &mut host).failures, 0);
@@ -1235,7 +1237,10 @@ mod tests {
                 .as_deref()
                 == Some(k.value.as_str())
         }));
-        assert!(portable_user.files.iter().all(|f| f.path.exists()));
+        for file in &portable_user.files {
+            assert_eq!(fs::read(&file.path).unwrap(), file.contents.as_bytes());
+        }
+        assert!(covered_by_machine(&machine, &host));
     }
 
     #[test]
@@ -1262,8 +1267,12 @@ mod tests {
                 .as_deref()
                 == Some(k.value.as_str())
         }));
-        // Without any machine plan (Linux), a user install is a plain install.
-        let alone = install_for_user(&portable_user, None, &mut host);
+        // With no machine plan, a fresh Linux layout gets its own manifests.
+        let home = temp.path().join("home");
+        let exe = temp.path().join("linux").join(BRIDGE_EXECUTABLE);
+        let linux = plan(&config(), &Layout::linux(exe.clone(), home.clone(), None)).unwrap();
+        let alone = install_for_user(&linux, None, &mut FakeHost::default());
         assert_eq!(alone.failures, 0, "{:?}", alone.lines);
+        assert_linux_manifests(&home, &exe);
     }
 }

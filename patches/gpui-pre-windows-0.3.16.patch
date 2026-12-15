@@ -214,14 +214,14 @@
          self.inner.unregister();
          // Hiding the HWND can report deactivation and visibility changes after
          // the GPUI window is gone.
-@@ -1805,3 +1826,39 @@
+@@ -1805,3 +1826,49 @@
          );
      }
  }
 +
 +#[cfg(test)]
 +mod activation_tests {
-+    use std::{cell::Cell, rc::Rc};
++    use std::{cell::RefCell, rc::Rc};
 +
 +    use super::{Callbacks, HWND};
 +
@@ -229,16 +229,21 @@
 +    fn queued_activation_does_not_run_after_close_begins() {
 +        let callbacks = Callbacks::default();
 +        let owner = crate::dialog::DialogOwner::new(HWND::default());
-+        let calls = Rc::new(Cell::new(0));
-+        let count = Rc::clone(&calls);
-+        callbacks.active_status_change.set(Some(Box::new(move |_| {
-+            count.set(count.get() + 1);
-+        })));
++        let calls = Rc::new(RefCell::new(Vec::new()));
++        let observed = Rc::clone(&calls);
++        callbacks
++            .active_status_change
++            .set(Some(Box::new(move |active| {
++                observed.borrow_mut().push(active);
++            })));
 +
 +        callbacks.activated(true, &owner);
-+        owner.close();
 +        callbacks.activated(false, &owner);
-+        assert_eq!(calls.get(), 1);
++        assert_eq!(calls.borrow().as_slice(), &[true, false]);
++        owner.close();
++        callbacks.activated(true, &owner);
++        callbacks.activated(false, &owner);
++        assert_eq!(calls.borrow().as_slice(), &[true, false]);
 +    }
 +
 +    #[test]
@@ -248,9 +253,14 @@
 +        let closing = Rc::clone(&owner);
 +        callbacks
 +            .active_status_change
-+            .set(Some(Box::new(move |_| closing.close())));
++            .set(Some(Box::new(move |active| {
++                assert!(active);
++                assert!(!closing.is_closed());
++                closing.close();
++            })));
 +
 +        callbacks.activated(true, &owner);
++        assert!(owner.is_closed());
 +        assert!(callbacks.active_status_change.take().is_none());
 +    }
 +}

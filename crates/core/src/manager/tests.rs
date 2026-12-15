@@ -1620,12 +1620,10 @@ async fn a_quit_during_a_move_of_a_partial_download_keeps_its_progress() {
         &chosen,
     )
     .await;
-    assert!(
-        naming::partial_files(&path)[0].is_file(),
-        "the row names {}, with no part file; the part file is at {}",
-        path.display(),
-        naming::partial_files(&chosen.join(old_path.file_name().unwrap()))[0].display()
-    );
+    assert_eq!(path, chosen.join(old_path.file_name().unwrap()));
+    let [part, state] = naming::partial_files(&path);
+    assert_eq!(std::fs::read(part).unwrap(), b"kept");
+    assert_eq!(std::fs::read(state).unwrap(), b"checkpoint");
 }
 
 /// A run that fails after its server answered, before any data, leaves the older file standing as what it is: the row must not read it as its own after a restart.

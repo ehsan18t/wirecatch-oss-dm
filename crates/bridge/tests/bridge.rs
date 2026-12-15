@@ -82,6 +82,7 @@ fn bridge(args: &[&str], test: &TestEndpoint) -> Command {
         .args(args)
         .env(ENDPOINT_VAR, test.endpoint.as_os_str())
         .env(LAUNCH_VAR, launch)
+        .env_remove(START_BUDGET_VAR)
         // Its log file goes in the test's folder, not the person's.
         .env(LOG_FOLDER_VARIABLE, test.dir.path())
         .stdin(Stdio::piped())
@@ -489,6 +490,7 @@ async fn closing_the_connection_while_the_app_starts_exits_promptly() -> TestRes
         sleep(Duration::from_millis(10)).await;
     }
     bridge.close_and_wait().await?;
+    assert_eq!(read_frame(&mut bridge.stdout).await?, None);
     Ok(())
 }
 

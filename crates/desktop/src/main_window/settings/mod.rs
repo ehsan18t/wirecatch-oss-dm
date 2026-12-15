@@ -572,13 +572,25 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(saves.take(), [["example.com"]]);
 
-        cx.simulate_input(".ISO, zip");
-        cx.executor().advance_clock(SAVE_AFTER);
+        let half = SAVE_AFTER / 2;
+        let no_saves: &[Vec<String>] = &[];
+        cx.simulate_input(".ISO");
+        cx.run_until_parked();
+        assert_eq!(saves.borrow().as_slice(), no_saves);
+        cx.executor().advance_clock(half);
+        cx.run_until_parked();
+
+        cx.simulate_input(", zip");
+        cx.run_until_parked();
+        cx.executor().advance_clock(SAVE_AFTER.saturating_sub(half));
+        cx.run_until_parked();
+        assert_eq!(saves.borrow().as_slice(), no_saves);
+        cx.executor().advance_clock(half);
         cx.run_until_parked();
         assert_eq!(saves.take(), [["iso", "zip"]]);
         cx.update(Window::blur);
         cx.run_until_parked();
-        assert!(saves.borrow().is_empty());
+        assert_eq!(saves.borrow().as_slice(), no_saves);
 
         cx.update(Window::focus_next);
         cx.simulate_input("another.example");

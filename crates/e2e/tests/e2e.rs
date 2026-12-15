@@ -7,8 +7,9 @@
 
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
 use wirecatch_e2e::PATIENCE;
-use wirecatch_e2e::app::{App, Sandbox, capture, run, wait_for_row};
+use wirecatch_e2e::app::{APP_STOPPED_MARKER, App, Sandbox, capture, run, wait_for_row};
 use wirecatch_e2e::extension::{
     Caller, FakeExtension, Launch, added, hello_call, withdraw_call, withdrawn,
 };
@@ -18,7 +19,8 @@ use wirecatch_protocol::app::{
     AddRequest, AppSettings, CaptureConfirmation, DownloadStatus, VideoQuality,
 };
 use wirecatch_protocol::extension::{AddAction, AddedDownload, WithdrawOutcome};
-use wirecatch_protocol::wire::{Call, ErrorCode, Event, Outcome};
+use wirecatch_protocol::shell::OptionList;
+use wirecatch_protocol::wire::{Call, ErrorCode, Event, Outcome, Reply};
 use wirecatch_test_support::test_data;
 
 const FILE_LEN: usize = 256 * 1024;
@@ -38,6 +40,36 @@ async fn connected(sandbox: &Sandbox) -> (App, FakeExtension) {
 
 fn no_rows_for(app: &App, url: &str) -> bool {
     app.manager.list_downloads().iter().all(|r| r.url != url)
+}
+
+#[track_caller]
+fn assert_no_download_files(sandbox: &Sandbox) -> std::io::Result<()> {
+    let mut dirs = vec![sandbox.path().join("home")];
+    while let Some(dir) = dirs.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        for entry in entries {
+            let entry = entry?;
+            assert!(
+                entry.file_type()?.is_dir(),
+                "unexpected download file: {}",
+                entry.path().display()
+            );
+            dirs.push(entry.path());
+        }
+    }
+    Ok(())
+}
+
+fn popup_value<'a>(list: &'a OptionList, id: &str) -> Option<&'a serde_json::Value> {
+    list.groups
+        .iter()
+        .flat_map(|group| &group.options)
+        .find(|option| option["id"].as_str() == Some(id))?
+        .get("value")
 }
 
 /// Scenario 1: the reply is `started` only once the server has answered, the file
@@ -85,9 +117,8 @@ fn a_capture_starts_after_the_server_answers_and_completes() {
     });
 }
 
-/// Scenario 2, as the extension does it after losing its connection: the
-/// capture is withdrawn from a new bridge while the server still holds its
-/// answer. Nothing is left behind.
+/// Scenario 2: a second bridge withdraws a capture while the first is still
+/// waiting for an answer. The withdrawal and the original refusal reach their own connections.
 #[test]
 fn withdrawing_from_a_new_connection_before_the_server_answers_leaves_nothing() {
     run(|sandbox| async move {
@@ -117,16 +148,18 @@ fn withdrawing_from_a_new_connection_before_the_server_answers_leaves_nothing() 
             "{:#?}",
             app.manager.list_downloads()
         );
-        assert!(
-            sandbox.part_files().is_empty(),
-            "{:?}",
-            sandbox.part_files()
-        );
+        assert_no_download_files(&sandbox).unwrap();
         server.release();
 
         assert!(reconnected.close().await.success());
         assert!(ext.close().await.success());
+        assert!(
+            no_rows_for(&app, &url),
+            "{:#?}",
+            app.manager.list_downloads()
+        );
         app.quit().await;
+        assert_no_download_files(&sandbox).unwrap();
     });
 }
 
@@ -159,15 +192,17 @@ fn withdrawing_on_the_same_connection_before_the_server_answers_leaves_nothing()
             "{:#?}",
             app.manager.list_downloads()
         );
-        assert!(
-            sandbox.part_files().is_empty(),
-            "{:?}",
-            sandbox.part_files()
-        );
+        assert_no_download_files(&sandbox).unwrap();
         server.release();
 
         assert!(ext.close().await.success());
+        assert!(
+            no_rows_for(&app, &url),
+            "{:#?}",
+            app.manager.list_downloads()
+        );
         app.quit().await;
+        assert_no_download_files(&sandbox).unwrap();
     });
 }
 
@@ -240,6 +275,58 @@ fn a_repeated_handover_id_adds_one_download() {
     });
 }
 
+async fn app_edits_reach_both_popups(app: &App, mut peers: [&mut FakeExtension; 2]) {
+    type Edit = (&'static str, fn(&mut AppSettings), Value);
+    let chapters = !app.manager.get_settings().media.video.chapters;
+    let edits: [Edit; 4] = [
+        (
+            "capture_enabled",
+            |s| s.extension.capture_enabled = false,
+            json!(false),
+        ),
+        (
+            "max_concurrent_downloads",
+            |s| s.max_concurrent_downloads = 4,
+            json!(4),
+        ),
+        (
+            "media_quality",
+            |s| s.media.quality = VideoQuality::Height(720),
+            json!(720),
+        ),
+        (
+            "chapters",
+            |s| s.media.video.chapters = !s.media.video.chapters,
+            json!(chapters),
+        ),
+    ];
+    for (id, edit, expected) in edits {
+        let before = app.manager.options();
+        let Some(previous) = popup_value(&before, id) else {
+            panic!("missing option {id} before the edit");
+        };
+        assert_ne!(previous, &expected, "{id}");
+        let mut settings = app.manager.get_settings();
+        edit(&mut settings);
+        app.manager
+            .change_settings(wirecatch_test_support::settings::whole_patch(&settings))
+            .unwrap_or_else(|e| panic!("the app could not save {id}: {e}"));
+        let from_app = app.manager.options();
+        assert_eq!(popup_value(&from_app, id), Some(&expected), "{id}");
+        for ext in &mut peers {
+            let shown = ext
+                .event("options_changed from the app", |e| match e {
+                    Event::OptionsChanged(list) if list.groups == from_app.groups => {
+                        popup_value(list, id).cloned()
+                    }
+                    _ => None,
+                })
+                .await;
+            assert_eq!(shown, expected, "{id}");
+        }
+    }
+}
+
 /// Scenario 4: a change from the extension's popup is the app's setting at once and reaches the
 /// other browser; a change in the app reaches both browsers (D280).
 #[test]
@@ -271,28 +358,7 @@ fn extension_settings_sync_both_ways() {
             Some(1024 * 1024)
         );
 
-        // Settings the popup shows, changed in the app.
-        let edits: [fn(&mut AppSettings); 4] = [
-            |s| s.extension.capture_enabled = false,
-            |s| s.max_concurrent_downloads = 4,
-            |s| s.media.quality = VideoQuality::Height(720),
-            |s| s.media.video.chapters = !s.media.video.chapters,
-        ];
-        for edit in edits {
-            let mut settings = app.manager.get_settings();
-            edit(&mut settings);
-            app.manager
-                .change_settings(wirecatch_test_support::settings::whole_patch(&settings))
-                .expect("the app saved the change");
-            let from_app = app.manager.options();
-            for ext in [&mut chrome, &mut firefox] {
-                ext.event("options_changed from the app", |e| match e {
-                    Event::OptionsChanged(list) if list.groups == from_app.groups => Some(()),
-                    _ => None,
-                })
-                .await;
-            }
-        }
+        app_edits_reach_both_popups(&app, [&mut chrome, &mut firefox]).await;
         assert!(!chrome.get_shell_config().await.capture_enabled);
 
         assert!(firefox.close().await.success());
@@ -367,9 +433,15 @@ fn a_capture_waiting_on_a_silent_server_does_not_delay_other_calls() {
         // never comes.
         let list = ext.send(Call::ListQueues).await;
         let answer = ext.outcome(list).await;
+        assert_eq!(
+            answer,
+            Outcome::Ok(Reply::Queues(app.manager.queue_summaries()))
+        );
         assert!(
-            matches!(answer, Outcome::Ok(_)),
-            "list_queues failed while a capture waited: {answer:?}"
+            ext.outcome_within(capture_request, Duration::ZERO)
+                .await
+                .is_none(),
+            "the capture replied before the queues and before the server answered"
         );
 
         server.release();
@@ -429,11 +501,13 @@ fn the_bridge_starts_the_app_when_it_is_not_running() {
         assert!(ext.list_queues().await.iter().any(|q| q.is_default));
         assert!(ext.close().await.success());
 
-        // The stand-in exits once its client is gone; wait so nothing outlives the test.
-        let exited = sandbox.path().join("app-exited");
+        let stopped = sandbox.path().join(APP_STOPPED_MARKER);
         let deadline = Instant::now() + PATIENCE;
-        while !exited.exists() {
-            assert!(Instant::now() < deadline, "the started app did not exit");
+        while !stopped.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "the started app did not finish serving and shut down"
+            );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     });

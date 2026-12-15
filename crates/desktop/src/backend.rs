@@ -3,12 +3,13 @@
 //! library is listening, it also serves the browser bridge.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{AnyWindowHandle, App, Global};
 use tokio::sync::Notify;
-use wirecatch_core::{Manager, ManagerConfig};
+use wirecatch_core::{KnownFolders, Manager, ManagerConfig};
 use wirecatch_ipc::Listener;
 use wirecatch_protocol::wire::ProtocolError;
 use wirecatch_shell::host::{self, Core, Unopened};
@@ -280,7 +281,11 @@ fn config() -> ManagerConfig {
     let roaming = dirs::data_dir().unwrap_or_else(|| local.clone());
     let data_dir = host::data_dir(&local, &roaming);
     let home = dirs::home_dir().unwrap_or_else(|| data_dir.clone());
-    ManagerConfig::new(data_dir, host::known_folders(&home))
+    manager_config(data_dir, host::known_folders(&home))
+}
+
+fn manager_config(data_dir: PathBuf, folders: KnownFolders) -> ManagerConfig {
+    ManagerConfig::new(data_dir, folders)
         .with_official_suffix_list()
         .with_official_app_releases()
         .with_official_proxy_test()
@@ -292,10 +297,21 @@ mod tests {
 
     #[test]
     fn the_app_names_every_official_online_source() {
-        let config = config();
-        assert!(config.suffix_list_source.is_some());
+        let root = wirecatch_test_support::private_dir("app-config").unwrap();
+        let data_dir = root.path().join("data");
+        let folders = KnownFolders::under_home(root.path().join("home"));
+        let config = manager_config(data_dir.clone(), folders.clone());
+        assert_eq!(config.data_dir, data_dir);
+        assert_eq!(config.folders, folders.protecting(data_dir));
+        assert_eq!(
+            config.suffix_list_source.as_ref().map(url::Url::as_str),
+            Some(wirecatch_core::PUBLIC_SUFFIX_LIST_URL)
+        );
         assert!(config.app_releases.is_some());
-        assert!(config.proxy_test_url.is_some());
+        assert_eq!(
+            config.proxy_test_url.as_ref().map(url::Url::as_str),
+            Some(wirecatch_core::PROXY_TEST_URL)
+        );
     }
 
     #[gpui_kit::test]

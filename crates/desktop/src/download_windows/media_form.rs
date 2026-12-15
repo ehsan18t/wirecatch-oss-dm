@@ -969,10 +969,11 @@ mod tests {
             assert_eq!(form.output.subtitles, ["manual-en", "manual-fr"]);
         });
         cx.simulate_keystrokes("escape");
-        assert_eq!(
-            form.read_with(cx, |form, _| form.subtitles_shown()),
-            SubtitleChoice::Files
-        );
+        cx.run_until_parked();
+        form.read_with(cx, |form, _| {
+            assert_eq!(form.subtitles_shown(), SubtitleChoice::Files);
+            assert_eq!(form.output.subtitles, ["manual-en", "manual-fr"]);
+        });
     }
 
     #[gpui_kit::test]

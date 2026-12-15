@@ -325,6 +325,45 @@ fn what_it_said(stdout: &[u8], stderr: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wirecatch_protocol::frame;
+    use wirecatch_protocol::wire::{Call, Hello, Message, Outcome, Reply};
+
+    async fn request(client: &mut Connection, id: u64, call: Call) -> Outcome {
+        frame::write_async(client, &Message::Request { id, call })
+            .await
+            .unwrap_or_else(|e| panic!("could not write request {id}: {e}"));
+        match frame::read_async(client)
+            .await
+            .unwrap_or_else(|e| panic!("could not read response to {id}: {e}"))
+        {
+            Some(Message::Response {
+                id: received,
+                outcome,
+            }) if received == id => outcome,
+            other => panic!("expected the response to {id}, got {other:?}"),
+        }
+    }
+
+    async fn check_recovered(endpoint: &wirecatch_ipc::Endpoint, hello: Hello, manager: &Manager) {
+        let mut client = wirecatch_ipc::connect(endpoint)
+            .await
+            .unwrap_or_else(|e| panic!("could not reconnect to the recovered server: {e}"));
+        let Outcome::Ok(Reply::Hello(hello)) = request(&mut client, 2, Call::Hello(hello)).await
+        else {
+            panic!("the recovered server did not accept hello");
+        };
+        assert_eq!(hello.protocol_version, wirecatch_protocol::PROTOCOL_VERSION);
+        let Outcome::Ok(Reply::Queues(queues)) = request(&mut client, 3, Call::ListQueues).await
+        else {
+            panic!("the recovered server did not return its queues");
+        };
+        assert_eq!(queues, manager.queue_summaries());
+        assert!(
+            queues
+                .iter()
+                .any(|queue| queue.id == wirecatch_protocol::DEFAULT_QUEUE_ID)
+        );
+    }
 
     #[test]
     fn a_failed_step_keeps_what_the_bridge_reported_on_either_output() {
@@ -474,8 +513,7 @@ mod tests {
     async fn stopping_the_server_ends_its_open_connections() {
         use tokio::io::AsyncReadExt;
         use wirecatch_ipc::Endpoint;
-        use wirecatch_protocol::frame;
-        use wirecatch_protocol::wire::{Call, Message};
+        use wirecatch_protocol::wire::ErrorCode;
         use wirecatch_test_support::{PATIENCE, private_dir};
 
         let dir = private_dir("bridge-stop").unwrap();
@@ -485,88 +523,104 @@ mod tests {
             let mut listener = listener;
             serve_unavailable(&mut listener, "The disk is full.".into()).await;
         });
-        let mut client = wirecatch_ipc::connect(&endpoint).await.unwrap();
-        let ask = Message::Request {
-            id: 1,
-            call: Call::ListQueues,
-        };
-        frame::write_async(&mut client, &ask).await.unwrap();
-        let _answer: Option<Message> = frame::read_async(&mut client).await.unwrap();
+        let mut client = tokio::time::timeout(PATIENCE, async {
+            let mut client = wirecatch_ipc::connect(&endpoint).await.unwrap();
+            let Outcome::Err(error) = request(&mut client, 1, Call::ListQueues).await else {
+                panic!("the running endpoint did not return its unavailable error");
+            };
+            assert_eq!(error.code, ErrorCode::AppUnavailable);
+            client
+        })
+        .await
+        .expect("the endpoint did not serve a client");
 
         serving.abort();
-        assert!(
-            !matches!(serving.await, Err(ended) if ended.is_panic()),
-            "serving the endpoint panicked"
-        );
+        assert!(serving.await.unwrap_err().is_cancelled());
         let mut rest = Vec::new();
-        let read = tokio::time::timeout(PATIENCE, client.read_to_end(&mut rest)).await;
-        assert!(read.is_ok(), "the connection outlived its server");
+        let read = tokio::time::timeout(PATIENCE, client.read_to_end(&mut rest))
+            .await
+            .expect("the connection outlived its server");
+        assert_eq!(read.unwrap(), 0, "received data after the response");
     }
 
     #[tokio::test]
     async fn the_browser_is_served_once_a_failed_open_succeeds() {
         use crate::host::Core;
-        use std::sync::Arc;
+        use tokio::sync::Notify;
         use wirecatch_core::{KnownFolders, ManagerConfig};
         use wirecatch_ipc::Endpoint;
-        use wirecatch_protocol::frame;
-        use wirecatch_protocol::wire::{Call, Message};
+        use wirecatch_protocol::wire::{ClientKind, ErrorCode};
+        use wirecatch_protocol::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION};
         use wirecatch_test_support::{PATIENCE, private_dir};
 
-        const REASON: &str = "The list is busy.";
-        async fn answer(endpoint: &Endpoint) -> String {
-            let mut client = wirecatch_ipc::connect(endpoint).await.unwrap();
-            let ask = Message::Request {
-                id: 1,
-                call: Call::ListQueues,
+        tokio::time::timeout(PATIENCE, async {
+            let dir = private_dir("bridge-opens-late").unwrap();
+            let data = dir.path().join("data");
+            std::fs::write(&data, b"file where the data folder should be").unwrap();
+            let mut config = ManagerConfig::new(data.clone(), KnownFolders::under_home(dir.path()));
+            config.addon_sources.ytdlp_releases = None;
+            let core = Core::new(config);
+            let Err(unopened) = core.opened().await else {
+                panic!("the data folder could not be opened over an existing file");
             };
-            frame::write_async(&mut client, &ask).await.unwrap();
-            let answer: Option<Message> = frame::read_async(&mut client).await.unwrap();
-            format!("{answer:?}")
-        }
+            assert!(!unopened.another_copy);
 
-        let dir = private_dir("bridge-opens-late").unwrap();
-        let mut config = ManagerConfig::new(
-            dir.path().join("data"),
-            KnownFolders::under_home(dir.path()),
-        );
-        config.addon_sources.ytdlp_releases = None;
-        let first = Core::new(config.clone());
-        let holder = first.opened().await.expect("the first copy opens the list");
-        let second = Arc::new(Core::new(config));
-        assert!(second.opened().await.is_err());
-
-        let endpoint = Endpoint::from_raw(dir.endpoint_name());
-        let listener = Listener::bind(&endpoint).unwrap();
-        let serving = {
-            let second = Arc::clone(&second);
-            tokio::spawn(async move {
-                serve_once_opened(second.when_opened(), listener, REASON.to_owned()).await;
-            })
-        };
-        assert!(answer(&endpoint).await.contains(REASON));
-
-        holder.shutdown().await;
-        second.try_again();
-        let manager = second.opened().await.expect("the list is free now");
-        let served = tokio::time::timeout(PATIENCE, async {
-            while answer(&endpoint).await.contains(REASON) {
-                tokio::task::yield_now().await;
+            let endpoint = Endpoint::from_raw(dir.endpoint_name());
+            let listener = Listener::bind(&endpoint).unwrap();
+            let subscribed = Notify::new();
+            let ready = async {
+                subscribed.notified().await;
+                core.when_opened().await
+            };
+            let mut serving = std::pin::pin!(serve_once_opened(
+                ready,
+                listener,
+                unopened.reason.message.clone(),
+            ));
+            let hello = Hello {
+                client: ClientKind::Extension,
+                client_version: "1".into(),
+                protocol_version: MIN_PROTOCOL_VERSION,
+                max_protocol_version: Some(PROTOCOL_VERSION),
+                private_session: None,
+                start_app: true,
+                page_reads: None,
+            };
+            tokio::select! {
+                () = &mut serving => panic!("the unavailable server stopped"),
+                () = async {
+                    let mut client = wirecatch_ipc::connect(&endpoint).await.unwrap();
+                    let Outcome::Err(error) =
+                        request(&mut client, 1, Call::Hello(hello.clone())).await
+                    else {
+                        panic!("the browser was not told why opening failed");
+                    };
+                    assert_eq!(error.code, ErrorCode::AppUnavailable);
+                    assert!(error.message.contains(&unopened.reason.message));
+                } => {}
             }
+
+            std::fs::remove_file(&data).unwrap();
+            core.try_again();
+            let manager = core.opened().await.expect("the data folder is available");
+            subscribed.notify_one();
+            // Poll the ready server before reconnecting, so this client cannot enter the retiring unavailable loop.
+            tokio::select! {
+                biased;
+                () = &mut serving => panic!("the recovered server stopped"),
+                () = check_recovered(&endpoint, hello, manager) => {}
+            }
+            manager.shutdown().await;
         })
-        .await;
-        assert!(served.is_ok(), "still told the list could not open");
-        serving.abort();
-        assert!(
-            !matches!(serving.await, Err(ended) if ended.is_panic()),
-            "serving the endpoint panicked"
-        );
-        manager.shutdown().await;
+        .await
+        .expect("the browser did not complete the recovery exchange");
     }
 
     #[test]
     fn a_missing_bridge_is_reported_plainly() {
-        let err = run_bridge(Path::new("no-such-folder/wirecatch-bridge"), "install").unwrap_err();
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join(BRIDGE_FILE_NAME);
+        let err = run_bridge(&missing, "install").unwrap_err();
         assert!(matches!(err, BridgeError::Missing(_)));
         assert!(err.to_string().contains("missing"));
         assert!(!err.to_string().contains('\u{2014}'));

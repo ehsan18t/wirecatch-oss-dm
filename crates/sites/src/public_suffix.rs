@@ -434,12 +434,14 @@ mod tests {
 
     #[test]
     fn a_list_much_smaller_than_the_one_in_use_is_refused() {
+        let text = newer();
+        let (icann, private) = text.split_at(text.find(SECTIONS[2]).unwrap());
         assert!(matches!(
-            accept(without_every(&newer(), 4)),
-            Err(Refused::TooSmall { .. })
+            accept(format!("{icann}{}", without_every(private, 2))),
+            Err(Refused::TooSmall { section: "", .. })
         ));
         // A list may lose a few rules from one week to the next.
-        accept(without_every(&newer(), 20)).unwrap();
+        accept(format!("{icann}{}", without_every(private, 20))).unwrap();
     }
 
     const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -516,11 +518,15 @@ mod tests {
     #[test]
     fn a_kept_list_newer_than_the_built_in_one_is_read_back() {
         let dir = private_dir("suffix-kept").unwrap();
-        keep(dir.path(), newer().as_bytes());
-        assert_eq!(
-            SuffixList::load(dir.path(), testing::NEWER_AT).published(),
-            testing::NEWER_AT
+        let added = "added-for-the-kept-list.example";
+        assert!(!SuffixList::built_in().is_public_suffix(added));
+        keep(
+            dir.path(),
+            testing::list(testing::NEWER, &[added]).as_bytes(),
         );
+        let loaded = SuffixList::load(dir.path(), testing::NEWER_AT);
+        assert_eq!(loaded.published(), testing::NEWER_AT);
+        assert!(loaded.is_public_suffix(added));
     }
 
     // An update of the app may bring a built-in list newer than the one kept, and a kept

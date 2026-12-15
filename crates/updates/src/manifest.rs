@@ -193,17 +193,27 @@ mod tests {
         let manifest = Manifest::verified(bytes, &signed(bytes, &key()), &public(&key())).unwrap();
         assert_eq!(manifest.files.len(), 8);
         let version = crate::Version::parse(&manifest.version).unwrap();
-        for file in &manifest.files {
-            assert_eq!(
-                crate::installer_name("App", &version, file.system, file.arch, file.kind)
-                    .as_deref(),
-                Some(file.name.as_str())
-            );
+        for (system, kind, size) in [
+            (System::Windows, FileKind::Setup, 5),
+            (System::Linux, FileKind::AppImage, 8),
+            (System::Linux, FileKind::Deb, 3),
+            (System::Linux, FileKind::Rpm, 3),
+        ] {
+            for arch in [Arch::Arm64, Arch::X64] {
+                let file = manifest
+                    .file(system, arch, kind)
+                    .expect("each installer is indexed");
+                assert_eq!(
+                    crate::installer_name("App", &version, system, arch, kind).as_deref(),
+                    Some(file.name.as_str())
+                );
+                assert_eq!(file.size, size);
+            }
         }
-        let appimage = manifest
-            .file(System::Linux, Arch::Arm64, FileKind::AppImage)
-            .unwrap();
-        assert_eq!(appimage.size, 8);
+        assert_eq!(
+            manifest.file(System::Windows, Arch::X64, FileKind::Deb),
+            None
+        );
     }
 
     #[test]
@@ -239,10 +249,25 @@ mod tests {
 
     #[test]
     fn a_file_without_a_sha256_is_refused() {
-        let bytes = manifest_bytes("ABC");
+        let verify =
+            |bytes: &[u8]| Manifest::verified(bytes, &signed(bytes, &key()), &public(&key()));
+        let valid = manifest_bytes(SHA);
+        assert!(verify(&valid).is_ok());
+        let mut without_digest: serde_json::Value = serde_json::from_slice(&valid).unwrap();
+        without_digest["files"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("sha256")
+            .unwrap();
         assert!(matches!(
-            Manifest::verified(&bytes, &signed(&bytes, &key()), &public(&key())),
-            Err(ManifestError::Unreadable(_))
+            verify(&serde_json::to_vec(&without_digest).unwrap()),
+            Err(ManifestError::Unreadable(reason)) if reason.contains("missing field") && reason.contains("sha256")
         ));
+        for digest in ["a".repeat(63), "A".repeat(64), "g".repeat(64)] {
+            assert!(matches!(
+                verify(&manifest_bytes(&digest)),
+                Err(ManifestError::Unreadable(reason)) if reason.contains("setup.exe has no SHA-256")
+            ));
+        }
     }
 }

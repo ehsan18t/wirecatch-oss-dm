@@ -451,10 +451,10 @@ mod tests {
         );
         assert_eq!(shown_by(&r, &question.label), None);
         assert_eq!(r.windows.len(), 1);
-        assert_eq!(
-            r.show_question(q(4))
-                .map(|step| matches!(step, Step::Open(_))),
-            Some(true),
+        assert!(
+            r.restore(&[q(4)])
+                .iter()
+                .any(|step| matches!(step, Step::Open(w) if w.shows == Shows::Question(q(4)))),
             "answered in a window that closed, it was not put aside"
         );
     }
@@ -521,11 +521,18 @@ mod tests {
     #[test]
     fn a_question_closed_while_waiting_never_opens() {
         let mut r = Registry::default();
-        for id in 1..=6 {
-            r.ask(q(id));
+        for id in 1..=5 {
+            assert_eq!(opened(r.ask(q(id))).shows, Shows::Question(q(id)));
         }
+        assert!(r.ask(q(6)).is_none());
+        assert_eq!(r.waiting.iter().copied().collect::<Vec<_>>(), [q(6)]);
+        assert!(r.ask(q(7)).is_none());
         r.closed(q(6));
-        assert_eq!(r.gone("download-q1"), []);
+        let steps = r.gone("download-q1");
+        let [Step::Open(next)] = steps.as_slice() else {
+            panic!("expected only the next live question: {steps:?}");
+        };
+        assert_eq!(next.shows, Shows::Question(q(7)));
     }
 
     #[test]

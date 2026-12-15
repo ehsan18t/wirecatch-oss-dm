@@ -162,10 +162,15 @@ async fn a_link_that_refuses_too_fails_the_download() -> TestResult {
         link_refuses: true,
         ..Host::new()
     });
-    let ended = run(host, "expired-target-link-refuses").await?;
+    let ended = run(host.clone(), "expired-target-link-refuses").await?;
     assert!(
         matches!(ended, Err(Error::HttpStatus { status: 403, .. })),
         "the link no longer works, but: {ended:?}"
+    );
+    assert_eq!(
+        host.link_visits.load(Ordering::SeqCst),
+        2,
+        "the original link was revisited, not just the expired redirect"
     );
     Ok(())
 }

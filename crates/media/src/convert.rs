@@ -309,20 +309,10 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    use crate::ffmpeg::test_support::{make, real_ffmpeg};
+    use crate::ffmpeg::test_support::{describe, make, real_ffmpeg};
     use crate::output::Extras;
     use crate::output::{AudioAction, Container, ImageFormat, SubtitlePick};
     use wirecatch_streams::InputFormat;
-
-    /// What ffmpeg says about `path` (its streams, chapters and tags).
-    fn describe(ffmpeg: &Path, path: &Path) -> String {
-        let out = std::process::Command::new(ffmpeg)
-            .args(["-hide_banner", "-i"])
-            .arg(path)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stderr).into_owned()
-    }
 
     fn job(container: Container, video: VideoAction, audio: AudioAction) -> OutputJob {
         OutputJob {
@@ -664,11 +654,12 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(done, Finished::Done);
-        assert!(describe(&ffmpeg, &out).contains("Video: h264"));
-        assert_eq!(
-            progress.read().processing.map(|p| p.step),
-            Some(ProcessingStep::Converting)
-        );
+        let text = describe(&ffmpeg, &out);
+        assert!(text.contains("Video: h264"), "{text}");
+        assert!(text.contains("Audio: aac"), "{text}");
+        let read = progress.read().processing.unwrap();
+        assert_eq!(read.step, ProcessingStep::Converting);
+        assert!(read.per_mille.is_some_and(|p| p >= 900), "{read:?}");
     }
 
     /// MP3 at 320 kbps with title, artist and a cover picture made from a WebP
@@ -753,6 +744,8 @@ mod tests {
         .unwrap();
         assert_eq!(done, Finished::Done);
         let text = describe(&ffmpeg, &out);
+        assert!(text.contains("Video: vp9"), "{text}");
+        assert!(text.contains("Audio: opus"), "{text}");
         assert_eq!(text.matches("Subtitle: webvtt").count(), 2, "{text}");
         assert!(text.contains("Chapter #0:1"), "{text}");
     }
@@ -798,6 +791,7 @@ mod tests {
             cover: None,
         };
         let out = f.dir.path().join("output.mp3");
+        let original = std::fs::read(&f.audio).unwrap();
         let error = convert(
             &tools(&ffmpeg),
             &j,
@@ -814,6 +808,7 @@ mod tests {
         assert_ne!(reason, "");
         assert!(!out.exists(), "a partial output was left");
         assert!(f.audio.is_file(), "the download is gone");
+        assert_eq!(std::fs::read(f.audio).unwrap(), original);
     }
 
     /// Cancelling stops ffmpeg at once, kills it and removes the partial file.
@@ -872,8 +867,10 @@ mod tests {
         // not stop would end as done; one that waited for ffmpeg to finish on its own would
         // pass on its last report, which says the conversion ended.
         let mut reached_the_end = false;
+        let mut created_output = false;
         let running = ffmpeg::run(&tools, &args, &out, None, &cancel, |line| {
             reached_the_end |= line.trim() == "progress=end";
+            created_output |= out.is_file();
             cancel.cancel();
         });
         let result = tokio::time::timeout(wirecatch_test_support::PATIENCE, running)
@@ -884,8 +881,11 @@ mod tests {
             !reached_the_end,
             "ffmpeg ran on to the end after it was cancelled"
         );
-        ffmpeg::remove(&out).await;
-        // The file can be removed (no ffmpeg holds it), and nothing writes it again.
+        assert!(created_output, "ffmpeg did not create a file to clean up");
+        assert!(
+            !out.exists(),
+            "the cancelled conversion left a partial file"
+        );
         tokio::time::sleep(wirecatch_test_support::QUIET).await;
         assert!(!out.exists(), "ffmpeg kept writing after it was cancelled");
     }

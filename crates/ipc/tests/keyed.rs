@@ -171,6 +171,13 @@ async fn a_socket_in_the_runtime_folder_takes_no_key() {
     let (client, server) = tokio::join!(wirecatch_ipc::connect(&endpoint), listener.accept());
     client.unwrap();
     server.unwrap();
+    assert_eq!(
+        std::fs::symlink_metadata(folders.key.join(KEY_FILE))
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::NotFound,
+        "a runtime socket does not write an endpoint key"
+    );
 }
 
 // An app from before the endpoint key, still running after an update, never writes one, so

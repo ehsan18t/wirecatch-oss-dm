@@ -260,9 +260,10 @@ mod tests {
     fn the_private_span_is_the_one_the_log_leaves_out() {
         let subscriber = tracing_subscriber::registry();
         tracing::subscriber::with_default(subscriber, || {
-            let span = tracing::error_span!("private_download");
+            let span = super::private_span(true);
             let name = span.metadata().map(tracing::Metadata::name);
             assert_eq!(name, Some(wirecatch_logging::PRIVATE_SPAN));
+            assert!(super::private_span(false).is_none());
         });
     }
 }

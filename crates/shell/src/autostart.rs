@@ -341,7 +341,11 @@ mod tests {
     #[test]
     fn the_uninstaller_asks_the_app_to_remove_its_entry() {
         let installer = include_str!("../../desktop/packaging/windows/installer.iss");
-        assert!(installer.contains(&format!("'{}'", super::REMOVE_ENTRY_FLAG)));
+        let call = format!(
+            "Code := RunProgram('{{#AppExe}}', '{}');",
+            super::REMOVE_ENTRY_FLAG
+        );
+        assert!(installer.lines().any(|line| line.trim() == call));
         assert!(!installer.contains("StartupApproved"));
     }
 
@@ -517,12 +521,13 @@ mod tests {
 
     #[test]
     fn an_inherited_appimage_is_not_taken_as_this_program() {
-        if std::env::var_os(crate::appimage::APPIMAGE_VAR).is_some() {
+        if crate::appimage::test_inherited_appimage().is_some() {
             assert_eq!(super::program().unwrap(), std::env::current_exe().unwrap());
         } else {
+            let dir = tempfile::tempdir().unwrap();
             assert!(crate::appimage::passes_with_inherited_appimage(
                 "autostart::tests::an_inherited_appimage_is_not_taken_as_this_program",
-                std::path::Path::new("/home/ana/Apps/Other.AppImage"),
+                &dir.path().join("Other.AppImage"),
             ));
         }
     }

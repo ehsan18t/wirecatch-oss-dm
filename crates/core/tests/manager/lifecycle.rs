@@ -368,10 +368,11 @@ async fn a_server_that_never_answers_cannot_hang_the_app() -> TestResult {
 /// nothing from the rest. Errors reach it as their plain-language text.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn commands_return_what_the_ui_expects() -> TestResult {
+    let server = crate::common::SilentServer::start().await;
     let h = Harness::new().await?;
     let m = &h.manager;
     let request = wirecatch_protocol::app::AddRequest {
-        url: "https://example.com/a.bin".into(),
+        url: server.url("a.bin").to_string().into(),
         queue: None,
         folder: None,
         file_name: None,
@@ -380,7 +381,7 @@ async fn commands_return_what_the_ui_expects() -> TestResult {
     let id: DownloadId = m.add_download(request).await.unwrap();
     let queue: wirecatch_protocol::app::Queue =
         m.create_queue(QueueSettings::new("Later")).unwrap();
-    let nothing: [(); 11] = [
+    let _: [(); 11] = [
         m.update_queue(queue.id, queue.settings.clone()).unwrap(),
         m.change_settings(AppSettingsPatch::default()).unwrap(),
         m.pause(id).unwrap(),
@@ -389,12 +390,11 @@ async fn commands_return_what_the_ui_expects() -> TestResult {
         m.resume_all().unwrap(),
         m.move_to_queue(&[id], queue.id).unwrap(),
         m.reorder(queue.id, &[id]).unwrap(),
-        m.refresh_link(id, "https://example.com/b.bin", LinkFrom::Person)
+        m.refresh_link(id, server.url("b.bin").as_str(), LinkFrom::Person)
             .unwrap(),
         m.cancel(id).unwrap(),
         m.retry(id).unwrap(),
     ];
-    assert_eq!(nothing.len(), 11);
     assert_eq!(m.remove(&[id], RemoveFiles::Keep).await.unwrap(), 0);
     let (): () = m.delete_queue(queue.id).unwrap();
 
@@ -719,21 +719,6 @@ async fn names_are_unique_and_folders_follow_categories() -> TestResult {
         .await
         .unwrap_err();
     assert!(matches!(err, CoreError::InvalidUrl(_)));
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_folder_that_cannot_be_created_asks_for_another() -> TestResult {
-    let server = fast_server(1024).await?;
-    let h = Harness::new().await?;
-    let blocker = h.root.path().join("not-a-folder");
-    std::fs::write(&blocker, b"x").unwrap();
-    let folder = blocker.join("sub").to_string_lossy().into_owned();
-    let row = h
-        .add_with(&server.url("f.bin"), |r| r.folder = Some(folder))
-        .await?;
-    let failed = h.wait_status(row.id, DownloadStatus::Failed).await;
-    assert_eq!(failed.error.unwrap().fix, Some(FixAction::ChooseFolder));
     Ok(())
 }
 

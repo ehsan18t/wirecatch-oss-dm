@@ -69,17 +69,25 @@ fn a_run_continues_above_4_gib_over_parallel_connections() -> TestResult {
     let answers = file.clone();
     let server = FaultServer::start(move |req| answers.ranged(req));
     earlier_run(&scratch, &server, &file)?;
-    let ran = cli(EXE, &scratch, &server.url(NAME)).ended(BOUND);
+    server.hold_at(0);
+    let run = cli(EXE, &scratch, &server.url(NAME));
+    server.wait(
+        "the probe and two fills before any body arrives",
+        |_, requests| requests >= 3,
+    );
+    server.release();
+    let ran = run.ended(BOUND);
     assert_eq!(ran.code, Some(0), "{}", ran.stderr);
     assert_tail_saved(&scratch, 1, &ran.stdout)?;
-    let fills: Vec<u64> = server.log()[1..]
-        .iter()
-        .map(|seen| asked_from(&seen.req))
-        .collect();
-    assert!(
-        fills.len() > 1,
-        "one connection did all the work: {fills:?}"
+    let mut log = server.log();
+    log.sort_unstable_by_key(|seen| seen.req.no);
+    assert_eq!(
+        log[0].req.range,
+        Some((0, None)),
+        "expected the probe first"
     );
+    let fills: Vec<u64> = log[1..].iter().map(|seen| asked_from(&seen.req)).collect();
+    assert_ne!(fills[0], fills[1], "expected two separate fill offsets");
     assert!(
         fills.iter().all(|&start| start >= FETCH_FROM),
         "asked again below the bytes missing: {fills:?}"
@@ -120,14 +128,14 @@ fn a_run_dropped_and_killed_above_4_gib_continues_to_the_end() -> TestResult {
             .filter(|&(start, end)| start < end)
             .collect()
     };
-    let kept = wait_for("kept bytes above 4 GiB", || {
+    wait_for("kept bytes above 4 GiB", || {
         kept_now(&state, LEN)
             .map(above)
             .filter(|kept| !kept.is_empty())
     });
     run.kill();
     assert!(dropped.load(Ordering::SeqCst), "no connection was dropped");
-    let mut kept = kept_now(&state, LEN).map_or(kept, above);
+    let mut kept = above(kept_now(&state, LEN).expect("the kill lost the checkpoint"));
     assert!(!kept.is_empty(), "no saved tail after the kill");
     if let Err(e) = check_kept(&part, &kept, 2) {
         panic!("{e}");

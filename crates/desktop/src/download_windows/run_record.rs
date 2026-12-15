@@ -465,6 +465,25 @@ mod tests {
     }
 
     #[test]
+    fn a_stall_with_frequent_looks_does_not_count_as_running() {
+        let start = Instant::now();
+        let mut record = RunRecord::default();
+        record.see(running(100, 10, 0), start);
+        record.see(running(200, 10, 2000), start + Duration::from_secs(2));
+        for elapsed in 3..=7 {
+            record.see(running(200, 1, 2000), start + Duration::from_secs(elapsed));
+        }
+        assert!(record.stalled(start + Duration::from_secs(7)));
+        assert_eq!(record.ran(), Some(Duration::from_secs(4)));
+        assert_eq!(record.average(), Some(500));
+
+        record.see(running(300, 10, 4000), start + Duration::from_secs(8));
+        assert!(!record.stalled(start + Duration::from_secs(8)));
+        assert_eq!(record.ran(), Some(Duration::from_secs(5)));
+        assert_eq!(record.average(), Some(800));
+    }
+
+    #[test]
     fn a_stall_with_no_looks_does_not_count_as_running() {
         let start = Instant::now();
         let mut record = RunRecord::default();

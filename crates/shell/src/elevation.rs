@@ -79,6 +79,14 @@ mod tests {
         for text in [elevated_title(), elevated_message()] {
             assert!(!text.contains('\u{2014}'), "{text}");
         }
-        assert!(elevated_message().ends_with('.'));
+        let message = elevated_message();
+        assert!(
+            message.contains("was started as administrator"),
+            "{message}"
+        );
+        assert!(
+            message.contains(&format!("start {} normally", CHANNEL.name())),
+            "{message}"
+        );
     }
 }

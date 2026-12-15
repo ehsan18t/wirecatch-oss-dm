@@ -359,7 +359,8 @@ mod tests {
     #[test]
     fn an_install_reads_as_how_far_it_is() {
         let at = |done, total| installing(&AddonState::Installing { done, total });
-        assert_eq!(at(250, Some(1000)), Some(Installing::Done(250)));
+        assert_eq!(at(250, Some(500)), Some(Installing::Done(500)));
+        assert_eq!(at(9, Some(0)), Some(Installing::SizeUnknown));
         assert_eq!(at(9, None), Some(Installing::SizeUnknown));
         assert_eq!(at(2000, Some(1000)), Some(Installing::Done(1000)));
         assert_eq!(installing(&AddonState::Installed), None);

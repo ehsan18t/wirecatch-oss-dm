@@ -462,12 +462,13 @@ mod tests {
         // Not there yet.
         assert_eq!(confirmed_output(&work.join("media.mp4"), &work), None);
         std::fs::write(work.join("media.mp4"), b"video").unwrap();
+        std::fs::write(work.join("media.webm"), b"finished video").unwrap();
         std::fs::write(work.join("media.mp4.part"), b"partial, but larger").unwrap();
         assert_eq!(
             confirmed_output(&work.join("media.mp4"), &work),
             Some(work.join("media.mp4"))
         );
-        assert_eq!(largest_result(&work), Some(work.join("media.mp4")));
+        assert_eq!(largest_result(&work), Some(work.join("media.webm")));
         // A folder by the right name is not a file.
         std::fs::create_dir(work.join("media.mkv")).unwrap();
         assert_eq!(confirmed_output(&work.join("media.mkv"), &work), None);

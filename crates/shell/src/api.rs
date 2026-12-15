@@ -933,6 +933,11 @@ mod tests {
     fn a_finished_downloads_missing_file_is_not_sent_to_retry() {
         let message = file_gone("a.zip", "/gone/a.zip");
         assert!(message.contains("/gone/a.zip"), "{message}");
+        assert!(
+            message.contains("Look for it in another folder"),
+            "{message}"
+        );
+        assert!(message.contains("add its link again"), "{message}");
         assert!(!message.contains("Retry"), "{message}");
     }
 

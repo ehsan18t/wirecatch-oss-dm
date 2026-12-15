@@ -427,8 +427,17 @@ mod tests {
         let mut watch = Watch::default();
         let now = Instant::now();
         watch.apply(&changed(1, Failed), now);
+        let due = watch
+            .teller
+            .due()
+            .expect("a failure was waiting to be told");
         watch.apply(&changed(1, Queued), now);
         assert_eq!(watch.teller.due(), None);
+        assert_eq!(
+            watch.teller.take_due(due),
+            [],
+            "the requeued failure was still told at its old deadline",
+        );
     }
 
     #[test]
@@ -437,8 +446,10 @@ mod tests {
         let now = Instant::now();
         watch.apply(&changed(1, Failed), now);
         watch.apply(&changed(1, Queued), now);
-        watch.apply(&changed(1, Failed), now);
-        assert_eq!(told_failed(&watch.take_when_due()), [1]);
+        let mut latest = row(1, "downloads", Failed);
+        latest.file_name = "retried.zip".to_owned();
+        watch.apply(&UiEvent::DownloadsChanged(vec![latest.clone()]), now);
+        assert_eq!(watch.take_when_due(), [Tell::Failed(vec![latest])]);
     }
 
     #[test]
@@ -503,22 +514,24 @@ mod tests {
     #[test]
     fn a_queue_told_when_done_tells_no_finished_download_but_every_failure() {
         let mut teller = teller_with_a_queue_told_when_done();
-        let in_queue = |status| DownloadSummary {
+        let in_queue = |id, status| DownloadSummary {
             queue: WHEN_DONE,
-            ..row(1, "downloads", status)
+            ..row(id, "downloads", status)
         };
         let completed = Ended {
-            completed: vec![in_queue(Completed)],
+            completed: vec![in_queue(1, Completed)],
             failed: Vec::new(),
         };
         teller.ended(completed, Instant::now());
         assert_eq!(teller.due(), None);
         let failed = Ended {
             completed: Vec::new(),
-            failed: vec![in_queue(Failed)],
+            failed: vec![in_queue(2, Failed), in_queue(3, Failed)],
         };
         teller.ended(failed, Instant::now());
-        assert!(teller.due().is_some());
+        let due = teller.due().expect("failures must still be told");
+        assert_eq!(told_failed(&teller.take_due(due)), [2, 3]);
+        assert_eq!(teller.due(), None);
     }
 
     #[test]

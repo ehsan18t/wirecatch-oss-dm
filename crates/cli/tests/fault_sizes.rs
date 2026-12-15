@@ -61,15 +61,25 @@ fn refused_past_end(name: &str, server: &FaultServer, seed: u64) {
 
 #[test]
 fn content_length_larger_than_the_body_once() {
+    const CUTOFF: u64 = MIB / 8;
     let file = Generated::new(1, LEN);
     let server = FaultServer::start(move |req| {
         let mut plan = file.ranged(req);
         if req.no == 0 {
-            plan.send = LEN / 3;
+            plan.send = CUTOFF;
         }
         plan
     });
     exact("short-once", &server, 1);
+    let answers = server.log();
+    assert!(
+        answers.iter().any(|answer| {
+            answer.req.no > 0
+                && answer.status == 206
+                && answer.req.range.is_some_and(|(start, _)| start == CUTOFF)
+        }),
+        "the missing range at the cutoff was never requested: {answers:?}",
+    );
 }
 
 #[test]
@@ -196,6 +206,17 @@ fn answers_longer_than_the_range_asked_for() {
         file.ranged(&open)
     });
     exact("longer-answers", &server, 7);
+    let answers = server.log();
+    assert!(
+        answers.iter().any(|answer| {
+            answer.status == 206
+                && answer
+                    .req
+                    .range
+                    .is_some_and(|(_, end)| end.is_some_and(|end| end < LEN))
+        }),
+        "no reply ran past the requested range: {answers:?}",
+    );
 }
 
 #[test]
@@ -259,16 +280,24 @@ fn a_chunked_answer_cut_off_once() {
 /// Nothing ties the retry to the first answer, so the run starts over from byte 0 rather than joining them.
 #[test]
 fn a_chunked_answer_without_validators_cut_off_once_starts_over() {
-    let file = Generated::new(16, LEN).without_validators();
+    const RETRY_SEED: u64 = 18;
+    let first = Generated::new(16, LEN).without_validators();
+    let retry = Generated::new(RETRY_SEED, LEN).without_validators();
     let server = FaultServer::start(move |req: &Req| {
-        let mut plan = file.chunked();
         if req.no == 0 {
+            let mut plan = first.chunked();
             plan.send = LEN / 3;
             plan.cut_off = true;
+            plan
+        } else {
+            retry.chunked()
         }
-        plan
     });
-    exact("chunked-once-untagged", &server, 16);
+    exact("chunked-once-untagged", &server, RETRY_SEED);
+    let answers = server.log();
+    assert_eq!(answers.len(), 2, "{answers:?}");
+    assert!(answers.iter().all(|answer| answer.status == 200));
+    assert_eq!(server.sent(), LEN / 3 + LEN);
 }
 
 /// Starting over never gets further than the last attempt, which is not progress: the run ends.
@@ -344,6 +373,11 @@ fn a_clean_short_answer_is_not_treated_as_a_failure() {
     });
     let ran = cli(EXE, &scratch, &server.url("f.bin")).ended(BOUND);
     assert_eq!(safe_end(&ran, &scratch, "f.bin", 14, LEN), Ended::Exact);
+    assert_eq!(scratch.files(), ["f.bin"], "partial files left behind");
+    assert!(
+        server.log().len() > 1,
+        "no follow-up for the short response"
+    );
     let waits = ran.stderr.matches("connection failed, retrying").count();
     println!(
         "{} requests, {waits} waits, {:?}",

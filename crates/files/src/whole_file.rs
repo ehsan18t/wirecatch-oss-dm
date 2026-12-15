@@ -198,7 +198,8 @@ mod tests {
         std::os::unix::fs::symlink(&real, &link).unwrap();
         replace_chosen(&link, b"new").unwrap();
         assert_eq!(std::fs::read(&real).unwrap(), b"new");
-        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read_link(&link).unwrap(), real);
+        assert_eq!(std::fs::read(link).unwrap(), b"new");
     }
 
     #[cfg(unix)]

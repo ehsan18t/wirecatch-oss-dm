@@ -393,8 +393,13 @@ mod tests {
 
     #[test]
     fn a_title_s_stem_is_its_file_name_before_the_extension() {
-        for title in ["AC/DC: Live?", "  Evening news.  ", "Dr. Who 2.1", ""] {
-            let stem = file_stem(title);
+        for (title, stem) in [
+            ("AC/DC: Live?", "AC-DC_ Live_"),
+            ("  Evening news.  ", "Evening news"),
+            ("Dr. Who 2.1", "Dr. Who 2.1"),
+            ("", "video"),
+        ] {
+            assert_eq!(file_stem(title), stem);
             assert_eq!(file_name(title, "webm"), format!("{stem}.webm"));
         }
         assert_eq!(file_stem("AC/DC - Thunderstruck"), "AC-DC - Thunderstruck");
@@ -439,7 +444,10 @@ mod tests {
             wirecatch_engine::naming::sanitize("My: video?") + ".mp4"
         );
         assert_eq!(file_name("   ", "m4a"), "video.m4a");
-        assert!(file_name(&"x".repeat(400), "mp4").len() < 200);
+        assert_eq!(
+            file_name(&"x".repeat(400), "mp4"),
+            format!("{}.mp4", "x".repeat(150))
+        );
     }
 
     #[test]

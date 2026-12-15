@@ -271,6 +271,15 @@ mod tests {
         sort.apply(&mut groups, &downloads, &mut frozen);
         assert_eq!(groups[place], [0, 1], "a tick leaves the rows still");
 
+        sort.choose(Key::Speed, &mut frozen);
+        sort.apply(&mut groups, &downloads, &mut frozen);
+        assert!(sort.descending);
+        assert_eq!(
+            groups[place],
+            [0, 1],
+            "descending uses the new speeds, not the reverse of stale ranks"
+        );
+
         sort.choose(Key::Name, &mut frozen);
         sort.apply(&mut groups, &downloads, &mut frozen);
         sort.choose(Key::Speed, &mut frozen);

@@ -162,8 +162,8 @@ impl FileServer {
 
     /// With `hangs`, every request for the file at `path` from now on is
     /// taken and never answered, as by a server that hangs, so a test can act
-    /// while a client waits for it for as long as it likes; such a request is
-    /// not logged. Without, the next requests are answered again.
+    /// while a client waits for it for as long as it likes. It is logged once
+    /// it arrives. Without, the next requests are answered again.
     ///
     /// # Panics
     ///
@@ -402,7 +402,7 @@ mod tests {
     use tokio::io::AsyncWriteExt;
     use tokio::net::TcpStream;
 
-    use super::FileServer;
+    use super::{FileServer, Ordering};
     use crate::PATIENCE;
 
     #[tokio::test]
@@ -425,5 +425,11 @@ mod tests {
             );
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
+        assert_eq!(server.requests("file"), 1);
+        assert_eq!(
+            server.inner.active.load(Ordering::SeqCst),
+            1,
+            "the logged request is still waiting for its answer"
+        );
     }
 }

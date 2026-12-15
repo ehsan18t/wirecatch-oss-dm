@@ -212,7 +212,7 @@ fn browser_notice(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::notifications::plain;
+    use crate::notifications::{Button, plain};
 
     #[test]
     fn a_note_is_answered_once_and_its_buttons_work_after_the_wait() {
@@ -223,12 +223,30 @@ mod tests {
         notices.shown(id);
         notices.shown(id);
         assert_eq!(answer.try_recv(), Ok(()));
-        let (late, _) = notices.register(&plain("c".into(), "d".into()), NoticeKind::Finished);
+        let notification = Notification {
+            buttons: vec![Button {
+                label: "Open",
+                act: Act::Open(DownloadId(2)),
+            }],
+            ..plain("c".into(), "d".into())
+        };
+        let (late, mut unanswered) = notices.register(&notification, NoticeKind::Finished);
+        assert_eq!(
+            unanswered.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        );
         notices.give_up(late);
         notices.shown(late);
-        assert!(
-            notices.notification(late).is_some(),
-            "shown late, its buttons still work"
+        assert_eq!(
+            unanswered.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        );
+        assert_eq!(
+            notices.pressed(&NoticePressed {
+                id: late,
+                button: Some(0)
+            }),
+            Some(Act::Open(DownloadId(2))),
         );
     }
 
@@ -236,8 +254,6 @@ mod tests {
     /// only after the shell's own warning, which no page can cover (D65.4).
     #[test]
     fn a_notice_in_the_browser_offers_the_same_buttons() {
-        use crate::notifications::Button;
-        use wirecatch_protocol::DownloadId;
         let notification = Notification {
             buttons: vec![
                 Button {
@@ -251,12 +267,23 @@ mod tests {
             ],
             ..plain("Download finished".into(), "a.zip".into())
         };
-        let notice = browser_notice(NoticeId(7), NoticeKind::Finished, &notification, None);
+        let notices = BrowserNotices::default();
+        let (id, _) = notices.register(&notification, NoticeKind::Finished);
+        let notice = browser_notice(id, NoticeKind::Finished, &notification, None);
         assert_eq!(notice.buttons, ["Open", "Show in folder"]);
-        assert_eq!(
-            chosen(&notification, Some(0)),
-            Some(Act::Open(DownloadId(1)))
-        );
+        for (at, expected) in [
+            (0, Some(Act::Open(DownloadId(1)))),
+            (1, Some(Act::ShowInFolder(DownloadId(1)))),
+            (2, None),
+        ] {
+            assert_eq!(
+                notices.pressed(&NoticePressed {
+                    id,
+                    button: Some(at)
+                }),
+                expected
+            );
+        }
     }
 
     #[test]

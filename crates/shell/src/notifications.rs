@@ -470,6 +470,10 @@ pub(crate) mod tests {
         let other = row(2, "videos", DownloadStatus::Completed);
         let notification = finished(&[&done(1), &other]).unwrap();
         assert_eq!(labels(&notification), [SHOW_IN_APP.as_str()]);
+        assert_eq!(
+            chosen(&notification, Some(0)),
+            Some(reveal(Some(QueueId(1)), &[1, 2]))
+        );
     }
 
     #[test]
@@ -478,7 +482,11 @@ pub(crate) mod tests {
         assert_eq!(notification.title, "Download failed");
         assert_eq!(notification.body, "file-1.zip: The server refused.");
         assert_eq!(notification.buttons[0].act, Act::Retry(DownloadId(1)));
-        assert_eq!(labels(&failed(&[&broken(1, None)]).unwrap()), [TRY_AGAIN]);
+        for fix in [None, Some(FixAction::FreeDiskSpace)] {
+            let retry = failed(&[&broken(2, fix)]).unwrap();
+            assert_eq!(labels(&retry), [TRY_AGAIN]);
+            assert_eq!(chosen(&retry, Some(0)), Some(Act::Retry(DownloadId(2))));
+        }
         let expired = failed(&[&broken(1, Some(FixAction::RefreshLink))]).unwrap();
         assert!(expired.buttons.is_empty(), "a fresh link needs the window");
         assert_eq!(expired.click, reveal(Some(QueueId(1)), &[1]));
@@ -531,5 +539,12 @@ pub(crate) mod tests {
         assert_eq!(notification.title, "Download finished");
         assert_eq!(labels(&notification), [OPEN, SHOW_IN_FOLDER]);
         assert_eq!(notification.click, reveal(Some(QueueId(3)), &[1]));
+        let notification = queue_done(&report(vec![], vec![broken(2, None)])).unwrap();
+        assert_eq!(notification.title, "Download failed");
+        assert_eq!(
+            chosen(&notification, Some(0)),
+            Some(Act::Retry(DownloadId(2)))
+        );
+        assert_eq!(notification.click, reveal(Some(QueueId(3)), &[2]));
     }
 }

@@ -1134,8 +1134,8 @@ async fn a_page_goes_on_when_install_finds_the_add_on_in_place() -> TestResult {
     let h = harness(publish(&server, &Releases::fake()?, "back")?).await?;
     assert_eq!(install(&h).await?.state, AddonState::Installed);
     let ytdlp = addon_dir(&h).join("yt-dlp").join(exe("yt-dlp"));
-    let program = std::fs::read(&ytdlp).unwrap();
-    std::fs::remove_file(&ytdlp).unwrap();
+    let quarantined = h.root.path().join("quarantined-ytdlp");
+    std::fs::rename(&ytdlp, &quarantined)?;
     let page = |path: &str| {
         crate::media_support::media_capture(
             server.url(path),
@@ -1153,17 +1153,37 @@ async fn a_page_goes_on_when_install_finds_the_add_on_in_place() -> TestResult {
         .then_some(())
     })
     .await;
+    let waiting_page = server.url("watch/3").to_string();
     h.manager.add_capture(page("watch/3")).await.unwrap();
-    crate::common::wait_until("the page waiting for the add-on", || {
-        (!h.manager.pending_addon_requests().is_empty()).then_some(())
+    let waiting_id = crate::common::wait_until("this page waiting for the add-on", || {
+        h.manager
+            .pending_addon_requests()
+            .into_iter()
+            .find(|item| item.url == waiting_page)
+            .map(|item| item.id)
     })
     .await;
-    std::fs::write(&ytdlp, program).unwrap();
+    let paths = ["back/yt-dlp", "back/ffmpeg.zip", "back/deno.tar.xz"];
+    let downloads = paths.map(|path| server.requests(path));
+    let info = serde_json::json!({"title": "Recovered page", "formats": [
+        {"format_id": "1", "ext": "mp4", "vcodec": "avc1", "acodec": "mp4a", "height": 360,
+         "protocol": "https", "url": server.url("fmt/v.mp4").as_str()}
+    ]});
+    crate::media_support::tell_tool(&h, "info.json", &info.to_string())?;
+    // Put back the same executable, retaining Unix execute permission.
+    std::fs::rename(&quarantined, &ytdlp)?;
+    let mut ui = h.manager.subscribe();
     h.manager.install_addon(AddonId::Media).await.unwrap();
-    crate::common::wait_until("the page going on", || {
-        h.manager.pending_addon_requests().is_empty().then_some(())
-    })
-    .await;
+    let choice = crate::media_support::choice_requested(&mut ui).await;
+    assert_eq!(choice.id, waiting_id);
+    let calls = crate::media_support::ytdlp_calls(&h)?;
+    let [read] = calls.as_slice() else {
+        panic!("expected one read of the waiting page: {calls:?}");
+    };
+    assert!(crate::media_support::args(read)?.contains(&waiting_page));
+    assert_eq!(choice.title, "Recovered page");
+    assert_eq!(h.manager.pending_addon_requests(), []);
+    assert_eq!(paths.map(|path| server.requests(path)), downloads);
     Ok(())
 }
 
@@ -1487,13 +1507,30 @@ async fn a_repair_replaces_only_the_damaged_part() -> TestResult {
 /// A damaged yt-dlp is repaired too, whatever version it has.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_repair_replaces_a_damaged_ytdlp() -> TestResult {
-    let (_server, h, _) = updatable("ry").await?;
+    let (server, h, latest) = updatable("ry").await?;
+    let pinned = installed_ytdlp(&h)?;
+    let version = "2026.09.30";
+    serve_releases(&server, &[(version, &latest, OLD)])?;
+    let updated = check(&h).await?;
+    assert!(updated.installed_version.unwrap().contains(version));
+    assert_ne!(latest, pinned);
+    assert_eq!(installed_ytdlp(&h)?, latest);
+
+    // With no eligible update left to fetch, a missing newer executable is
+    // repaired from the pinned release. A working newer file is kept (above).
+    server.put("api/releases", "[]");
+    let others = ["ry/ffmpeg.zip", "ry/deno.tar.xz"];
+    let before = others.map(|path| server.requests(path));
+    let pinned_before = server.requests("ry/yt-dlp");
     let ytdlp = addon_dir(&h).join("yt-dlp").join(exe("yt-dlp"));
     std::fs::remove_file(&ytdlp)?;
     let mut ui = h.manager.subscribe();
     h.manager.install_addon(AddonId::Media).await?;
-    wait_addon(&mut ui, "repaired", |a| a.state == AddonState::Installed).await;
-    assert!(ytdlp.is_file());
+    let repaired = wait_addon(&mut ui, "repaired", |a| a.state == AddonState::Installed).await;
+    assert!(repaired.installed_version.unwrap().contains("2026.08.19"));
+    assert_eq!(installed_ytdlp(&h)?, pinned);
+    assert!(server.requests("ry/yt-dlp") > pinned_before);
+    assert_eq!(others.map(|path| server.requests(path)), before);
     Ok(())
 }
 

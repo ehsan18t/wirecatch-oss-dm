@@ -461,14 +461,32 @@ mod tests {
     }
 
     /// A call, event or code added to an old version's arm would reach peers built for that
-    /// version, which cannot read it. New ones belong to the version being built.
+    /// version, which cannot read it. New ones belong to the version being built. While the
+    /// only supported version is still being built (D280.5), check that the retired releases
+    /// really are refused instead of comparing their shapes to an incompatible build.
     #[test]
     fn every_released_version_keeps_exactly_what_it_had() {
-        for released in RELEASED
+        let last = RELEASED.last().unwrap().version;
+        let supported = RELEASED
             .iter()
-            .filter(|released| released.version >= MIN_PROTOCOL_VERSION)
-        {
+            .filter(|released| released.version >= MIN_PROTOCOL_VERSION);
+        assert!(
+            supported
+                .map(|released| released.version)
+                .eq(MIN_PROTOCOL_VERSION..=last),
+            "a supported released version is missing its snapshot or listed out of order"
+        );
+        for released in RELEASED {
             let v = released.version;
+            if v < MIN_PROTOCOL_VERSION {
+                let peer = range(v, v);
+                let ours = VersionRange::THIS_BUILD;
+                assert_eq!(
+                    ours.agree(peer),
+                    Err(VersionError::PeerTooOld { ours, peer })
+                );
+                continue;
+            }
             assert_eq!(
                 names_in(CallMethod::KNOWN, call_since, v),
                 quoted_after(released.calls, "method: "),

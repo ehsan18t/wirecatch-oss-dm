@@ -80,18 +80,22 @@ fn the_media_summary_shows_the_format_for_the_selected_quality() {
 fn a_new_audio_format_keeps_the_nearest_quality_it_offers() {
     let mut settings = default_settings();
     settings.media.audio.format = OutputFormat::Mp3;
-    settings.media.audio.audio_kbps = Some(320);
-    let patch = option_patch(
-        &settings,
-        ids::AUDIO_FORMAT,
-        OptionChange::Set(json!("opus")),
-    )
-    .unwrap();
-    let audio = patch.media.unwrap().audio.unwrap();
-    assert_eq!(audio.format, Some(OutputFormat::Opus));
-    let expected = OutputFormat::Opus.nearest_kbps(320);
-    assert_eq!(audio.audio_kbps, Update::Set(expected));
-    assert!(expected.is_some_and(|k| OutputFormat::Opus.kbps_choices().contains(&k)));
+    for (saved, nearest) in [(128, 128), (320, 192)] {
+        settings.media.audio.audio_kbps = Some(saved);
+        let patch = option_patch(
+            &settings,
+            ids::AUDIO_FORMAT,
+            OptionChange::Set(json!("opus")),
+        )
+        .unwrap();
+        let audio = patch.media.unwrap().audio.unwrap();
+        assert_eq!(audio.format, Some(OutputFormat::Opus));
+        assert_eq!(
+            audio.audio_kbps,
+            Update::Set(Some(nearest)),
+            "saved {saved}"
+        );
+    }
     assert!(
         option_patch(
             &settings,
@@ -125,19 +129,23 @@ fn languages_change_by_what_is_added_and_removed() {
 #[test]
 fn rows_that_depend_on_another_value_show_only_with_it() {
     let mut settings = default_settings();
-    settings.media.quality = VideoQuality::Best;
-    settings.media.video.subtitles = SubtitleChoice::Off;
-    let groups = option_groups(&settings, &queues());
-    assert!(find(&groups, ids::FALLBACK).is_none());
-    assert!(find(&groups, ids::LANGUAGES).is_none());
-    assert!(find(&groups, ids::UNEMBEDDED).is_none());
-
-    settings.media.quality = VideoQuality::Height(1080);
-    settings.media.video.subtitles = SubtitleChoice::Inside;
-    let groups = option_groups(&settings, &queues());
-    assert!(find(&groups, ids::FALLBACK).is_some());
-    assert!(find(&groups, ids::LANGUAGES).is_some());
-    assert!(find(&groups, ids::UNEMBEDDED).is_some());
+    let height = VideoQuality::Height(1080);
+    let best = VideoQuality::Best;
+    let queues = queues();
+    for (quality, subtitles, visible) in [
+        (best, SubtitleChoice::Off, [false, false, false]),
+        (height, SubtitleChoice::Off, [true, false, false]),
+        (best, SubtitleChoice::Files, [false, true, false]),
+        (best, SubtitleChoice::Inside, [false, true, true]),
+        (height, SubtitleChoice::Inside, [true, true, true]),
+    ] {
+        settings.media.quality = quality;
+        settings.media.video.subtitles = subtitles;
+        let groups = option_groups(&settings, &queues);
+        let actual =
+            [ids::FALLBACK, ids::LANGUAGES, ids::UNEMBEDDED].map(|id| find(&groups, id).is_some());
+        assert_eq!(actual, visible, "{quality:?}, {subtitles:?}");
+    }
 }
 
 #[test]

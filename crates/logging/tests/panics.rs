@@ -70,6 +70,16 @@ fn run_child(
     let stderr = String::from_utf8_lossy(&ran.stderr).into_owned();
     let file = std::fs::read_to_string(folder.path().join("panics.log"))
         .map_err(|e| format!("no log file: {e}; stderr:\n{stderr}"))?;
+    for (sink, text) in [("stderr", &*stderr), ("the log file", &*file)] {
+        for secret in ["PANICPW", "PANICSIG"] {
+            if text.contains(secret) {
+                return Err(format!("{secret} reached {sink}:\n{text}"));
+            }
+        }
+        if !text.contains("could not fetch https://ada:***@h.example/f?sig=***") {
+            return Err(format!("the panic is missing from {sink}:\n{text}"));
+        }
+    }
     Ok((stderr, file))
 }
 
@@ -112,14 +122,6 @@ fn a_panic_reaches_stderr_and_the_log_file_without_its_secrets(
 ) -> Result<(), String> {
     let (stderr, file) = run_child(filter, Some("1"), None)?;
     for (sink, text) in [("stderr", &*stderr), ("the log file", &*file)] {
-        for secret in ["PANICPW", "PANICSIG"] {
-            if text.contains(secret) {
-                return Err(format!("{secret} reached {sink}:\n{text}"));
-            }
-        }
-        if !text.contains("could not fetch https://ada:***@h.example/f?sig=***") {
-            return Err(format!("the panic is missing from {sink}:\n{text}"));
-        }
         if filter.is_none() && !text.contains("about to fail") {
             return Err(format!(
                 "the line before the panic is missing from {sink}:\n{text}"
