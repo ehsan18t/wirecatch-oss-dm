@@ -326,19 +326,43 @@ fn what_it_said(stdout: &[u8], stderr: &[u8]) -> String {
 mod tests {
     use super::*;
     use wirecatch_protocol::frame;
-    use wirecatch_protocol::wire::{Call, Message, Outcome};
+    use wirecatch_protocol::wire::{Call, Hello, Message, Outcome, Reply};
 
     async fn request(client: &mut Connection, id: u64, call: Call) -> Outcome {
         frame::write_async(client, &Message::Request { id, call })
             .await
-            .unwrap();
-        match frame::read_async(client).await.unwrap() {
+            .unwrap_or_else(|e| panic!("could not write request {id}: {e}"));
+        match frame::read_async(client)
+            .await
+            .unwrap_or_else(|e| panic!("could not read response to {id}: {e}"))
+        {
             Some(Message::Response {
                 id: received,
                 outcome,
             }) if received == id => outcome,
             other => panic!("expected the response to {id}, got {other:?}"),
         }
+    }
+
+    async fn check_recovered(endpoint: &wirecatch_ipc::Endpoint, hello: Hello, manager: &Manager) {
+        let mut client = wirecatch_ipc::connect(endpoint)
+            .await
+            .unwrap_or_else(|e| panic!("could not reconnect to the recovered server: {e}"));
+        let Outcome::Ok(Reply::Hello(hello)) = request(&mut client, 2, Call::Hello(hello)).await
+        else {
+            panic!("the recovered server did not accept hello");
+        };
+        assert_eq!(hello.protocol_version, wirecatch_protocol::PROTOCOL_VERSION);
+        let Outcome::Ok(Reply::Queues(queues)) = request(&mut client, 3, Call::ListQueues).await
+        else {
+            panic!("the recovered server did not return its queues");
+        };
+        assert_eq!(queues, manager.queue_summaries());
+        assert!(
+            queues
+                .iter()
+                .any(|queue| queue.id == wirecatch_protocol::DEFAULT_QUEUE_ID)
+        );
     }
 
     #[test]
@@ -525,8 +549,8 @@ mod tests {
         use tokio::sync::Notify;
         use wirecatch_core::{KnownFolders, ManagerConfig};
         use wirecatch_ipc::Endpoint;
-        use wirecatch_protocol::wire::{ClientKind, ErrorCode, Hello, Reply};
-        use wirecatch_protocol::{DEFAULT_QUEUE_ID, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION};
+        use wirecatch_protocol::wire::{ClientKind, ErrorCode};
+        use wirecatch_protocol::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION};
         use wirecatch_test_support::{PATIENCE, private_dir};
 
         tokio::time::timeout(PATIENCE, async {
@@ -584,22 +608,7 @@ mod tests {
             tokio::select! {
                 biased;
                 () = &mut serving => panic!("the recovered server stopped"),
-                () = async {
-                    let mut client = wirecatch_ipc::connect(&endpoint).await.unwrap();
-                    let Outcome::Ok(Reply::Hello(hello)) =
-                        request(&mut client, 2, Call::Hello(hello)).await
-                    else {
-                        panic!("the recovered server did not accept hello");
-                    };
-                    assert_eq!(hello.protocol_version, PROTOCOL_VERSION);
-                    let Outcome::Ok(Reply::Queues(queues)) =
-                        request(&mut client, 3, Call::ListQueues).await
-                    else {
-                        panic!("the recovered server did not return its queues");
-                    };
-                    assert_eq!(queues, manager.queue_summaries());
-                    assert!(queues.iter().any(|queue| queue.id == DEFAULT_QUEUE_ID));
-                } => {}
+                () = check_recovered(&endpoint, hello, manager) => {}
             }
             manager.shutdown().await;
         })

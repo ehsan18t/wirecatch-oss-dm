@@ -7,6 +7,7 @@
 
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
 use wirecatch_e2e::PATIENCE;
 use wirecatch_e2e::app::{APP_STOPPED_MARKER, App, Sandbox, capture, run, wait_for_row};
 use wirecatch_e2e::extension::{
@@ -42,24 +43,25 @@ fn no_rows_for(app: &App, url: &str) -> bool {
 }
 
 #[track_caller]
-fn assert_no_download_files(sandbox: &Sandbox) {
+fn assert_no_download_files(sandbox: &Sandbox) -> std::io::Result<()> {
     let mut dirs = vec![sandbox.path().join("home")];
     while let Some(dir) = dirs.pop() {
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => panic!("could not check {}: {e}", dir.display()),
+            Err(e) => return Err(e),
         };
         for entry in entries {
-            let entry = entry.unwrap();
+            let entry = entry?;
             assert!(
-                entry.file_type().unwrap().is_dir(),
+                entry.file_type()?.is_dir(),
                 "unexpected download file: {:?}",
                 entry.path()
             );
             dirs.push(entry.path());
         }
     }
+    Ok(())
 }
 
 fn popup_value<'a>(list: &'a OptionList, id: &str) -> Option<&'a serde_json::Value> {
@@ -146,7 +148,7 @@ fn withdrawing_from_a_new_connection_before_the_server_answers_leaves_nothing() 
             "{:#?}",
             app.manager.list_downloads()
         );
-        assert_no_download_files(&sandbox);
+        assert_no_download_files(&sandbox).unwrap();
         server.release();
 
         assert!(reconnected.close().await.success());
@@ -157,7 +159,7 @@ fn withdrawing_from_a_new_connection_before_the_server_answers_leaves_nothing() 
             app.manager.list_downloads()
         );
         app.quit().await;
-        assert_no_download_files(&sandbox);
+        assert_no_download_files(&sandbox).unwrap();
     });
 }
 
@@ -190,7 +192,7 @@ fn withdrawing_on_the_same_connection_before_the_server_answers_leaves_nothing()
             "{:#?}",
             app.manager.list_downloads()
         );
-        assert_no_download_files(&sandbox);
+        assert_no_download_files(&sandbox).unwrap();
         server.release();
 
         assert!(ext.close().await.success());
@@ -200,7 +202,7 @@ fn withdrawing_on_the_same_connection_before_the_server_answers_leaves_nothing()
             app.manager.list_downloads()
         );
         app.quit().await;
-        assert_no_download_files(&sandbox);
+        assert_no_download_files(&sandbox).unwrap();
     });
 }
 
@@ -273,6 +275,58 @@ fn a_repeated_handover_id_adds_one_download() {
     });
 }
 
+async fn app_edits_reach_both_popups(app: &App, mut peers: [&mut FakeExtension; 2]) {
+    type Edit = (&'static str, fn(&mut AppSettings), Value);
+    let chapters = !app.manager.get_settings().media.video.chapters;
+    let edits: [Edit; 4] = [
+        (
+            "capture_enabled",
+            |s| s.extension.capture_enabled = false,
+            json!(false),
+        ),
+        (
+            "max_concurrent_downloads",
+            |s| s.max_concurrent_downloads = 4,
+            json!(4),
+        ),
+        (
+            "media_quality",
+            |s| s.media.quality = VideoQuality::Height(720),
+            json!(720),
+        ),
+        (
+            "chapters",
+            |s| s.media.video.chapters = !s.media.video.chapters,
+            json!(chapters),
+        ),
+    ];
+    for (id, edit, expected) in edits {
+        let before = app.manager.options();
+        let Some(previous) = popup_value(&before, id) else {
+            panic!("missing option {id} before the edit");
+        };
+        assert_ne!(previous, &expected, "{id}");
+        let mut settings = app.manager.get_settings();
+        edit(&mut settings);
+        app.manager
+            .change_settings(wirecatch_test_support::settings::whole_patch(&settings))
+            .unwrap_or_else(|e| panic!("the app could not save {id}: {e}"));
+        let from_app = app.manager.options();
+        assert_eq!(popup_value(&from_app, id), Some(&expected), "{id}");
+        for ext in &mut peers {
+            let shown = ext
+                .event("options_changed from the app", |e| match e {
+                    Event::OptionsChanged(list) if list.groups == from_app.groups => {
+                        popup_value(list, id).cloned()
+                    }
+                    _ => None,
+                })
+                .await;
+            assert_eq!(shown, expected, "{id}");
+        }
+    }
+}
+
 /// Scenario 4: a change from the extension's popup is the app's setting at once and reaches the
 /// other browser; a change in the app reaches both browsers (D280).
 #[test]
@@ -304,58 +358,7 @@ fn extension_settings_sync_both_ways() {
             Some(1024 * 1024)
         );
 
-        // Settings the popup shows, changed in the app.
-        use serde_json::{Value, json};
-        type Edit = (&'static str, fn(&mut AppSettings), Value);
-        let chapters = !app.manager.get_settings().media.video.chapters;
-        let edits: [Edit; 4] = [
-            (
-                "capture_enabled",
-                |s| s.extension.capture_enabled = false,
-                json!(false),
-            ),
-            (
-                "max_concurrent_downloads",
-                |s| s.max_concurrent_downloads = 4,
-                json!(4),
-            ),
-            (
-                "media_quality",
-                |s| s.media.quality = VideoQuality::Height(720),
-                json!(720),
-            ),
-            (
-                "chapters",
-                |s| s.media.video.chapters = !s.media.video.chapters,
-                json!(chapters),
-            ),
-        ];
-        for (id, edit, expected) in edits {
-            let before = app.manager.options();
-            assert_ne!(
-                popup_value(&before, id).expect("option under test"),
-                &expected,
-                "{id}"
-            );
-            let mut settings = app.manager.get_settings();
-            edit(&mut settings);
-            app.manager
-                .change_settings(wirecatch_test_support::settings::whole_patch(&settings))
-                .expect("the app saved the change");
-            let from_app = app.manager.options();
-            assert_eq!(popup_value(&from_app, id), Some(&expected), "{id}");
-            for ext in [&mut chrome, &mut firefox] {
-                let shown = ext
-                    .event("options_changed from the app", |e| match e {
-                        Event::OptionsChanged(list) if list.groups == from_app.groups => {
-                            popup_value(list, id).cloned()
-                        }
-                        _ => None,
-                    })
-                    .await;
-                assert_eq!(shown, expected, "{id}");
-            }
-        }
+        app_edits_reach_both_popups(&app, [&mut chrome, &mut firefox]).await;
         assert!(!chrome.get_shell_config().await.capture_enabled);
 
         assert!(firefox.close().await.success());

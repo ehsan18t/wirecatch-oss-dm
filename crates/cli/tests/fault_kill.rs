@@ -41,7 +41,9 @@ fn killed_at_half(scratch: &Scratch, server: &FaultServer, seed: u64) -> Vec<(u6
         kept_now(&state(scratch), LEN)
     });
     run.kill();
-    let kept = kept_now(&state(scratch), LEN).expect("the kill lost the checkpoint");
+    let Some(kept) = kept_now(&state(scratch), LEN) else {
+        panic!("the kill lost the checkpoint");
+    };
     if let Err(e) = check_kept(&part(scratch), &kept, seed) {
         panic!("{e}");
     }
