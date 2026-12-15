@@ -93,8 +93,10 @@ childProcess.spawn = (command, args, options) => {
   if (command !== 'cargo' || args[0] !== 'test') throw new Error('Expected cargo test');
   const finished = 'console.log("ran", ...process.argv.slice(1));';
   const script = args.includes('--workspace') ? finished + 'process.exitCode = 7;'
-    : args.includes('wirecatch-engine') ? finished + 'process.exitCode = 8;'
-    : finished + 'console.log("test result: ok. ${helperPasses ? '1' : '0'} passed;");';
+    : args.includes('wirecatch-test-support') ? finished
+      + 'console.log("test result: ok. 0 passed;");'
+      + 'console.log("test result: ok. ${helperPasses ? '1' : '0'} passed;");'
+    : finished + 'process.exitCode = 8;';
   return spawn(process.execPath, ['-e', script, '--', ...args], options);
 };
 syncBuiltinESMExports();
@@ -122,7 +124,7 @@ test('--no-fail-fast runs HTTP/3 after a workspace failure without passing the g
   assert.match(result.stdout, /^ran test -p wirecatch-engine .*--features http3.*--no-fail-fast$/m);
   assert.match(
     result.stdout,
-    /^ran test -p wirecatch-test-support .*--features http3.*--no-fail-fast --lib http3::tests::\w+ -- --exact$/m,
+    /^ran test -p wirecatch-engine -p wirecatch-test-support --locked --features wirecatch-engine\/http3 --no-fail-fast --lib http3::tests::\w+ -- --exact$/m,
   );
   assert.doesNotMatch(result.stdout, /=== fmt/);
 });

@@ -179,17 +179,25 @@ async function test() {
 }
 
 async function testHttp3() {
-  const base = ['--locked', '--features', 'http3', ...(options.failFast ? [] : ['--no-fail-fast'])];
-  // An engine dev-dependency builds its helper library, not that library's own test harness.
+  const flags = (feature) => [
+    '--locked',
+    '--features',
+    feature,
+    ...(options.failFast ? [] : ['--no-fail-fast']),
+  ];
+  // Select the engine again to reuse the same dependency features. The exact filter runs only
+  // the helper case, which is not run when the helper is just an engine dev-dependency.
   await runTestCommands(
     [
-      { args: ['test', '-p', ENGINE_CRATE, ...base] },
+      { args: ['test', '-p', ENGINE_CRATE, ...flags('http3')] },
       {
         args: [
           'test',
           '-p',
+          ENGINE_CRATE,
+          '-p',
           'wirecatch-test-support',
-          ...base,
+          ...flags(`${ENGINE_CRATE}/http3`),
           '--lib',
           'http3::tests::a_range_past_the_end_is_refused_as_on_the_other_servers',
           '--',
