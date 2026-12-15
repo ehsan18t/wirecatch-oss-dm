@@ -1182,7 +1182,7 @@ async fn a_page_goes_on_when_install_finds_the_add_on_in_place() -> TestResult {
     };
     assert!(crate::media_support::args(read)?.contains(&waiting_page));
     assert_eq!(choice.title, "Recovered page");
-    assert!(h.manager.pending_addon_requests().is_empty());
+    assert_eq!(h.manager.pending_addon_requests(), []);
     assert_eq!(paths.map(|path| server.requests(path)), downloads);
     Ok(())
 }

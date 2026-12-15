@@ -433,7 +433,11 @@ mod tests {
             .expect("a failure was waiting to be told");
         watch.apply(&changed(1, Queued), now);
         assert_eq!(watch.teller.due(), None);
-        assert!(watch.teller.take_due(due).is_empty());
+        assert_eq!(
+            watch.teller.take_due(due),
+            [],
+            "the requeued failure was still told at its old deadline",
+        );
     }
 
     #[test]

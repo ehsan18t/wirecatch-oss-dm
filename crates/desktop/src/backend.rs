@@ -299,7 +299,7 @@ mod tests {
     fn the_app_names_every_official_online_source() {
         let root = wirecatch_test_support::private_dir("app-config").unwrap();
         let data_dir = root.path().join("data");
-        let folders = KnownFolders::under_home(&root.path().join("home"));
+        let folders = KnownFolders::under_home(root.path().join("home"));
         let config = manager_config(data_dir.clone(), folders.clone());
         assert_eq!(config.data_dir, data_dir);
         assert_eq!(config.folders, folders.protecting(data_dir));
