@@ -808,11 +808,14 @@ pub(crate) fn site_cases() -> Vec<(&'static str, Option<&'static str>)> {
 
 /// Settings, the patches applied to them, and the exact ignored sites each should keep.
 #[cfg(test)]
-fn apply_cases() -> Vec<(
+type SiteEditCase = (
     ExtensionSettings,
     ExtensionSettingsPatch,
     &'static [&'static str],
-)> {
+);
+
+#[cfg(test)]
+fn apply_cases() -> Vec<SiteEditCase> {
     let sites = |list: &[&str]| Some(list.iter().map(|s| (*s).to_owned()).collect());
     let before = ExtensionSettings {
         ignored_sites: vec!["a.com".into(), "b.com".into()],
@@ -828,7 +831,7 @@ fn apply_cases() -> Vec<(
         ],
         ..before.clone()
     };
-    vec![
+    let mut cases: Vec<SiteEditCase> = vec![
         (
             before.clone(),
             ExtensionSettingsPatch::default(),
@@ -877,7 +880,15 @@ fn apply_cases() -> Vec<(
             },
             &[],
         ),
-        // A list holding the same site twice is kept as it is unless the patch replaces it.
+    ];
+    cases.extend(repeated_site_cases(doubled));
+    cases
+}
+
+/// Edits to a saved list that already holds the same site twice.
+#[cfg(test)]
+fn repeated_site_cases(doubled: ExtensionSettings) -> [SiteEditCase; 3] {
+    [
         (
             doubled.clone(),
             ExtensionSettingsPatch::default(),
@@ -886,7 +897,7 @@ fn apply_cases() -> Vec<(
         (
             doubled.clone(),
             ExtensionSettingsPatch {
-                add_ignored_sites: sites(&["b.com", "c.com"]),
+                add_ignored_sites: Some(vec!["b.com".into(), "c.com".into()]),
                 ..ExtensionSettingsPatch::default()
             },
             &["a.com", "b.com", "a.com", "b.com", "c.com"],
@@ -894,7 +905,7 @@ fn apply_cases() -> Vec<(
         (
             doubled,
             ExtensionSettingsPatch {
-                remove_ignored_sites: sites(&["b.com"]),
+                remove_ignored_sites: Some(vec!["b.com".into()]),
                 ..ExtensionSettingsPatch::default()
             },
             &["a.com", "a.com"],

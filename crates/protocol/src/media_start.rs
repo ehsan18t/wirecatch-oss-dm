@@ -612,7 +612,7 @@ mod tests {
             subtitle_languages: vec!["fr".to_owned()],
             ..saved
         };
-        assert!(missing.subtitles_at_start(&subtitles).is_empty());
+        assert_eq!(missing.subtitles_at_start(&subtitles), Vec::<String>::new());
         assert_eq!(missing.subtitles_when_switched_on(&subtitles), ["en"]);
 
         let own = |offered: &[MediaSubtitle]| {
