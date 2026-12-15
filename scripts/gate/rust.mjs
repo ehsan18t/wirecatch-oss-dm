@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { capture, cargo, cargoMetadata, GateError, options, ROOT, run } from './process.mjs';
+import { runTestLanes } from './test-lanes.mjs';
 import { runWithTestLimit, TestCommandFailed } from './test-limit.mjs';
 
 /** Features every workspace-wide cargo command needs. `test-overrides` exists for the bridge's end-to-end tests only and is never enabled in a build. */
@@ -86,7 +87,7 @@ function clippy() {
     cargo('clippy', '-p', DESKTOP_CRATE, '--all-targets', '--locked', ...DENY_WARNINGS);
 }
 
-/** The arguments of the one `cargo test` run: every crate, the desktop crate included, in one feature resolution, so the dependencies are built once. */
+/** The shared arguments of the workspace `cargo test` run: every crate, the desktop crate included, in one feature resolution, so the dependencies are built once. */
 export function testArguments({ desktop, failFast }) {
   return [
     'test',
@@ -107,8 +108,7 @@ export function bridgeVariable() {
 }
 
 /** The bridge the workspace test build makes, with `test-overrides` (TEST_FEATURES), and the bridge's own tests run. Every other test that starts the bridge takes this one: building their own would resolve features apart from the workspace and relink this file. */
-function workspaceBridge() {
-  const metadata = cargoMetadata();
+function workspaceBridge(metadata) {
   const bin = metadata.packages
     .find((pkg) => pkg.name === BRIDGE_CRATE)
     ?.targets.find((target) => target.kind.includes('bin'));
@@ -144,7 +144,8 @@ export function deferTestFailure(failures, error) {
 }
 
 async function test() {
-  const commands = [testArguments(options)];
+  const workspace = testArguments(options);
+  const commands = [workspace];
   if (process.platform === 'win32' && options.desktop) {
     // The patched crates are outside the workspace, so --workspace excludes their tests.
     commands.push(
@@ -152,11 +153,16 @@ async function test() {
       accessKitBackportTest(),
     );
   }
-  const env = { [bridgeVariable()]: workspaceBridge() };
+  const metadata = cargoMetadata();
+  const env = { [bridgeVariable()]: workspaceBridge(metadata) };
   const failures = [];
   for (const args of commands) {
     try {
-      await runWithTestLimit('cargo', args, { env });
+      if (options.windowsTestLanes && args === workspace) {
+        await runTestLanes(args, env, metadata.packages, failures);
+      } else {
+        await runWithTestLimit('cargo', args, { env });
+      }
     } catch (error) {
       deferTestFailure(failures, error);
     }

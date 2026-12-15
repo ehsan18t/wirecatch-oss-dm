@@ -2013,3 +2013,11 @@ Decided on 2026-12-14. This replaces D300.1.
 1. Center the main menu on the tray icon against the taskbar, or next to the icon in the overflow panel. Keep both panels in the work area, opening left when needed.
 2. Hovering over Queues, Speed limit or Proxy shows its choices beside the menu. Clicking or pressing Right enters the choices. Left or Escape returns, and Escape on the main menu or clicking away dismisses both.
 3. Both panels share one temporary GPUI window and one focus owner. Windows clips the window to the panels and their narrow connecting strip, leaving the rest of the desktop clickable. If the panels cannot fit or the region cannot be installed, use the native menu (D300.2).
+
+### D302. Windows CI shares four test slots across Rust test binaries
+
+This amends D33.2, D58.2 and D174.3 for the Windows Rust test job.
+
+1. Use `node scripts/gate.mjs rust-test --no-fail-fast --windows-test-lanes`. Cargo builds the workspace once, including the bridge with its test overrides. The gate matches the resulting test executables to workspace targets before it runs them. A missing or ambiguous target fails the check.
+2. The large sparse files and Manager each get the runner to themselves. Four one-thread Cargo lanes then overlap the long retry waits with other tests without starting a process per case. Doctests, both Windows backports and HTTP/3 follow. A failed test still fails the job, but does not stop the remaining tests.
+3. Single-threaded libtest gives no notice at 60 seconds. In these lanes the gate starts the five-minute limit when libtest prints the name, before the result or newline. A hang stops the other lanes too. The custom harness without libtest still has no per-test limit.

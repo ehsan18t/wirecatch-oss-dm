@@ -159,7 +159,10 @@ jobs:
       # Every test binary runs even after one fails, so one failure cannot hide what the others would show. Only a test that hangs ends the run, by name, well inside the job's limit (D174).
       # Windows leaves out `clippy-linux`, a partial Linux lint for machines without Linux: the Ubuntu job lints Linux in full.
       - name: Gate (Rust ${{ matrix.part }})
-        run: node scripts/gate.mjs rust-${{ matrix.part }} --no-fail-fast ${{ runner.os == 'Windows' && matrix.part == 'lint' && '--skip=clippy-linux' || '' }}
+        run: >-
+          node scripts/gate.mjs rust-${{ matrix.part }} --no-fail-fast
+          ${{ runner.os == 'Windows' && matrix.part == 'lint' && '--skip=clippy-linux' || '' }}
+          ${{ runner.os == 'Windows' && matrix.part == 'test' && '--windows-test-lanes' || '' }}
 
       # The published engine: its package and its minimum Rust version. Once per run is enough; its http3 feature is checked in the Rust group, on every system.
       - name: Gate (engine release checks)
