@@ -192,12 +192,27 @@ fn write_private(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, dest)
 }
 
+#[cfg(test)]
+const TEST_INHERITED_APPIMAGE: &str = "WIRECATCH_TEST_INHERITED_APPIMAGE";
+
+#[cfg(test)]
+pub(crate) fn test_inherited_appimage() -> Option<PathBuf> {
+    let other = PathBuf::from(std::env::var_os(TEST_INHERITED_APPIMAGE)?);
+    assert_eq!(
+        std::env::var_os(APPIMAGE_VAR).as_deref(),
+        Some(other.as_os_str())
+    );
+    assert!(std::env::var_os(APPDIR_VAR).is_none());
+    Some(other)
+}
+
 /// Runs one test of this binary in a child that inherited `APPIMAGE=other` and has no `APPDIR`,
 /// so no test changes this process's environment. Whether that test passed.
 #[cfg(test)]
 pub(crate) fn passes_with_inherited_appimage(test: &str, other: &Path) -> bool {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test])
+        .env(TEST_INHERITED_APPIMAGE, other)
         .env(APPIMAGE_VAR, other)
         .env_remove(APPDIR_VAR)
         .output()

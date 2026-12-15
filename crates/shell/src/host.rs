@@ -577,21 +577,23 @@ mod tests {
         config.addon_sources.ytdlp_releases = None;
         let first = Core::new(config.clone());
         let holder = first.opened().await.expect("the first copy opens the list");
-        let second = Arc::new(Core::new(config));
+        let second = Core::new(config);
         assert!(second.opened().await.is_err());
         holder.shutdown().await;
         assert!(second.opened().await.is_err(), "only Try again opens again");
+        let mut waiting = std::pin::pin!(second.when_opened());
+        let poll =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(waiting.as_mut().poll(cx))).await;
+        assert!(
+            poll.is_pending(),
+            "the same waiter must wait before the retry"
+        );
         second.try_again();
-        let waiting = {
-            let second = Arc::clone(&second);
-            tokio::spawn(async move { second.when_opened().await.clone() })
-        };
         let manager = second.opened().await.expect("the list is free now");
         let told = tokio::time::timeout(wirecatch_test_support::PATIENCE, waiting)
             .await
-            .expect("whoever waits hears of the open")
-            .expect("the wait ran");
-        told.shutdown().await;
+            .expect("whoever already waits hears of the open");
+        assert!(std::ptr::eq(told, manager));
         manager.shutdown().await;
     }
 
@@ -807,6 +809,17 @@ mod tests {
             std::fs::read(new.join(wirecatch_ipc::KEY_FILE)).unwrap(),
             b"0123456789abcdef0123456789abcdef"
         );
+        let still_there = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(new.join(wirecatch_ipc::LOCK_FILE))
+            .unwrap();
+        assert!(matches!(
+            still_there.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        drop(lock);
+        still_there.try_lock().unwrap();
     }
 
     /// Someone who uses the command-line downloader before upgrading the app.

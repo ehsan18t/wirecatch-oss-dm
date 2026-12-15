@@ -261,7 +261,7 @@ mod tests {
     fn an_update_does_not_overwrite_the_program_named_by_an_inherited_variable() {
         const NAME: &str = "updates::tests::an_update_does_not_overwrite_the_program_named_by_an_inherited_variable";
         let installer_beside = |other: &Path| other.with_file_name("new.AppImage");
-        match std::env::var_os(crate::appimage::APPIMAGE_VAR) {
+        match crate::appimage::test_inherited_appimage() {
             None => {
                 let dir = tempfile::tempdir().unwrap();
                 let other = dir.path().join("Other.AppImage");
@@ -271,9 +271,10 @@ mod tests {
                     NAME, &other
                 ));
                 assert_eq!(std::fs::read(&other).unwrap(), OTHER_PROGRAM);
+                assert_eq!(std::fs::read(installer_beside(&other)).unwrap(), UPDATE);
             }
             Some(other) => {
-                let installer = installer_beside(Path::new(&other));
+                let installer = installer_beside(&other);
                 assert!(matches!(
                     replace_appimage(&installer),
                     Err(InstallError::NotAppImage)
@@ -318,8 +319,10 @@ mod windows_tests {
 
     #[test]
     fn a_program_that_cannot_be_started_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let absent = dir.path().join("setup.exe");
         assert!(matches!(
-            start_through_shell(std::ffi::OsStr::new(r"C:\no\such\setup.exe"), ""),
+            start_through_shell(absent.as_os_str(), ""),
             Err(InstallError::Start(_))
         ));
     }
@@ -327,7 +330,13 @@ mod windows_tests {
     #[test]
     fn the_setup_script_uses_the_names_the_app_gives_it() {
         let switch = UPDATE_FROM_SWITCH.trim_start_matches('/');
-        assert!(SETUP_SCRIPT.contains(&format!("{{param:{switch}|")));
-        assert!(SETUP_SCRIPT.contains(APPROVED_EVENT_PREFIX));
+        let parse = format!("RawPid := StrToUInt64Def(ExpandConstant('{{param:{switch}|0}}'), 0);");
+        let open = format!(
+            "Handle := OpenEvent(EVENT_MODIFY_STATE, False, '{APPROVED_EVENT_PREFIX}' + UIntToStr(RawPid));"
+        );
+        let lines: Vec<_> = SETUP_SCRIPT.lines().map(str::trim).collect();
+        assert!(lines.contains(&parse.as_str()));
+        assert!(lines.contains(&open.as_str()));
+        assert!(lines.contains(&"SetEvent(Handle);"));
     }
 }

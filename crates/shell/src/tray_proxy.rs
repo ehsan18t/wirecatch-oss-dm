@@ -99,12 +99,17 @@ mod tests {
                 ("proxy.example:8080", false),
             ]
         );
-        for item in &items {
-            assert!(proxy_of(&item.id).is_some(), "{}", item.id);
-        }
         assert_eq!(
-            proxy_of(&items[2].id),
-            Some(ProxyUse::Server(ProxyServerId(4)))
+            items
+                .iter()
+                .map(|item| proxy_of(&item.id))
+                .collect::<Vec<_>>(),
+            [
+                Some(ProxyUse::System),
+                Some(ProxyUse::Direct),
+                Some(ProxyUse::Server(ProxyServerId(4))),
+                Some(ProxyUse::Server(ProxyServerId(5)))
+            ],
         );
         assert_eq!(proxy_of("pause_all"), None);
         assert_eq!(proxy_of("proxy:nonsense"), None);

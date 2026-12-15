@@ -37,12 +37,11 @@ fn start(scratch: &Scratch, server: &FaultServer) -> Running {
 fn killed_at_half(scratch: &Scratch, server: &FaultServer, seed: u64) -> Vec<(u64, u64)> {
     server.hold_at(LEN / 2);
     let mut run = start(scratch, server);
-    let kept = wait_for("kept bytes in the resume file", || {
+    wait_for("kept bytes in the resume file", || {
         kept_now(&state(scratch), LEN)
     });
     run.kill();
-    // The last save before the kill, which may be newer than the one seen.
-    let kept = kept_now(&state(scratch), LEN).unwrap_or(kept);
+    let kept = kept_now(&state(scratch), LEN).expect("the kill lost the checkpoint");
     if let Err(e) = check_kept(&part(scratch), &kept, seed) {
         panic!("{e}");
     }
@@ -62,6 +61,19 @@ fn finish(scratch: &Scratch, server: &FaultServer, seed: u64) -> Ran {
     ran
 }
 
+fn check_resume_requests(server: &FaultServer, before: usize, kept: &[(u64, u64)]) {
+    let mut log = server.log();
+    let restarted = &mut log[before..];
+    restarted.sort_unstable_by_key(|seen| seen.req.no);
+    let [probe, fills @ ..] = restarted else {
+        panic!("the restarted run sent no requests");
+    };
+    assert_eq!(probe.req.range, Some((0, None)), "expected the probe first");
+    assert!(!fills.is_empty(), "no fill after the probe");
+    let again = fills_overlapping(restarted, kept, LEN);
+    assert!(again.is_empty(), "asked again for {again:?} of {kept:?}");
+}
+
 #[test]
 fn killed_mid_download_the_next_run_continues_to_the_exact_file() {
     let scratch = Scratch::new("kill");
@@ -71,8 +83,7 @@ fn killed_mid_download_the_next_run_continues_to_the_exact_file() {
     let before = server.log().len();
     let ran = finish(&scratch, &server, 1);
     assert!(ran.stdout.contains("resumed"), "{}", ran.stdout);
-    let again = fills_overlapping(&server.log()[before..], &kept, LEN);
-    assert!(again.is_empty(), "asked again for {again:?} of {kept:?}");
+    check_resume_requests(&server, before, &kept);
 }
 
 /// Killed while data flows freely, over and over, so kills land in writes and in saves of the resume file.
@@ -80,17 +91,18 @@ fn killed_mid_download_the_next_run_continues_to_the_exact_file() {
 fn killed_again_and_again_while_data_flows() {
     const LARGE: u64 = 512 * MIB;
     const ROUNDS: u64 = 6;
+    const PROGRESS: u64 = LARGE / (ROUNDS + 2);
     let scratch = Scratch::new("storm");
     let file = Generated::new(2, LARGE);
     let paced = file.clone();
     let server = FaultServer::start(move |req: &Req| paced.ranged(req).paced(4 * MIB));
     let mut most = 0;
     for round in 1..=ROUNDS {
-        let mut run = start(&scratch, &server);
         let from = server.sent();
-        server.wait(&format!("round {round}"), |sent, _| {
-            sent >= from + LARGE / (ROUNDS + 2)
-        });
+        // Leave room for active writes at the kill point, but never let a slow test thread miss the run.
+        server.hold_at(from + PROGRESS + MIB);
+        let mut run = start(&scratch, &server);
+        server.wait(&format!("round {round}"), |sent, _| sent >= from + PROGRESS);
         run.kill();
         if let Some(kept) = kept_now(&state(&scratch), LARGE) {
             check_kept(&part(&scratch), &kept, 2).unwrap();
@@ -98,12 +110,16 @@ fn killed_again_and_again_while_data_flows() {
             assert!(now >= most, "round {round}: kept {now} after {most}");
             println!("round {round}: {now} bytes kept, {} sent", server.sent());
             most = now;
+        } else {
+            assert_eq!(most, 0, "round {round}: lost an earlier checkpoint");
         }
     }
     assert!(most > 0, "no kill came after a save");
     // Only the interrupted runs need time for checkpoints while data is flowing.
     server.set_handler(move |req| file.ranged(req));
+    server.release();
     let ran = start(&scratch, &server).ended(BOUND);
+    assert!(ran.stdout.contains("resumed"), "{}", ran.stdout);
     assert_eq!(
         safe_end(&ran, &scratch, NAME, 2, LARGE),
         Ended::Exact,
@@ -131,29 +147,46 @@ fn killed_before_any_byte_arrived_the_next_run_saves_the_same_name() {
 fn killed_without_range_support_the_next_run_starts_over_to_the_exact_file() {
     let scratch = Scratch::new("whole");
     let file = Generated::new(4, LEN);
+    let next = Generated {
+        seed: 15,
+        ..file.clone()
+    };
     let server = FaultServer::start(move |_| file.whole());
     server.hold_at(LEN / 2);
     let mut run = start(&scratch, &server);
     server.wait("half the file", |sent, _| sent >= LEN / 2);
-    wait_for("the part file", || part(&scratch).exists().then_some(()));
+    wait_for("old bytes written to the part file", || {
+        check_kept(&part(&scratch), &[(0, MIB / 16)], 4).ok()
+    });
     run.kill();
-    println!("left by the kill: {:?}", scratch.files());
+    check_kept(&part(&scratch), &[(0, MIB / 16)], 4).unwrap();
+    server.set_handler(move |_| next.whole());
     server.release();
-    finish(&scratch, &server, 4);
+    let ran = finish(&scratch, &server, 15);
+    assert!(!ran.stdout.contains("resumed"), "{}", ran.stdout);
 }
 
 #[test]
 fn killed_with_an_unknown_size_the_next_run_starts_over_to_the_exact_file() {
     let scratch = Scratch::new("chunked");
     let file = Generated::new(5, LEN);
+    let next = Generated {
+        seed: 16,
+        ..file.clone()
+    };
     let server = FaultServer::start(move |_| file.chunked());
     server.hold_at(LEN / 2);
     let mut run = start(&scratch, &server);
     server.wait("half the file", |sent, _| sent >= LEN / 2);
+    wait_for("old bytes written to the part file", || {
+        check_kept(&part(&scratch), &[(0, MIB / 16)], 5).ok()
+    });
     run.kill();
-    println!("left by the kill: {:?}", scratch.files());
+    check_kept(&part(&scratch), &[(0, MIB / 16)], 5).unwrap();
+    server.set_handler(move |_| next.chunked());
     server.release();
-    finish(&scratch, &server, 5);
+    let ran = finish(&scratch, &server, 16);
+    assert!(!ran.stdout.contains("resumed"), "{}", ran.stdout);
 }
 
 #[test]
@@ -168,20 +201,22 @@ fn killed_then_the_file_changes_the_next_run_saves_the_new_version() {
     assert!(!ran.stdout.contains("resumed"), "{}", ran.stdout);
 }
 
-/// What a power cut can leave after a kill: a resume file newer than the data, here a part file cut to a quarter.
+/// What a power cut can leave after a kill: a resume file that claims bytes past the end of the part.
 #[test]
 fn a_part_file_shorter_than_the_resume_file_says() {
     let scratch = Scratch::new("cut");
     let file = Generated::new(8, LEN);
     let server = FaultServer::start(move |req| file.ranged(req));
-    killed_at_half(&scratch, &server, 8);
+    let kept = killed_at_half(&scratch, &server, 8);
+    let (_, end) = kept.last().copied().expect("no saved range to truncate");
     let cut = std::fs::OpenOptions::new()
         .write(true)
         .open(part(&scratch))
         .unwrap();
-    cut.set_len(LEN / 4).unwrap();
+    cut.set_len(end - 1).unwrap();
     drop(cut);
-    finish(&scratch, &server, 8);
+    let ran = finish(&scratch, &server, 8);
+    assert!(!ran.stdout.contains("resumed"), "{}", ran.stdout);
 }
 
 #[test]
@@ -198,7 +233,8 @@ fn a_temporary_resume_file_left_by_a_kill_is_cleaned_up() {
         b"{\"version\":1,\"ur",
     )
     .unwrap();
-    finish(&scratch, &server, 9);
+    let ran = finish(&scratch, &server, 9);
+    assert!(ran.stdout.contains("resumed"), "{}", ran.stdout);
 }
 
 /// Runs to the end after the resume file was damaged: the file must come out at its own name and nothing of the earlier run may stay behind.
@@ -241,9 +277,13 @@ fn killed_then_the_file_changes_size_the_next_run_saves_the_new_version() {
     for (case, len) in [("shrunk", LEN / 2), ("grown", LEN + 3 * MIB)] {
         let scratch = Scratch::new(case);
         let file = Generated::new(13, LEN);
+        let new = Generated {
+            seed: 14,
+            len,
+            ..file.clone()
+        };
         let server = FaultServer::start(move |req| file.ranged(req));
         killed_at_half(&scratch, &server, 13);
-        let new = Generated::new(14, len);
         server.set_handler(move |req| new.ranged(req));
         let ran = start(&scratch, &server).ended(BOUND);
         assert_eq!(
@@ -252,6 +292,7 @@ fn killed_then_the_file_changes_size_the_next_run_saves_the_new_version() {
             "{case}: {}",
             ran.stderr
         );
+        assert!(!ran.stdout.contains("resumed"), "{case}: {}", ran.stdout);
         assert_eq!(scratch.files(), [NAME], "{case}");
     }
 }
@@ -285,11 +326,11 @@ fn a_failed_run_after_a_kill_keeps_what_was_kept() {
         failed.stderr
     );
     let still = kept_now(&state(&scratch), LEN).expect("the resume file is gone");
-    assert!(
-        kept_bytes(&still) >= kept_bytes(&kept),
-        "{still:?} < {kept:?}"
-    );
+    assert_eq!(still, kept);
+    check_kept(&part(&scratch), &still, 12).unwrap();
+    let before = server.log().len();
     server.set_handler(move |req| honest.ranged(req));
     let ran = finish(&scratch, &server, 12);
     assert!(ran.stdout.contains("resumed"), "{}", ran.stdout);
+    check_resume_requests(&server, before, &still);
 }

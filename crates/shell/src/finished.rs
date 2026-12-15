@@ -220,9 +220,14 @@ mod tests {
         book.add(None, &[ended(1, DownloadStatus::Failed)]);
         let rows = [ended(1, DownloadStatus::Completed)];
         book.add(Some(queue_header(QueueId(4), "Night", &rows)), &rows);
+        let [group] = book.list().groups.as_slice() else {
+            panic!("expected only the new ending");
+        };
+        assert_eq!(group.downloads, rows);
+        let queue = group.queue.as_ref().expect("the ending is now in a queue");
         assert_eq!(
-            book.list().groups.iter().map(ids).collect::<Vec<_>>(),
-            [vec![1]]
+            (queue.id, queue.name.as_str(), queue.completed, queue.failed),
+            (QueueId(4), "Night", 1, 0)
         );
     }
 

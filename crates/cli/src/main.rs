@@ -414,9 +414,9 @@ mod tests {
 
     #[test]
     fn header_argument_is_split_and_trimmed() {
-        let (name, value) = parse_header("Cookie:  a=b ").unwrap();
+        let (name, value) = parse_header("Cookie:  a=b:c ").unwrap();
         assert_eq!(name, "cookie");
-        assert_eq!(value, "a=b");
+        assert_eq!(value, "a=b:c");
     }
 
     #[test]
@@ -439,18 +439,31 @@ mod tests {
         };
         assert_eq!(manual.all.as_deref(), Some("socks5h://u:p@proxy:1080"));
         assert_eq!(manual.exceptions, "files.example");
-        assert!(proxy_choice(Some("proxy:3128"), false, no_env).is_ok());
+        let ProxyChoice::Manual(bare) =
+            proxy_choice(Some("proxy:3128"), false, |name| match name {
+                "NO_PROXY" => Some("direct.example".to_owned()),
+                "no_proxy" => Some("unused.example".to_owned()),
+                _ => None,
+            })
+            .unwrap()
+        else {
+            panic!("expected a manual proxy for a host and port");
+        };
+        assert_eq!(bare.all.as_deref(), Some("proxy:3128"));
+        assert_eq!(bare.exceptions, "direct.example");
     }
 
     #[test]
     fn a_proxy_that_is_not_a_proxy_url_is_refused_without_repeating_it() {
         for bad in [
             "ftp://user:secret@proxy",
-            "://",
+            "://invalid.example",
             "socks9://user:secret@proxy",
         ] {
             let error = proxy_choice(Some(bad), false, |_| None).unwrap_err();
-            assert!(!printed(&error).contains("secret"), "{bad}");
+            let shown = printed(&error);
+            assert!(!shown.contains("secret"), "{shown}");
+            assert!(!shown.contains(bad), "{shown}");
         }
     }
 
@@ -496,7 +509,7 @@ mod tests {
     #[test]
     fn only_a_saved_file_exits_zero() {
         assert_eq!(Ending::Saved.status(), 0);
-        assert_eq!(Ending::Stopped.status(), EXIT_INTERRUPTED);
+        assert_eq!(Ending::Stopped.status(), 130);
     }
 
     // A reader that went away does not change what the status says about the download; any
@@ -520,7 +533,11 @@ mod tests {
         let (ending, line) = report(Err(Error::Cancelled)).unwrap();
         assert_eq!(ending, Ending::Stopped);
         assert!(line.contains("again"), "{line}");
-        assert!(report(Err(Error::PrematureEof { at: 1, end: 2 })).is_err());
+        assert_eq!(exit_code(ending, Ok(())), ExitCode::from(130));
+        assert!(matches!(
+            report(Err(Error::PrematureEof { at: 1, end: 2 })),
+            Err(Error::PrematureEof { at: 1, end: 2 }),
+        ));
     }
 
     #[test]
@@ -548,6 +565,7 @@ mod tests {
         let bar = ProgressBar::hidden();
         bar.set_length(2 * KEPT);
         start_at(&bar, KEPT);
+        assert_eq!(bar.position(), KEPT);
         bar.tick();
         assert!(bar.per_sec() < 1.0, "{} bytes per second", bar.per_sec());
     }

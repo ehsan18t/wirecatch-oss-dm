@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use wirecatch_engine::Error;
 use wirecatch_test_support::PATIENCE;
 use wirecatch_test_support::faults::{
     Ended, FaultServer, Generated, Plan, Req, Scratch, check_file, cli, safe_end,
@@ -47,6 +48,20 @@ fn changes(name: &str, old: Generated, new: Generated) {
         check_file(&scratch.downloads.join("f.bin"), seed, len)
     );
     assert_eq!(safe_end(&ran, &scratch, "f.bin", seed, len), Ended::Refused);
+    let answers = server.log();
+    for changed in [false, true] {
+        assert!(
+            answers.iter().any(|answer| {
+                answer.status == 206 && (answer.req.sent_before >= FLIP_AT) == changed
+            }),
+            "missing a ranged response with changed={changed}: {answers:?}",
+        );
+    }
+    assert!(
+        ran.stderr.contains(&Error::RemoteChanged.to_string()),
+        "{}",
+        ran.stderr
+    );
 
     server.set_handler(move |req| short(&later, req));
     let again = cli(EXE, &scratch, &server.url("f.bin")).ended(BOUND);
@@ -114,6 +129,15 @@ fn the_file_changes_before_a_whole_answer_is_asked_again() {
     });
     let ran = cli(EXE, &scratch, &server.url("f.bin")).ended(BOUND);
     assert_eq!(safe_end(&ran, &scratch, "f.bin", 10, LEN), Ended::Refused);
+    let answers = server.log();
+    assert_eq!(answers.len(), 2, "{answers:?}");
+    assert!(answers.iter().all(|answer| answer.status == 200));
+    assert_eq!(answers[1].req.sent_before, FLIP_AT);
+    assert!(
+        ran.stderr.contains(&Error::RemoteChanged.to_string()),
+        "{}",
+        ran.stderr
+    );
     server.set_handler(move |_| later.whole());
     let again = cli(EXE, &scratch, &server.url("f.bin")).ended(BOUND);
     assert_eq!(safe_end(&again, &scratch, "f.bin", 10, LEN), Ended::Exact);

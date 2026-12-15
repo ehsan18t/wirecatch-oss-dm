@@ -418,6 +418,10 @@ mod tests {
     fn the_already_running_message_is_plain() {
         let message = already_running();
         assert!(message.contains("already running"));
+        assert!(
+            message.contains("icon in the tray") && message.contains("Start menu"),
+            "{message}"
+        );
         assert!(!message.contains('\u{2014}'));
     }
 
@@ -519,8 +523,7 @@ mod tests {
             .chain((0..50).map(|i| format!("https://example.com/{i}")))
             .collect();
         let found = links_from_args(&many);
-        assert_eq!(found.len(), MAX_LAUNCH_LINKS);
-        assert_eq!(found[0], "https://example.com/0");
+        assert_eq!(found, many[1..=20]);
     }
 
     #[test]
