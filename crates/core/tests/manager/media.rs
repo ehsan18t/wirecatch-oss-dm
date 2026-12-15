@@ -1960,20 +1960,41 @@ async fn page_media_is_read_again_after_a_restart_and_continues() -> TestResult 
         .await
         .unwrap();
     let id = h.manager.list_downloads()[0].id;
-    h.wait_for(id, "part of the video", |r| r.done >= 150 * KIB)
+    let running = h
+        .wait_for(id, "part of the video", |r| r.done >= 150 * KIB)
         .await;
-    h.restart().await?;
+    h.shutdown().await;
+    let part = wirecatch_media::work_dir(Path::new(&running.path)).join("video.mp4");
+    let (_, state) = wirecatch_engine::naming::part_paths(&part);
+    let size = u64::try_from(video.len())?;
+    let kept = wirecatch_test_support::resume::kept_ranges(&state, size)?;
+    assert!(!kept.is_empty(), "the video checkpoint saved no bytes");
+    let requests_before = server.requests("fmt/video.mp4");
+    let reads_before = ytdlp_calls(&h)?.len();
+
+    // The new probe gets headers but no bytes before the first refill is requested.
+    server.hold_after("fmt/video.mp4", 0);
+    h.reopen().await?;
+    wait_until("the probe and a refill after reopening", || {
+        (server.requests("fmt/video.mp4") >= requests_before + 2).then_some(())
+    })
+    .await;
     server.release("fmt/video.mp4");
     let done = h.wait_status(id, DownloadStatus::Completed).await;
     assert!(Path::new(&done.path).is_file());
-    // Read at the choice and again after the restart, which keeps no reading.
-    assert!(ytdlp_calls(&h)?.len() >= 2, "{}", ytdlp_calls(&h)?.len());
-    // The video continued where it stopped instead of starting over.
-    let resumed = server
-        .seen_at("fmt/video.mp4")
-        .iter()
-        .any(|s| s.header("range").is_some_and(|r| r != "bytes=0-"));
-    assert!(resumed, "the video was downloaded again from the start");
+    let reads = ytdlp_calls(&h)?;
+    assert!(reads_before >= 1);
+    assert!(
+        reads[reads_before..]
+            .iter()
+            .any(|call| { args(call).is_ok_and(|args| args.iter().any(|arg| arg == "-J")) }),
+        "the page was not read again after reopening"
+    );
+    let requests = server.seen_at("fmt/video.mp4");
+    let (probe, fills) = requests[requests_before..].split_first().unwrap();
+    assert_eq!(probe.range(), Some((0, None)));
+    let again = wirecatch_test_support::resume::asked_again(fills, &kept, size);
+    assert!(again.is_empty(), "asked again for {again:?} of {kept:?}");
     Ok(())
 }
 
@@ -2607,36 +2628,50 @@ async fn a_websites_media_whose_name_answers_local_is_refused() -> TestResult {
 /// Stopping yt-dlp stops everything it started too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stopping_yt_dlp_stops_what_it_started() -> TestResult {
+    use std::fs::{File, TryLockError};
+    use wirecatch_protocol::extension::WithdrawOutcome;
+
     let server = FileServer::start().await;
-    let h = harness(publish(&server, &Releases::fake()?, "r")?).await?;
+    let sources = publish(&server, &Releases::fake()?, "r")?;
+    let h = Harness::configured(std::sync::Arc::new(move |config| {
+        config
+            .with_addon_sources(sources.clone())
+            // A media timeout must not stop the child before this test's checks can.
+            .with_media_timeout(3 * PATIENCE)
+    }))
+    .await?;
     assert_eq!(install(&h).await?.state, AddonState::Installed);
     tell_tool(&h, "info.json", &page_info(&server, b"v", b"a"))?;
     tell_tool(&h, "spawn-child", "1")?;
-    tell_tool(&h, "delay-ms", "30000")?;
+    let _page = crate::media_support::hold_tool(&h, "hold-page")?;
+    let _child = crate::media_support::hold_tool(&h, "hold-child")?;
     let capture = media_capture(server.url("watch/10"), MediaKind::Page, None);
     h.manager.add_capture(capture.clone()).await.unwrap();
-    let heartbeat = crate::media_support::tool_dir(&h)?.join("heartbeat");
-    let beat = || {
-        std::fs::read_to_string(&heartbeat)
-            .ok()
-            .and_then(|t| t.trim().parse::<u32>().ok())
-    };
-    wait_until("the started program beats", || beat().filter(|b| *b > 2)).await;
-    // The browser takes the capture back while yt-dlp is still reading.
-    h.manager.withdraw_capture(&capture.handover_id).unwrap();
-    // Stopped, it beats no more: two readings a quiet window apart agree, which a beat every 50 ms never gives.
-    let deadline = tokio::time::Instant::now() + PATIENCE;
-    loop {
-        let before = beat();
-        tokio::time::sleep(QUIET).await;
-        if beat() == before {
-            break;
+
+    let dir = crate::media_support::tool_dir(&h)?;
+    wait_until("the child took its lock", || {
+        dir.join("child-ready").is_file().then_some(())
+    })
+    .await;
+    let alive = File::open(dir.join("child-alive"))?;
+    assert!(matches!(
+        alive.try_lock_shared(),
+        Err(TryLockError::WouldBlock)
+    ));
+
+    // Neither stand-in can leave normally while the test holds its file.
+    assert_eq!(
+        h.manager.withdraw_capture(&capture.handover_id).unwrap(),
+        WithdrawOutcome::Withdrawn
+    );
+    wait_until("the child's OS lock to be released", || {
+        match alive.try_lock_shared() {
+            Ok(()) => Some(Ok(())),
+            Err(TryLockError::WouldBlock) => None,
+            Err(TryLockError::Error(e)) => Some(Err(e)),
         }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the program yt-dlp started is still running"
-        );
-    }
+    })
+    .await?;
 
     // yt-dlp ran in Wirecatch's own folder, without plugins.
     let call = ytdlp_calls(&h)?.remove(0);
@@ -2941,6 +2976,10 @@ async fn a_refused_hls_address_reads_the_page_again() -> TestResult {
     })
     .await;
     assert_eq!(row.status, DownloadStatus::Completed, "{:?}", row.error);
+    assert_eq!(ytdlp_calls(&h)?.len(), 2, "the page was not read again");
+    let requests = server.seen_at("hls/index.m3u8");
+    assert_eq!(requests.first().map(|r| r.status), Some(403));
+    assert!(requests.iter().skip(1).any(|r| r.status == 200));
     Ok(())
 }
 
@@ -2974,6 +3013,12 @@ async fn a_refused_address_in_ytdlps_own_download_reads_the_page_again() -> Test
     })
     .await;
     assert_eq!(row.status, DownloadStatus::Completed, "{:?}", row.error);
+    let calls = ytdlp_calls(&h)?
+        .iter()
+        .map(|call| Ok(args(call)?.iter().any(|arg| arg == "-J")))
+        .collect::<TestResult<Vec<_>>>()?;
+    // Analyse, fail the first download, analyse again, then download with the fresh result.
+    assert_eq!(calls, [true, false, true, false]);
     Ok(())
 }
 

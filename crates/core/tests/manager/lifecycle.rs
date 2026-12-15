@@ -368,10 +368,11 @@ async fn a_server_that_never_answers_cannot_hang_the_app() -> TestResult {
 /// nothing from the rest. Errors reach it as their plain-language text.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn commands_return_what_the_ui_expects() -> TestResult {
+    let server = crate::common::SilentServer::start().await;
     let h = Harness::new().await?;
     let m = &h.manager;
     let request = wirecatch_protocol::app::AddRequest {
-        url: "https://example.com/a.bin".into(),
+        url: server.url("a.bin").to_string().into(),
         queue: None,
         folder: None,
         file_name: None,
@@ -389,7 +390,7 @@ async fn commands_return_what_the_ui_expects() -> TestResult {
         m.resume_all().unwrap(),
         m.move_to_queue(&[id], queue.id).unwrap(),
         m.reorder(queue.id, &[id]).unwrap(),
-        m.refresh_link(id, "https://example.com/b.bin", LinkFrom::Person)
+        m.refresh_link(id, server.url("b.bin").as_str(), LinkFrom::Person)
             .unwrap(),
         m.cancel(id).unwrap(),
         m.retry(id).unwrap(),

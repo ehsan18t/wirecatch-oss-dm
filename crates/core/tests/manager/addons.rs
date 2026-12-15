@@ -1134,8 +1134,8 @@ async fn a_page_goes_on_when_install_finds_the_add_on_in_place() -> TestResult {
     let h = harness(publish(&server, &Releases::fake()?, "back")?).await?;
     assert_eq!(install(&h).await?.state, AddonState::Installed);
     let ytdlp = addon_dir(&h).join("yt-dlp").join(exe("yt-dlp"));
-    let program = std::fs::read(&ytdlp).unwrap();
-    std::fs::remove_file(&ytdlp).unwrap();
+    let quarantined = h.root.path().join("quarantined-ytdlp");
+    std::fs::rename(&ytdlp, &quarantined)?;
     let page = |path: &str| {
         crate::media_support::media_capture(
             server.url(path),
@@ -1153,17 +1153,37 @@ async fn a_page_goes_on_when_install_finds_the_add_on_in_place() -> TestResult {
         .then_some(())
     })
     .await;
+    let waiting_page = server.url("watch/3").to_string();
     h.manager.add_capture(page("watch/3")).await.unwrap();
-    crate::common::wait_until("the page waiting for the add-on", || {
-        (!h.manager.pending_addon_requests().is_empty()).then_some(())
+    let waiting_id = crate::common::wait_until("this page waiting for the add-on", || {
+        h.manager
+            .pending_addon_requests()
+            .into_iter()
+            .find(|item| item.url == waiting_page)
+            .map(|item| item.id)
     })
     .await;
-    std::fs::write(&ytdlp, program).unwrap();
+    let paths = ["back/yt-dlp", "back/ffmpeg.zip", "back/deno.tar.xz"];
+    let downloads = paths.map(|path| server.requests(path));
+    let info = serde_json::json!({"title": "Recovered page", "formats": [
+        {"format_id": "1", "ext": "mp4", "vcodec": "avc1", "acodec": "mp4a", "height": 360,
+         "protocol": "https", "url": server.url("fmt/v.mp4").as_str()}
+    ]});
+    crate::media_support::tell_tool(&h, "info.json", &info.to_string())?;
+    // Put back the same executable, retaining Unix execute permission.
+    std::fs::rename(&quarantined, &ytdlp)?;
+    let mut ui = h.manager.subscribe();
     h.manager.install_addon(AddonId::Media).await.unwrap();
-    crate::common::wait_until("the page going on", || {
-        h.manager.pending_addon_requests().is_empty().then_some(())
-    })
-    .await;
+    let choice = crate::media_support::choice_requested(&mut ui).await;
+    assert_eq!(choice.id, waiting_id);
+    let calls = crate::media_support::ytdlp_calls(&h)?;
+    let [read] = calls.as_slice() else {
+        panic!("expected one read of the waiting page: {calls:?}");
+    };
+    assert!(crate::media_support::args(read)?.contains(&waiting_page));
+    assert_eq!(choice.title, "Recovered page");
+    assert!(h.manager.pending_addon_requests().is_empty());
+    assert_eq!(paths.map(|path| server.requests(path)), downloads);
     Ok(())
 }
 

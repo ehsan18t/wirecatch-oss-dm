@@ -2019,7 +2019,7 @@ async fn a_private_download_is_never_stored_and_ends_with_its_session() -> TestR
     };
     wait_until_stored(&h, normal.id.unwrap(), |_| true).await;
     assert_eq!(
-        stored_origin(&h, id),
+        stored_origin(&h, id)?,
         None,
         "the private download was saved"
     );
@@ -2196,17 +2196,21 @@ async fn a_private_capture_without_an_open_session_is_refused() -> TestResult {
 /// The stored `origin` (cookies and headers) of download `id`, read from the
 /// database the way anyone with the file could; `None` until the database
 /// thread has written the row, so callers can wait for it.
-fn stored_origin(h: &Harness, id: wirecatch_protocol::DownloadId) -> Option<String> {
+fn stored_origin(
+    h: &Harness,
+    id: wirecatch_protocol::DownloadId,
+) -> rusqlite::Result<Option<String>> {
+    use rusqlite::OptionalExtension as _;
     let db = h
         .root
         .path()
         .join("data")
         .join(wirecatch_store::DATABASE_FILE);
-    let db = rusqlite::Connection::open(db).ok()?;
+    let db = rusqlite::Connection::open(db)?;
     db.query_row("SELECT origin FROM downloads WHERE id = ?1", [id.0], |r| {
         r.get(0)
     })
-    .ok()
+    .optional()
 }
 
 async fn wait_until_stored(
@@ -2215,7 +2219,7 @@ async fn wait_until_stored(
     check: impl Fn(&str) -> bool,
 ) -> String {
     crate::common::wait_until("the stored origin", || {
-        stored_origin(h, id).filter(|o| check(o))
+        stored_origin(h, id).ok().flatten().filter(|o| check(o))
     })
     .await
 }
@@ -2468,6 +2472,7 @@ async fn a_queued_capture_still_checks_the_file_after_a_restart() -> TestResult 
     assert_eq!(added.action, AddAction::Queued);
     let id = added.id.unwrap();
 
+    let requests_before = changed.stats.seen().len();
     h.restart().await?;
     h.manager
         .set_queue_paused(wirecatch_settings::DEFAULT_QUEUE_ID, false)
@@ -2483,5 +2488,17 @@ async fn a_queued_capture_still_checks_the_file_after_a_restart() -> TestResult 
         DownloadStatus::Failed,
         "another size was saved as the capture"
     );
+    let error = ended.error.expect("the size mismatch explains the failure");
+    assert!(
+        error.message.contains("different file"),
+        "{}",
+        error.message
+    );
+    assert_eq!(
+        error.fix,
+        Some(wirecatch_protocol::app::FixAction::RefreshLink)
+    );
+    assert!(changed.stats.seen().len() > requests_before);
+    assert!(!std::path::Path::new(&ended.path).exists());
     Ok(())
 }

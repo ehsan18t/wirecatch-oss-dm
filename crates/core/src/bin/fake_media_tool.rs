@@ -10,8 +10,7 @@
 //! - `deno`: prints a version.
 //!
 //! With `spawn-child` present, the `-J` call first starts a copy of itself that
-//! writes a growing number to `heartbeat` every 50 ms until it is killed, as a
-//! program yt-dlp starts would run.
+//! holds an OS file lock until it is killed or the test releases `hold-child`.
 
 use std::fmt::Display;
 use std::io::{self, Write as _};
@@ -25,21 +24,22 @@ const OUTPUT_FAILED: u8 = 4;
 /// The exit code when the call cannot be logged.
 const LOG_FAILED: u8 = 3;
 
-/// How often the stand-in for a program yt-dlp started writes its heartbeat,
-/// and how many beats it writes before it gives up waiting to be killed.
-const HEARTBEAT: Duration = Duration::from_millis(50);
-const MAX_BEATS: u32 = 1200;
-
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    if let [flag, heartbeat] = args.as_slice()
-        && flag == "--fake-sleeper"
+    if let [flag, directory] = args.as_slice()
+        && flag == "--fake-held-child"
     {
-        return beat(Path::new(heartbeat)).await;
+        return match hold_child(Path::new(directory)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("fake tool: cannot hold the child: {e}");
+                ExitCode::FAILURE
+            }
+        };
     }
     let exe = std::env::current_exe().unwrap_or_default();
     let dir = exe
@@ -126,21 +126,13 @@ fn say(line: impl Display) -> io::Result<()> {
     writeln!(io::stdout().lock(), "{line}")
 }
 
-/// A program yt-dlp started: it writes a growing number to `heartbeat` every
-/// [`HEARTBEAT`] until it is killed. The test reads a heartbeat that stops as a
-/// kill, so it stops early only when the test's folder is gone; any other
-/// failed write skips that beat.
-async fn beat(heartbeat: &Path) -> ExitCode {
-    let mut beats = tokio::time::interval(HEARTBEAT);
-    for beat in 0..MAX_BEATS {
-        beats.tick().await;
-        match std::fs::write(heartbeat, beat.to_string()) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return ExitCode::SUCCESS,
-            Err(e) => eprintln!("fake tool: cannot write {}: {e}", heartbeat.display()),
-        }
-    }
-    ExitCode::SUCCESS
+/// The test can take this lock only after this child ends, even if the parent
+/// has already been killed. The second lock prevents a natural exit.
+fn hold_child(dir: &Path) -> io::Result<()> {
+    let alive = std::fs::File::create_new(dir.join("child-alive"))?;
+    alive.lock()?;
+    std::fs::write(dir.join("child-ready"), b"")?;
+    wait_for_release(&dir.join("hold-child"))
 }
 
 /// The test owns the exclusive handle. Even an early return or panic releases
@@ -222,8 +214,8 @@ async fn ytdlp(dir: &Path, args: &[String]) -> io::Result<ExitCode> {
         {
             // Left running on purpose: the test checks it is killed with this process.
             if let Err(e) = std::process::Command::new(me)
-                .arg("--fake-sleeper")
-                .arg(dir.join("heartbeat"))
+                .arg("--fake-held-child")
+                .arg(dir)
                 .spawn()
             {
                 eprintln!("ERROR: fake yt-dlp cannot start its child ({e})");

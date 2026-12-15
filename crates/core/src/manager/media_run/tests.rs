@@ -584,8 +584,24 @@ async fn a_small_file_past_its_limit_is_never_written() {
         &CancellationToken::new(),
     )
     .await;
-    assert!(matches!(fetched, super::extras::Fetch::Failed(_)));
+    assert!(matches!(
+        fetched,
+        super::extras::Fetch::Failed(ref why) if why.starts_with("it is larger than ")
+    ));
     assert!(!path.exists(), "the file past its limit was written");
+
+    let exact_limit = u64::try_from(server.data.len()).unwrap();
+    let fetched = super::extras::fetch_small(
+        &job,
+        &server.url("/sub.vtt"),
+        &std::collections::HashMap::new(),
+        &path,
+        exact_limit,
+        &CancellationToken::new(),
+    )
+    .await;
+    assert!(matches!(fetched, super::extras::Fetch::Done));
+    assert_eq!(std::fs::read(path).unwrap(), server.data);
 }
 
 /// A scanner often holds a finished file without sharing its deletion or its writing. The video still reaches its place; what stays behind goes with the work folder.
