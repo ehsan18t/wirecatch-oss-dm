@@ -33,12 +33,12 @@ fn init(seed: u64) -> Vec<u8> {
 async fn number_templates_download_the_chosen_representation() {
     let server = FileServer::start().await;
     let mut expected = std::collections::HashMap::new();
-    for rep in ["v1", "v2", "a1"] {
-        let mut bytes = init(rep.len() as u64 + u64::from(rep.as_bytes()[1]));
+    for (rep, seed) in [("v1", 1), ("v2", 2), ("a1", 3)] {
+        let mut bytes = init(seed);
         server.put(&format!("dash/{rep}/init.mp4"), bytes.clone());
         // 10 s in 4 s segments: three, numbered from 1, with a width of 3.
         for n in 1..=3u64 {
-            let data = ts_segment(n * 7 + u64::from(rep.as_bytes()[1]), 2000);
+            let data = ts_segment(n * 7 + seed, 2000);
             server.put(&format!("dash/{rep}/seg-{n:03}.m4s"), data.clone());
             bytes.extend(data);
         }
