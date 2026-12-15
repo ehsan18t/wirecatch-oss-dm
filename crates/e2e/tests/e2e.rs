@@ -55,8 +55,8 @@ fn assert_no_download_files(sandbox: &Sandbox) -> std::io::Result<()> {
             let entry = entry?;
             assert!(
                 entry.file_type()?.is_dir(),
-                "unexpected download file: {:?}",
-                entry.path()
+                "unexpected download file: {}",
+                entry.path().display()
             );
             dirs.push(entry.path());
         }
