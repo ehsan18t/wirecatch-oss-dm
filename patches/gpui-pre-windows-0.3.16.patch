@@ -214,7 +214,7 @@
          self.inner.unregister();
          // Hiding the HWND can report deactivation and visibility changes after
          // the GPUI window is gone.
-@@ -1805,3 +1826,44 @@
+@@ -1805,3 +1826,49 @@
          );
      }
  }
@@ -231,15 +231,18 @@
 +        let owner = crate::dialog::DialogOwner::new(HWND::default());
 +        let calls = Rc::new(RefCell::new(Vec::new()));
 +        let observed = Rc::clone(&calls);
-+        callbacks.active_status_change.set(Some(Box::new(move |active| {
-+            observed.borrow_mut().push(active);
-+        })));
++        callbacks
++            .active_status_change
++            .set(Some(Box::new(move |active| {
++                observed.borrow_mut().push(active);
++            })));
 +
 +        callbacks.activated(true, &owner);
 +        callbacks.activated(false, &owner);
 +        assert_eq!(calls.borrow().as_slice(), &[true, false]);
 +        owner.close();
 +        callbacks.activated(true, &owner);
++        callbacks.activated(false, &owner);
 +        assert_eq!(calls.borrow().as_slice(), &[true, false]);
 +    }
 +
@@ -248,11 +251,13 @@
 +        let callbacks = Callbacks::default();
 +        let owner = crate::dialog::DialogOwner::new(HWND::default());
 +        let closing = Rc::clone(&owner);
-+        callbacks.active_status_change.set(Some(Box::new(move |active| {
-+            assert!(active);
-+            assert!(!closing.is_closed());
-+            closing.close();
-+        })));
++        callbacks
++            .active_status_change
++            .set(Some(Box::new(move |active| {
++                assert!(active);
++                assert!(!closing.is_closed());
++                closing.close();
++            })));
 +
 +        callbacks.activated(true, &owner);
 +        assert!(owner.is_closed());
