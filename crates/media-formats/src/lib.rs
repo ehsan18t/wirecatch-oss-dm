@@ -496,6 +496,14 @@ mod tests {
         );
         assert_eq!(AudioCodec::from_name("avc1"), None);
         assert_eq!(Codec::from_name("stpp.ttml.im1t"), None);
+        assert_eq!(
+            Codec::list("mp4a.40.2,, stpp.ttml.im1t, unknown, avc1.640028"),
+            [
+                Some(Codec::Audio(AudioCodec::Aac)),
+                None,
+                Some(Codec::Video(VideoCodec::H264))
+            ]
+        );
         assert!(Codec::all_audio("mp4a.40.2, ec-3"));
         assert!(!Codec::all_audio("mp4a.40.2,avc1.4d401e"));
         assert!(!Codec::all_audio(""));
@@ -575,20 +583,21 @@ mod tests {
 
     #[test]
     fn containers_are_named_by_their_extension_in_any_case() {
-        for container in [
-            Container::Mp4,
-            Container::Mkv,
-            Container::Webm,
-            Container::Mp3,
-            Container::M4a,
-            Container::Mka,
-            Container::Opus,
-            Container::Flac,
-            Container::Wav,
+        for (container, extension) in [
+            (Container::Mp4, "mp4"),
+            (Container::Mkv, "mkv"),
+            (Container::Webm, "webm"),
+            (Container::Mp3, "mp3"),
+            (Container::M4a, "m4a"),
+            (Container::Mka, "mka"),
+            (Container::Opus, "opus"),
+            (Container::Flac, "flac"),
+            (Container::Wav, "wav"),
         ] {
-            assert_eq!(Container::from_ext(container.ext()), Some(container));
+            assert_eq!(container.ext(), extension);
+            assert_eq!(Container::from_ext(extension), Some(container));
             assert_eq!(
-                Container::from_ext(&container.ext().to_ascii_uppercase()),
+                Container::from_ext(&extension.to_ascii_uppercase()),
                 Some(container)
             );
         }

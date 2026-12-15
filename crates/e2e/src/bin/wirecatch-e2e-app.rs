@@ -8,24 +8,21 @@
 //!
 //! It runs the manager with no UI, data in `<root>/data` and downloads under
 //! `<root>/home`, serves the endpoint, and exits once its first client has gone
-//! away (or after a minute, so a failed test never leaves it running). Just before
-//! exiting it creates `<root>/app-exited`, so the test knows the folder is free.
+//! away (or after a bounded wait, so a failed test never leaves it running). It
+//! creates `<root>/app-stopped` only after serving a client and shutting down.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use wirecatch_core::KnownFolders;
-use wirecatch_e2e::app::App;
+use wirecatch_e2e::app::{APP_STOPPED_MARKER, App};
 use wirecatch_ipc::Endpoint;
 use wirecatch_protocol::launch::BACKGROUND_FLAG;
 use wirecatch_test_support::PATIENCE;
 
 /// The longest this process runs, whatever happens.
 const LIFETIME: Duration = Duration::from_secs(2 * PATIENCE.as_secs());
-
-/// Created in the root folder just before the process exits.
-const EXITED_MARKER: &str = "app-exited";
 
 fn main() -> ExitCode {
     let (endpoint, root) = match parse_args() {
@@ -46,21 +43,19 @@ fn main() -> ExitCode {
         let folders = KnownFolders::under_home(root.join("home"));
         let app = App::start_at(&endpoint, &root.join("data"), folders).await?;
         let mut ended = app.ended();
-        if tokio::time::timeout(LIFETIME, ended.wait_for(|n| *n >= 1))
+        let client_ended = tokio::time::timeout(LIFETIME, ended.wait_for(|n| *n >= 1))
             .await
-            .is_err()
-        {
-            eprintln!("wirecatch-e2e-app: no client came and went within {LIFETIME:?}; quitting");
-        }
+            .map(|result| result.map(|_| ()));
         app.quit().await;
+        client_ended??;
         anyhow::Ok(())
     });
     drop(runtime);
-    if let Err(e) = std::fs::write(root.join(EXITED_MARKER), b"") {
-        // The test then waits for the marker in vain and fails, saying so.
-        eprintln!("wirecatch-e2e-app: could not write {EXITED_MARKER}: {e}");
-    }
-    match served {
+    let completed = served.and_then(|()| {
+        std::fs::write(root.join(APP_STOPPED_MARKER), b"")?;
+        Ok(())
+    });
+    match completed {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("wirecatch-e2e-app: {e:#}");

@@ -572,8 +572,22 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(saves.take(), [["example.com"]]);
 
-        cx.simulate_input(".ISO, zip");
-        cx.executor().advance_clock(SAVE_AFTER);
+        let half = SAVE_AFTER / 2;
+        cx.simulate_input(".ISO");
+        cx.run_until_parked();
+        assert!(saves.borrow().is_empty());
+        cx.executor().advance_clock(half);
+        cx.run_until_parked();
+
+        cx.simulate_input(", zip");
+        cx.run_until_parked();
+        cx.executor().advance_clock(SAVE_AFTER - half);
+        cx.run_until_parked();
+        assert!(
+            saves.borrow().is_empty(),
+            "the first edit's deadline no longer applies"
+        );
+        cx.executor().advance_clock(half);
         cx.run_until_parked();
         assert_eq!(saves.take(), [["iso", "zip"]]);
         cx.update(Window::blur);

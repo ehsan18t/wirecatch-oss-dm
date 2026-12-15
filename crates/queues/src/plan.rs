@@ -254,14 +254,17 @@ mod tests {
 
     #[test]
     fn lowered_limits_stop_the_ones_furthest_back() {
-        let downloads: Vec<_> = (1..=4).map(|i| dl(i, 1, Activity::Running)).collect();
+        let downloads = [(7, 3), (1, 2), (9, 1), (5, 4)].map(|(id, position)| DownloadView {
+            position,
+            ..dl(id, 1, Activity::Running)
+        });
         assert_eq!(
             ids(&plan(&[queue(1, 2)], &downloads, 10, None).stop),
-            vec![3, 4]
+            [7, 5]
         );
         assert_eq!(
             ids(&plan(&[queue(1, 10)], &downloads, 1, None).stop),
-            vec![2, 3, 4]
+            [1, 7, 5]
         );
     }
 

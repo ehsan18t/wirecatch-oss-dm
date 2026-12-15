@@ -472,7 +472,6 @@ mod tests {
             .filter(|released| released.version >= MIN_PROTOCOL_VERSION);
         assert!(
             supported
-                .clone()
                 .map(|released| released.version)
                 .eq(MIN_PROTOCOL_VERSION..=last),
             "a supported released version is missing its snapshot or listed out of order"

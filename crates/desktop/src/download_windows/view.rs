@@ -1453,11 +1453,11 @@ mod tests {
             addon_step(
                 Some(&AddonState::Installing {
                     done: 42,
-                    total: Some(100),
+                    total: Some(200),
                 }),
                 false,
             ),
-            AddonStep::Installing(Some(42))
+            AddonStep::Installing(Some(21))
         );
         let failed = AddonState::Failed {
             message: "No connection.".to_owned(),

@@ -532,10 +532,18 @@ mod tests {
         assert!(reader_end(reader).await.unwrap_err().is_panic());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_reader_that_never_ends_is_stopped_without_a_panic() {
         let reader = tokio::spawn(std::future::pending::<()>());
-        let ended = reader_end(reader).await.unwrap_err();
+        let started = tokio::time::Instant::now();
+        let ended = tokio::time::timeout(2 * DRAIN_GRACE, reader_end(reader))
+            .await
+            .expect("the reader did not stop after its grace")
+            .unwrap_err();
+        assert!(
+            started.elapsed() >= DRAIN_GRACE,
+            "the reader lost its grace"
+        );
         assert!(ended.is_cancelled());
     }
 }

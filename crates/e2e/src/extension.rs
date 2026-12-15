@@ -25,6 +25,7 @@ use wirecatch_protocol::wire::{
     Reply,
 };
 use wirecatch_protocol::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION};
+use wirecatch_test_support::{PrivateDir, private_dir};
 
 use crate::PATIENCE;
 use crate::bridge::{self, ENDPOINT_VAR, LAUNCH_VAR, START_BUDGET_VAR};
@@ -38,12 +39,6 @@ pub enum Caller {
     Firefox,
     /// Chrome with this origin, for example an extension that is not ours.
     ChromeOrigin(String),
-}
-
-/// Where the bridges the tests start write their log files: the temporary folder, not the person's
-/// log folder.
-fn log_folder() -> std::path::PathBuf {
-    std::env::temp_dir().join("wirecatch-e2e-logs")
 }
 
 impl Caller {
@@ -83,15 +78,16 @@ pub struct FakeExtension {
     responses: HashMap<u64, Outcome>,
     events: VecDeque<Event>,
     stdout_closed: bool,
+    _scratch: PrivateDir,
 }
 
 /// The bridge's overrides for what it starts when nothing listens: the program, and for a real
 /// one as long as a busy machine needs to bring it up, since these tests are about what the
 /// bridge does, not about its 5 second budget.
-fn launch_overrides(launch: Launch) -> Vec<(&'static str, String)> {
+fn launch_overrides(launch: Launch, scratch: &std::path::Path) -> Vec<(&'static str, String)> {
     match launch {
         Launch::Nothing => {
-            let missing = std::env::temp_dir()
+            let missing = scratch
                 .join(format!(
                     "wirecatch-e2e-no-such-app{}",
                     std::env::consts::EXE_SUFFIX
@@ -132,12 +128,13 @@ impl FakeExtension {
     /// `launch` if nothing listens there.
     #[must_use]
     pub fn start(endpoint: &Endpoint, caller: &Caller, launch: Launch) -> Self {
+        let scratch = private_dir("e2e-bridge").expect("could not make bridge's test folder");
         let mut command = Command::new(bridge::bridge_exe());
         command
-            .args(caller.args(&std::env::temp_dir()))
+            .args(caller.args(scratch.path()))
             .env(ENDPOINT_VAR, endpoint.as_os_str())
-            .envs(launch_overrides(launch))
-            .env(LOG_FOLDER_VARIABLE, log_folder())
+            .envs(launch_overrides(launch, scratch.path()))
+            .env(LOG_FOLDER_VARIABLE, scratch.join("logs"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -197,6 +194,7 @@ impl FakeExtension {
             responses: HashMap::new(),
             events: VecDeque::new(),
             stdout_closed: false,
+            _scratch: scratch,
         }
     }
 

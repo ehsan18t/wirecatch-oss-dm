@@ -154,10 +154,8 @@ mod tests {
         assert!(allows(&s, true, mon(21, 59)));
         assert!(allows(&s, true, day(13, 3, 0)));
         let windowed = window(tod(2, 0), tod(6, 30), vec![]);
-        assert_eq!(
-            allows(&windowed, false, mon(3, 0)),
-            window_open(&windowed, mon(3, 0))
-        );
+        assert!(allows(&windowed, false, mon(3, 0)));
+        assert!(!allows(&windowed, true, mon(6, 30)));
     }
 
     #[test]

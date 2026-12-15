@@ -266,6 +266,8 @@ mod tests {
     fn yt_dlp_versions_compare_as_dates() {
         assert!(newer("2026.09.01", "2026.08.19"));
         assert!(newer("2026.08.19.1", "2026.08.19"));
+        assert!(newer("2026.08.19.10", "2026.08.19.2"));
+        assert!(!newer("2026.08.19.2", "2026.08.19.10"));
         assert!(!newer("2026.08.19", "2026.08.19"));
         assert!(!newer("2025.12.31", "2026.01.01"));
         for unreadable in ["nightly", "2026.09.30-evil", "../2027.01.01", "", "2026..1"] {
@@ -291,24 +293,17 @@ mod tests {
     #[test]
     fn the_record_survives_a_round_trip() {
         let dir = tempfile::tempdir().unwrap();
-        let mut record = Record::default();
-        record.components.insert(
-            ComponentId::Deno,
-            InstalledComponent {
-                version: "2.9.7".into(),
-                program: "deno".into(),
-                files: vec![InstalledFile {
-                    path: "deno".into(),
-                    size: 3,
-                    sha256: Sha256Digest::from_bytes([0; 32]),
-                }],
-            },
-        );
+        let record = installed_fixture(dir.path());
         record.save(dir.path()).unwrap();
-        assert_eq!(Record::load(dir.path()).unwrap(), record);
+        let loaded = Record::load(dir.path()).unwrap();
+        assert_eq!(loaded, record);
         assert!(!dir.path().join(format!("{RECORD_FILE}.tmp")).exists());
-        // Nothing to run: the file itself is missing.
-        assert!(tools(dir.path(), &record, Check::Sizes).is_none());
+        assert!(tools(dir.path(), &loaded, Check::Sizes).is_some());
+
+        std::fs::remove_file(dir.path().join("deno").join("tool")).unwrap();
+        let missing = scan(dir.path(), &loaded, Check::Sizes);
+        assert_eq!(missing.damaged, BTreeSet::from([ComponentId::Deno]));
+        assert!(missing.tools.is_none());
     }
 
     /// Parts are named only by the app: a record naming any other (a folder outside the add-on's, say) or holding a malformed checksum vouches for nothing.

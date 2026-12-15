@@ -3,16 +3,16 @@ resolver = "3"
 # New crates under crates/ join automatically.
 members = ["crates/*"]
 exclude = [
-    ".cache/rust-backports/accesskit_windows-0.35.3-ffeb8ad424b153b5",
-    ".cache/rust-backports/gpui-pre-windows-0.3.16-a071775402772967",
+    ".cache/rust-backports/accesskit_windows-0.35.3-b51bcbdb72bcb3b8",
+    ".cache/rust-backports/gpui-pre-windows-0.3.16-b087f0ea66ab3199",
 ]
 
 [patch.crates-io]
 # Prepared from pinned crates.io archives by scripts/prepare-rust-backports.mjs.
 # Return a UI Automation error when a provider is queried after its HWND closes.
-accesskit_windows = { path = ".cache/rust-backports/accesskit_windows-0.35.3-ffeb8ad424b153b5" }
+accesskit_windows = { path = ".cache/rust-backports/accesskit_windows-0.35.3-b51bcbdb72bcb3b8" }
 # Backport the Windows activation callback fix to the snapshot gpui-kit pins.
-gpui-pre-windows = { path = ".cache/rust-backports/gpui-pre-windows-0.3.16-a071775402772967" }
+gpui-pre-windows = { path = ".cache/rust-backports/gpui-pre-windows-0.3.16-b087f0ea66ab3199" }
 
 [workspace.package]
 version = "0.1.0"

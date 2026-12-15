@@ -24,6 +24,9 @@ use crate::PATIENCE;
 /// never ends on its own, however slow the machine.
 pub const CAPTURE_TIMEOUT: Duration = PATIENCE.saturating_mul(2);
 
+/// Written by the launched stand-in after serving its client and shutting the manager down.
+pub const APP_STOPPED_MARKER: &str = "app-stopped";
+
 /// How long the test app lets a download take to stop.
 const STOP_TIMEOUT: Duration = Duration::from_secs(1);
 

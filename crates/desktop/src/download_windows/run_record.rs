@@ -458,10 +458,17 @@ mod tests {
         let mut record = RunRecord::default();
         record.see(running(100, 10, 0), start);
         record.see(running(200, 10, 2000), start + Duration::from_secs(2));
-        record.see(running(200, 1, 2000), start + Duration::from_secs(60));
-        record.see(running(300, 10, 4000), start + Duration::from_secs(62));
+        for elapsed in 3..=7 {
+            record.see(running(200, 1, 2000), start + Duration::from_secs(elapsed));
+        }
+        assert!(record.stalled(start + Duration::from_secs(7)));
         assert_eq!(record.ran(), Some(Duration::from_secs(4)));
-        assert_eq!(record.average(), Some(1000));
+        assert_eq!(record.average(), Some(500));
+
+        record.see(running(300, 10, 4000), start + Duration::from_secs(8));
+        assert!(!record.stalled(start + Duration::from_secs(8)));
+        assert_eq!(record.ran(), Some(Duration::from_secs(5)));
+        assert_eq!(record.average(), Some(800));
     }
 
     #[test]

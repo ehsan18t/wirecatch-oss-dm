@@ -334,15 +334,26 @@ mod tests {
     #[test]
     fn a_site_rule_comes_before_every_other_kind() {
         let videos = auto(|c| c.sites = strings(&["youtube.com"]));
-        let isos = auto(|c| c.file_types = strings(&["mp4"]));
+        let types = auto(|c| c.file_types = strings(&["mp4"]));
+        let talks = auto(|c| c.file_names = strings(&["talk.*"]));
+        let queues = [(4, &talks), (3, &types), (2, &videos)];
         assert_eq!(
             matched(
-                &[(3, &isos), (2, &videos)],
+                &queues,
                 "https://www.youtube.com/v",
                 "talk.mp4",
                 Category::Video
             ),
             Some(found(2, Rule::Site("youtube.com".into())))
+        );
+        assert_eq!(
+            matched(
+                &queues,
+                "https://video.example/v",
+                "talk.mp4",
+                Category::Video
+            ),
+            Some(found(4, Rule::FileName("talk.*".into())))
         );
     }
 
@@ -350,15 +361,17 @@ mod tests {
     fn the_most_specific_site_wins_whatever_the_order() {
         let broad = auto(|c| c.sites = strings(&["example.com"]));
         let narrow = auto(|c| c.sites = strings(&["cdn.example.com"]));
-        assert_eq!(
-            matched(
-                &[(2, &broad), (3, &narrow)],
-                "https://cdn.example.com/a",
-                "a.bin",
-                Category::Other
-            ),
-            Some(found(3, Rule::Site("cdn.example.com".into())))
-        );
+        for queues in [[(7, &broad), (2, &narrow)], [(2, &narrow), (7, &broad)]] {
+            assert_eq!(
+                matched(
+                    &queues,
+                    "https://cdn.example.com/a",
+                    "a.bin",
+                    Category::Other
+                ),
+                Some(found(2, Rule::Site("cdn.example.com".into())))
+            );
+        }
     }
 
     #[test]
@@ -425,17 +438,24 @@ mod tests {
 
     #[test]
     fn the_longest_file_type_wins() {
-        let types = auto(|c| c.file_types = strings(&["gz", "tar.gz"]));
-        assert_eq!(
-            matched(
-                &[(2, &types)],
-                "https://a.example/",
-                "src.TAR.GZ",
-                Category::Archive
-            ),
-            Some(found(2, Rule::FileType("tar.gz".into())))
-        );
-        assert!(matched(&[(2, &types)], "https://a.example/", "gz", Category::Other).is_none());
+        for suffixes in [["gz", "tar.gz"], ["tar.gz", "gz"]] {
+            let types = auto(|c| c.file_types = strings(&suffixes));
+            let at = |name| {
+                matched(
+                    &[(2, &types)],
+                    "https://a.example/",
+                    name,
+                    Category::Archive,
+                )
+            };
+            assert_eq!(
+                at("src.TAR.GZ"),
+                Some(found(2, Rule::FileType("tar.gz".into())))
+            );
+            for no_stem in ["gz", ".gz"] {
+                assert_eq!(at(no_stem), None);
+            }
+        }
     }
 
     #[test]
@@ -509,10 +529,19 @@ mod tests {
 
     #[test]
     fn an_expression_too_large_to_build_is_refused() {
-        let huge = checked(auto(|c| {
-            c.file_name_syntax = NameSyntax::Regex;
-            c.file_names = strings(&["(a{1000}){1000}"]);
-        }));
-        assert!(huge.is_err());
+        let huge = "(a{1000}){1000}";
+        assert!(matches!(
+            name_matcher(huge, NameSyntax::Regex),
+            Err(regex::Error::CompiledTooBig(_))
+        ));
+        let rules = |expression| {
+            auto(|c| {
+                c.file_name_syntax = NameSyntax::Regex;
+                c.file_names = strings(&[expression]);
+            })
+        };
+        let message = checked(rules(huge)).unwrap_err();
+        assert!(message.contains("regular expression"), "{message}");
+        assert!(checked(rules("(a{2}){2}")).is_ok());
     }
 }

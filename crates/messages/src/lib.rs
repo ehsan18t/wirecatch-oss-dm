@@ -746,14 +746,32 @@ mod tests {
             .open(&target)
             .unwrap();
         let source = std::fs::rename(&part, &target).unwrap_err();
-        drop(held);
+        let sharing = match source.raw_os_error() {
+            Some(32 | 33) => true,
+            Some(5) => false,
+            other => panic!("expected a held destination or denied replacement, got {other:?}"),
+        };
         let error = EngineError::Io {
             action: wirecatch_engine::IoAction::Finish,
-            path: target,
+            path: target.clone(),
             source,
         };
         let told = describe(&error, &dir, Worked::Before);
-        assert_ne!(told.fix, Some(FixAction::ChooseFolder), "{}", told.message);
+        assert_eq!(told.fix, Some(FixAction::Retry), "{}", told.message);
+        assert!(
+            told.message.contains(&*target.to_string_lossy()),
+            "{}",
+            told.message
+        );
+        let explanation = if sharing {
+            "another program has it open"
+        } else {
+            "Another program may have it open"
+        };
+        assert!(told.message.contains(explanation), "{}", told.message);
+        drop(held);
+        std::fs::rename(&part, &target).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
     }
 
     #[test]
@@ -811,6 +829,7 @@ mod tests {
                 .contains("\"550 No such file or directory\"")
         );
         let denied = ftp_reply(550, "Permission denied");
+        assert_eq!(denied.fix, Some(FixAction::RefreshLink));
         assert!(denied.message.contains("does not allow reading"));
         let busy = ftp_reply(421, "Too many connections");
         assert_eq!(busy.fix, Some(FixAction::Retry));
@@ -971,13 +990,26 @@ mod tests {
 
     #[test]
     fn full_disk_asks_for_space() {
-        let kind = io(io::ErrorKind::StorageFull.into());
-        assert_eq!(
-            action(&kind, Worked::Before),
-            Some(FixAction::FreeDiskSpace)
-        );
-        let raw = io(io::Error::from_raw_os_error(DISK_FULL_CODES[0]));
-        assert_eq!(action(&raw, Worked::Before), Some(FixAction::FreeDiskSpace));
+        for kind in [io::ErrorKind::StorageFull, io::ErrorKind::QuotaExceeded] {
+            assert_eq!(
+                action(&io(kind.into()), Worked::Before),
+                Some(FixAction::FreeDiskSpace)
+            );
+        }
+        #[cfg(windows)]
+        let raw_codes = [39, 112];
+        #[cfg(unix)]
+        let raw_codes = [28, 122];
+        #[cfg(not(any(windows, unix)))]
+        let raw_codes = [];
+        for code in raw_codes {
+            let error = io(io::Error::from_raw_os_error(code));
+            assert_eq!(
+                action(&error, Worked::Before),
+                Some(FixAction::FreeDiskSpace),
+                "{code}"
+            );
+        }
     }
 
     #[test]
@@ -1073,13 +1105,20 @@ mod tests {
             "{}",
             insecure.message
         );
-        assert_eq!(
-            action(
-                &EngineError::TooManyRedirects { url: "u".into() },
-                Worked::Never
+        for (error, reason) in [
+            (
+                EngineError::TooManyRedirects { url: "u".into() },
+                "never reaches the file",
             ),
-            Some(FixAction::RefreshLink)
-        );
+            (
+                EngineError::RedirectWithoutLocation { url: "u".into() },
+                "broken redirect",
+            ),
+        ] {
+            let told = describe(&error, Path::new("/d"), Worked::Never);
+            assert_eq!(told.fix, Some(FixAction::RefreshLink));
+            assert!(told.message.contains(reason), "{}", told.message);
+        }
         // The app refused what the server sent (another file than the browser
         // saw, or a sign-in page): a fresh link from the page is the way out.
         let rejected = describe(
