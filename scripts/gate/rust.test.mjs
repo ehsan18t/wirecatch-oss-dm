@@ -42,7 +42,7 @@ test('the workflows install the cargo tools only from the gate tool specs', () =
   }
 });
 
-test('the tests run in one cargo invocation that includes the desktop crate', () => {
+test('the workspace test arguments include the desktop crate', () => {
   const args = testArguments({ desktop: true, failFast: true });
   assert.deepEqual(args, ['test', '--workspace', '--locked', ...TEST_FEATURES]);
 });

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { test } from 'node:test';
 import { GateError } from './process.mjs';
-import { runWithTestLimit } from './test-limit.mjs';
+import { runWithTestLimit, TestCommandFailed } from './test-limit.mjs';
 
 const SHORT_MS = 1;
 const FOREVER = 'setInterval(() => {}, 1000);';
@@ -62,6 +62,61 @@ test('a test that runs out its limit fails the run by name', async () => {
     assert.match(error.message, /a::hangs/);
     return true;
   });
+});
+
+test(
+  'one thread: a split name with no newline or notice still times out',
+  { timeout: PATIENCE_MS },
+  async (t) => {
+    const script = `
+      ${say('running 1 test\r\nchild: test a::ha')}
+      setImmediate(() => { ${say('ngs - should panic ... ')} });
+      ${FOREVER}`;
+    await assert.rejects(fake(script, { singleThread: true, signal: t.signal }), /a::hangs/);
+  },
+);
+
+test(
+  'one thread: a new name replaces the last, but child output cannot finish it',
+  { timeout: PATIENCE_MS },
+  async (t) => {
+    const text = 'running 2 tests\ntest first ... ok\ntest second ... child output\nok\nFAILED\n';
+    await assert.rejects(
+      fake(say(text) + FOREVER, { singleThread: true, signal: t.signal }),
+      (error) => {
+        assert.ok(error instanceof GateError && !(error instanceof TestCommandFailed));
+        assert.match(error.message, /second/);
+        assert.doesNotMatch(error.message, /first/);
+        return true;
+      },
+    );
+  },
+);
+
+test('one thread: forget aborted and completed binaries and ignore a custom harness', async () => {
+  const text =
+    'running 1 test\ntest aborted ... \nrunning 1 test\ntest done ... ok\n' +
+    'test result: ok. 1 passed\ntest outside ... ';
+  await fake(say(text) + OUTLASTS_LIMIT, { singleThread: true });
+});
+
+test('one thread: a normal cargo failure is still deferrable', async () => {
+  await assert.rejects(fake('process.exit(101);', { singleThread: true }), TestCommandFailed);
+});
+
+test('a fatal peer stops the command and preserves the original reason', async () => {
+  const controller = new AbortController();
+  const reason = new GateError('another lane hung');
+  const run = fake(`console.log(process.pid);${FOREVER}`, {
+    signal: controller.signal,
+    singleThread: true,
+    output: { write: () => controller.abort(reason) },
+  });
+  await assert.rejects(run, (error) => error === reason);
+  await assert.rejects(
+    fake('process.exit(0);', { signal: controller.signal }),
+    (error) => error === reason,
+  );
 });
 
 test('a test with a result in time passes', async () => {
