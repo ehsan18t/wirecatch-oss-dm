@@ -2094,8 +2094,16 @@ mod tests {
         store.save_downloads(vec![download(1)]);
         store.flush();
 
-        store.save_last_ids(LastIds::default());
+        let counters = LastIds {
+            download: 17,
+            queue: 5,
+            proxy_server: 0,
+        };
+        store.save_last_ids(counters);
         store.flush();
+        let bytes = stored_bytes(&other, LAST_IDS_KEY).unwrap().unwrap();
+        assert_eq!(serde_json::from_slice::<LastIds>(&bytes).unwrap(), counters);
+
         store.save_downloads(vec![download(2)]);
         store.flush();
 
@@ -2119,12 +2127,21 @@ mod tests {
             .unwrap();
         store.save_downloads(vec![download(2)]);
         store.flush();
-        assert!(!recovered(&told));
+        let mut expected = told.lock().unwrap().clone();
+        assert!(
+            matches!(
+                expected.as_slice(),
+                [SaveNews::Failed(reason)] if reason.contains("injected failure")
+            ),
+            "{expected:?}"
+        );
 
         store.save_downloads(vec![download(1)]);
         store.flush();
 
-        assert!(recovered(&told));
+        expected.push(SaveNews::Recovered);
+        assert_eq!(*told.lock().unwrap(), expected);
+        assert_eq!(stored_ids(&other), vec![1, 3]);
     }
 
     #[test]
@@ -2155,12 +2172,21 @@ mod tests {
         other.execute_batch("BEGIN EXCLUSIVE").unwrap();
         store.save_downloads(vec![download(1)]);
         store.flush();
+        assert!(matches!(
+            told.lock().unwrap().as_slice(),
+            [SaveNews::Failed(_)]
+        ));
 
         store.retry_kept();
         store.flush();
 
-        assert_eq!(failures(&told).len(), 2, "{told:?}");
-        assert!(!recovered(&told));
+        assert!(
+            matches!(
+                told.lock().unwrap().as_slice(),
+                [SaveNews::Failed(_), SaveNews::Failed(_)]
+            ),
+            "{told:?}"
+        );
         other.execute_batch("COMMIT").unwrap();
     }
 
@@ -2366,34 +2392,31 @@ mod tests {
     #[tokio::test]
     async fn writes_that_fail_while_the_database_is_busy_are_kept_until_they_pass() {
         let dir = tempfile::tempdir().unwrap();
-        let reports = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let sink = reports.clone();
-        let (store, _) = Store::open(
-            dir.path(),
-            Box::new(move |news| {
-                if let SaveNews::Failed(reason) = news {
-                    sink.lock().unwrap().push(reason);
-                }
-            }),
-        )
-        .unwrap();
+        let (told, watcher) = watching();
+        let (store, _) = Store::open(dir.path(), watcher).unwrap();
         store.save_downloads(vec![download(3)]);
         store.flush();
 
         let other = Connection::open(dir.path().join(DATABASE_FILE)).unwrap();
+        assert_eq!(stored_ids(&other), vec![3]);
         other.execute_batch("BEGIN EXCLUSIVE").unwrap();
-        store.save_downloads(vec![download(1), download(2)]);
+        store.save_downloads(vec![download(1), download(2), download(4)]);
         store.flush();
-        // A second batch failing in the same spell is not reported again.
-        store.delete_downloads(vec![DownloadId(3)]);
+        let mut expected = told.lock().unwrap().clone();
+        assert!(matches!(expected.as_slice(), [SaveNews::Failed(_)]));
+        // A second batch failing in the same spell is not reported again. It must
+        // delete both the previously saved row and one from the first kept batch.
+        store.delete_downloads(vec![DownloadId(3), DownloadId(4)]);
         store.flush();
-        assert_eq!(reports.lock().unwrap().len(), 1, "{reports:?}");
+        assert_eq!(*told.lock().unwrap(), expected);
 
         // Once the database is free, the kept writes land, in their order.
         other.execute_batch("COMMIT").unwrap();
         store.save_last_ids(LastIds::default());
         store.flush();
         assert_eq!(stored_ids(&other), vec![1, 2]);
+        expected.push(SaveNews::Recovered);
+        assert_eq!(*told.lock().unwrap(), expected);
     }
 
     #[tokio::test]

@@ -1507,13 +1507,30 @@ async fn a_repair_replaces_only_the_damaged_part() -> TestResult {
 /// A damaged yt-dlp is repaired too, whatever version it has.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_repair_replaces_a_damaged_ytdlp() -> TestResult {
-    let (_server, h, _) = updatable("ry").await?;
+    let (server, h, latest) = updatable("ry").await?;
+    let pinned = installed_ytdlp(&h)?;
+    let version = "2026.09.30";
+    serve_releases(&server, &[(version, &latest, OLD)])?;
+    let updated = check(&h).await?;
+    assert!(updated.installed_version.unwrap().contains(version));
+    assert_ne!(latest, pinned);
+    assert_eq!(installed_ytdlp(&h)?, latest);
+
+    // With no eligible update left to fetch, a missing newer executable is
+    // repaired from the pinned release. A working newer file is kept (above).
+    server.put("api/releases", "[]");
+    let others = ["ry/ffmpeg.zip", "ry/deno.tar.xz"];
+    let before = others.map(|path| server.requests(path));
+    let pinned_before = server.requests("ry/yt-dlp");
     let ytdlp = addon_dir(&h).join("yt-dlp").join(exe("yt-dlp"));
     std::fs::remove_file(&ytdlp)?;
     let mut ui = h.manager.subscribe();
     h.manager.install_addon(AddonId::Media).await?;
-    wait_addon(&mut ui, "repaired", |a| a.state == AddonState::Installed).await;
-    assert!(ytdlp.is_file());
+    let repaired = wait_addon(&mut ui, "repaired", |a| a.state == AddonState::Installed).await;
+    assert!(repaired.installed_version.unwrap().contains("2026.08.19"));
+    assert_eq!(installed_ytdlp(&h)?, pinned);
+    assert!(server.requests("ry/yt-dlp") > pinned_before);
+    assert_eq!(others.map(|path| server.requests(path)), before);
     Ok(())
 }
 

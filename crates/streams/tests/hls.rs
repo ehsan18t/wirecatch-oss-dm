@@ -56,13 +56,13 @@ async fn segments_done(
 
 /// Waits for progress from a transfer whose response the test controls.
 async fn wait_for_progress(message: &str, ready: impl Fn() -> bool) {
-    tokio::time::timeout(PATIENCE, async {
+    let reached = tokio::time::timeout(PATIENCE, async {
         while !ready() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
-    .await
-    .expect(message);
+    .await;
+    assert!(reached.is_ok(), "{message}");
 }
 
 /// Serves a media playlist of `count` segments under `prefix`, returning
@@ -258,23 +258,20 @@ async fn aes_128_segments_are_decrypted_with_explicit_and_sequence_ivs() {
     dir.remove().unwrap();
 }
 
-#[tokio::test]
-async fn encrypted_streams_and_files_share_the_servers_request_limit() -> TestResult {
-    use wirecatch_engine::{DownloadRequest, HostProgress};
-
-    const HELD_BYTES: u64 = 128;
-    let server = FileServer::start().await;
+/// Serves the encrypted segment after establishing a request limit with a real 503.
+async fn busy_server_with_encrypted_stream(
+    server: &FileServer,
+    dir: &PrivateDir,
+    held_bytes: u64,
+) -> (Arc<wirecatch_engine::HostPace>, Vec<u8>) {
     let pace = Arc::new(wirecatch_engine::HostPace::default());
-    let dir = private_dir("hls-shared-pace")?;
     server.put("busy.bin", "busy");
     server.fail("busy.bin", 1, 503);
-    let mut refused = DownloadRequest::new(server.url("busy.bin"), dir.join("."));
+    let mut refused = wirecatch_engine::DownloadRequest::new(server.url("busy.bin"), dir.join("."));
     refused.options.host_pace = Some(pace.clone());
     refused.options.max_retries = 0;
-    let transfer =
-        |request| wirecatch_engine::download(request, Arc::default(), CancellationToken::new());
     assert!(matches!(
-        transfer(refused).await,
+        wirecatch_engine::download(refused, Arc::default(), CancellationToken::new()).await,
         Err(wirecatch_engine::Error::HttpStatus { status: 503, .. })
     ));
 
@@ -282,10 +279,24 @@ async fn encrypted_streams_and_files_share_the_servers_request_limit() -> TestRe
     let plain = ts_segment(50, 1000);
     server.put("key", key.to_vec());
     server.put("encrypted.ts", encrypt(&plain, &key, &[0; 16]));
-    server.hold_after("encrypted.ts", HELD_BYTES);
+    server.hold_after("encrypted.ts", held_bytes);
     server.put_typed("stream.m3u8",
         "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF:2,\nencrypted.ts\n#EXT-X-ENDLIST\n",
         MPEGURL);
+    (pace, plain)
+}
+
+#[tokio::test]
+async fn encrypted_streams_and_files_share_the_servers_request_limit() -> TestResult {
+    use wirecatch_engine::{DownloadRequest, HostProgress};
+
+    const HELD_BYTES: u64 = 128;
+    let server = FileServer::start().await;
+    let dir = private_dir("hls-shared-pace")?;
+    let (pace, plain) = busy_server_with_encrypted_stream(&server, &dir, HELD_BYTES).await;
+    let transfer =
+        |request| wirecatch_engine::download(request, Arc::default(), CancellationToken::new());
+
     server.put("file.bin", "ordinary file");
     server.put("independent.bin", "independent file");
     server.put("expired.bin", "expired");

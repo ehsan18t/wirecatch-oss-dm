@@ -29,6 +29,21 @@ fn init(seed: u64) -> Vec<u8> {
     data
 }
 
+fn assert_representation_requests(server: &FileServer, before: usize, rep: &str) {
+    let seen = server.seen();
+    let mut media: Vec<_> = seen[before..]
+        .iter()
+        .map(|request| request.path.as_str())
+        .filter(|path| *path != "/dash/manifest.mpd")
+        .collect();
+    media.sort_unstable();
+    assert_eq!(
+        media,
+        ["init.mp4", "seg-001.m4s", "seg-002.m4s", "seg-003.m4s"]
+            .map(|name| format!("/dash/{rep}/{name}"))
+    );
+}
+
 #[tokio::test]
 async fn number_templates_download_the_chosen_representation() {
     let server = FileServer::start().await;
@@ -108,18 +123,7 @@ async fn number_templates_download_the_chosen_representation() {
         req.audio = audio;
         assert_eq!(saved(run(req).await.unwrap()).unwrap(), expected[rep]);
 
-        let seen = server.seen();
-        let mut media: Vec<_> = seen[before..]
-            .iter()
-            .map(|request| request.path.as_str())
-            .filter(|path| *path != "/dash/manifest.mpd")
-            .collect();
-        media.sort_unstable();
-        assert_eq!(
-            media,
-            ["init.mp4", "seg-001.m4s", "seg-002.m4s", "seg-003.m4s"]
-                .map(|name| format!("/dash/{rep}/{name}"))
-        );
+        assert_representation_requests(&server, before, rep);
     }
     dir.remove().unwrap();
 }
