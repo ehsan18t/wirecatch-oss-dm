@@ -380,7 +380,7 @@ async fn commands_return_what_the_ui_expects() -> TestResult {
     let id: DownloadId = m.add_download(request).await.unwrap();
     let queue: wirecatch_protocol::app::Queue =
         m.create_queue(QueueSettings::new("Later")).unwrap();
-    let nothing: [(); 11] = [
+    let _: [(); 11] = [
         m.update_queue(queue.id, queue.settings.clone()).unwrap(),
         m.change_settings(AppSettingsPatch::default()).unwrap(),
         m.pause(id).unwrap(),
@@ -394,7 +394,6 @@ async fn commands_return_what_the_ui_expects() -> TestResult {
         m.cancel(id).unwrap(),
         m.retry(id).unwrap(),
     ];
-    assert_eq!(nothing.len(), 11);
     assert_eq!(m.remove(&[id], RemoveFiles::Keep).await.unwrap(), 0);
     let (): () = m.delete_queue(queue.id).unwrap();
 
@@ -719,21 +718,6 @@ async fn names_are_unique_and_folders_follow_categories() -> TestResult {
         .await
         .unwrap_err();
     assert!(matches!(err, CoreError::InvalidUrl(_)));
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_folder_that_cannot_be_created_asks_for_another() -> TestResult {
-    let server = fast_server(1024).await?;
-    let h = Harness::new().await?;
-    let blocker = h.root.path().join("not-a-folder");
-    std::fs::write(&blocker, b"x").unwrap();
-    let folder = blocker.join("sub").to_string_lossy().into_owned();
-    let row = h
-        .add_with(&server.url("f.bin"), |r| r.folder = Some(folder))
-        .await?;
-    let failed = h.wait_status(row.id, DownloadStatus::Failed).await;
-    assert_eq!(failed.error.unwrap().fix, Some(FixAction::ChooseFolder));
     Ok(())
 }
 

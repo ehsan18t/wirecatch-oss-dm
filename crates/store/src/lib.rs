@@ -2174,10 +2174,33 @@ mod tests {
         store.save_downloads(vec![download(1)]);
         store.flush();
 
+        let initial = told.lock().unwrap().clone();
+        assert!(
+            matches!(
+                initial.as_slice(),
+                [SaveNews::Failed(reason)] if reason.contains("downloads")
+            ),
+            "{initial:?}"
+        );
+
         store.retry_kept();
         store.flush();
 
-        assert!(recovered(&told));
+        let mut expected = initial;
+        expected.push(SaveNews::Recovered);
+        assert_eq!(*told.lock().unwrap(), expected);
+
+        // A new permanent failure must start a new spell, not be suppressed as the old one.
+        store.save_downloads(vec![download(2)]);
+        store.flush();
+        let after = told.lock().unwrap();
+        assert!(
+            matches!(
+                after.strip_prefix(expected.as_slice()),
+                Some([SaveNews::Failed(reason)]) if reason.contains("downloads")
+            ),
+            "{after:?}"
+        );
     }
 
     #[tokio::test]
@@ -2821,34 +2844,60 @@ mod tests {
         assert!(journal.exists());
     }
 
-    // An upgrade that fails part way leaves the list as it was, in place: it is not damage.
+    // A failed migration leaves the logical schema and data intact, not a damaged list.
     #[test]
     fn a_failed_upgrade_leaves_the_list_as_it_was() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(DATABASE_FILE);
-        let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(MIGRATIONS[0]).unwrap();
-        // The second step adds this column, so it fails half way.
-        conn.execute_batch("ALTER TABLE queues ADD COLUMN paused INTEGER")
+        for (conflict, absent) in [
+            ("paused", "running_outside_schedule"),
+            ("running_outside_schedule", "paused"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(DATABASE_FILE);
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            // The second case fails only after the first ALTER TABLE has succeeded.
+            conn.execute_batch(&format!(
+                "ALTER TABLE queues ADD COLUMN {conflict} INTEGER NOT NULL DEFAULT 0;
+                 INSERT INTO queues
+                   (id, position, name, max_concurrent, is_default, {conflict})
+                 VALUES (1, 0, 'Original queue', 3, 1, 7);"
+            ))
             .unwrap();
-        conn.pragma_update(None, "user_version", 1).unwrap();
-        drop(conn);
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            drop(conn);
 
-        assert!(Store::open(dir.path(), ignore_failures()).is_err());
+            let Err(StoreError::Database(rusqlite::Error::SqliteFailure(_, Some(reason)))) =
+                Store::open(dir.path(), ignore_failures())
+            else {
+                panic!("expected the migration to fail on {conflict}");
+            };
+            assert!(
+                reason.contains(&format!("duplicate column name: {conflict}")),
+                "{reason}"
+            );
 
-        let conn = Connection::open(&path).unwrap();
-        let version: u32 = conn
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap();
-        assert_eq!(version, 1);
-        let columns: i64 = conn
-            .query_row(
-                "SELECT count(*) FROM pragma_table_info('queues') WHERE name = 'running_outside_schedule'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(columns, 0, "the failed step changed nothing");
+            let conn = Connection::open(&path).unwrap();
+            let version: u32 = conn
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .unwrap();
+            assert_eq!(version, 1);
+            let columns: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM pragma_table_info('queues') WHERE name = ?1",
+                    [absent],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(columns, 0, "{absent} must not survive the failed migration");
+            let saved: (String, i64) = conn
+                .query_row(
+                    &format!("SELECT name, {conflict} FROM queues WHERE id = 1"),
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(saved, ("Original queue".to_owned(), 7));
+        }
     }
 
     // The copy before an upgrade was required: when it could not be made (no room for a second
@@ -3559,12 +3608,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (_, snapshot) = Store::open(dir.path(), ignore_failures()).unwrap();
         assert!(snapshot.settings.is_none());
+        let conn = Connection::open(dir.path().join(DATABASE_FILE)).unwrap();
+        assert_eq!(stored_bytes(&conn, SETTINGS_KEY).unwrap(), None);
         assert!(sample_settings().extension.ask_before_download);
     }
 
     #[test]
-    fn deleted_rows_are_overwritten() {
+    fn configuring_the_database_enables_secure_delete() {
         let conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "secure_delete", "OFF").unwrap();
+        let off: i64 = conn
+            .pragma_query_value(None, "secure_delete", |r| r.get(0))
+            .unwrap();
+        assert_eq!(off, 0);
         configure(&conn).unwrap();
         let on: i64 = conn
             .pragma_query_value(None, "secure_delete", |r| r.get(0))
@@ -3593,8 +3649,10 @@ mod tests {
         store.save_downloads(vec![download(1), download(2)]);
         store.flush();
         let conn = Connection::open(dir.path().join(DATABASE_FILE)).unwrap();
-        conn.execute("UPDATE downloads SET status = 'exploded' WHERE id = 2", [])
+        let changed = conn
+            .execute("UPDATE downloads SET status = 'exploded' WHERE id = 2", [])
             .unwrap();
+        assert_eq!(changed, 1);
         // One store at a time has the list.
         store.close(PATIENCE).await;
         let (_, snapshot) = Store::open(dir.path(), ignore_failures()).unwrap();
@@ -3789,7 +3847,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn settings_that_are_not_text_are_kept_byte_for_byte() {
+    async fn settings_with_invalid_utf8_are_kept_byte_for_byte() {
         let dir = tempfile::tempdir().unwrap();
         let (store, first) = opened_after(
             dir.path(),
@@ -3798,7 +3856,7 @@ mod tests {
         .await;
         assert_eq!(first.settings, None);
         store.close(PATIENCE).await;
-        assert_eq!(kept_bytes(dir.path(), "kept:app").first(), Some(&0xFF));
+        assert_eq!(kept_bytes(dir.path(), "kept:app"), [0xFF, 0x00]);
     }
 
     #[tokio::test]

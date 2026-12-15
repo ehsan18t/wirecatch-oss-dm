@@ -1116,6 +1116,7 @@ mod tests {
             restored.state.settings,
             wirecatch_settings::default_settings()
         );
+        assert!(restored.state.settings.extension.ask_before_download);
         assert!(
             restored.settings_changed,
             "a first start saves its defaults"
