@@ -142,8 +142,16 @@ jobs:
         if: matrix.part == 'test'
         shell: pwsh
         run: |
-          $release = cargo run --quiet --locked -p wirecatch-core --example media_tool_release -- ytdlp
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($IsWindows) {
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $release = cargo run --locked -p wirecatch-core --example media_tool_release -- ytdlp
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Write-Host "Release helper: $($clock.ElapsedMilliseconds) ms"
+            Write-Host "Pin: $release"
+          } else {
+            $release = cargo run --quiet --locked -p wirecatch-core --example media_tool_release -- ytdlp
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           $url, $sha256, $program = $release -split ' ', 3
           $binary = Join-Path $env:RUNNER_TEMP $program
           Invoke-WebRequest -Uri $url -OutFile $binary

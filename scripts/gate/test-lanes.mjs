@@ -113,6 +113,13 @@ async function tagged(name, args, env, signal) {
 export async function runTestLanes(base, env, packages, failures) {
   const artifacts = await buildWorkspace(base, env);
   const { serial, ...parallel } = testLanes(packages, artifacts);
+  // Report Cargo's own freshness flags for the workspace, not the age of a cache entry.
+  for (const row of artifacts) {
+    if (row.reason !== 'compiler-artifact' || row.profile.test) continue;
+    if (row.target.kind.includes('lib') && row.target.name.startsWith('wirecatch_'))
+      console.log('Workspace library:', row.target.name, 'fresh:', row.fresh);
+    if (row.target.name === 'media_tool_release') console.log('Release helper fresh:', row.fresh);
+  }
   async function run(name, flags, signal) {
     try {
       await tagged(name, [...base, ...flags], env, signal);
