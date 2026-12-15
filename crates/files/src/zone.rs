@@ -225,8 +225,11 @@ mod tests {
         );
         let long = format!("https://example.com/{}", "a".repeat(5000));
         let text = zone_identifier(&long, None);
-        let host = text.lines().find(|l| l.starts_with("HostUrl=")).unwrap();
-        assert_eq!(host.len(), "HostUrl=".len() + MAX_URL_LEN);
+        let host = text
+            .lines()
+            .find_map(|line| line.strip_prefix("HostUrl="))
+            .unwrap();
+        assert_eq!(host, &long[..MAX_URL_LEN]);
     }
 
     #[cfg(windows)]
@@ -268,10 +271,17 @@ mod tests {
         drop(writing);
 
         mark(&file, "https://example.com/setup.exe", None);
-        let writing_again = open_mark_stream(&opened).unwrap();
         assert!(
-            std::fs::read_to_string(&stream).is_err(),
-            "a mark being replaced was readable"
+            std::fs::read_to_string(&stream)
+                .unwrap()
+                .contains("ZoneId=3")
+        );
+        let writing_again = open_mark_stream(&opened).unwrap();
+        let read = std::fs::read_to_string(&stream);
+        assert_eq!(
+            read.as_ref().map_err(std::io::Error::raw_os_error),
+            Err(Some(ERROR_SHARING_VIOLATION)),
+            "read {read:?} from a mark being replaced"
         );
         drop(writing_again);
     }

@@ -239,7 +239,8 @@ mod tests {
         test_trash::REAL.store(true, std::sync::atomic::Ordering::Release);
         let folder = beside_the_home_trash();
         let file = folder.path().join("finished.bin");
-        std::fs::write(&file, b"kept").unwrap();
+        let contents = b"kept";
+        std::fs::write(&file, contents).unwrap();
         let taken_name = folder.path().join("taken-by-a-folder");
         std::fs::create_dir(&taken_name).unwrap();
 
@@ -254,16 +255,22 @@ mod tests {
         assert!(!file.exists());
         assert!(taken_name.is_dir(), "a folder went to the trash");
         let folder_name = folder.path().file_name().unwrap();
+        let original_parent = folder.path().canonicalize().unwrap();
         let ours: Vec<_> = trash::os_limited::list()
             .unwrap()
             .into_iter()
             .filter(|item| {
                 item.name == OsStr::new("finished.bin")
                     && item.original_parent.ends_with(folder_name)
+                    && item
+                        .original_parent
+                        .canonicalize()
+                        .is_ok_and(|parent| parent == original_parent)
             })
             .collect();
         assert_eq!(ours.len(), 1, "the file is not in the trash");
-        trash::os_limited::purge_all(ours).unwrap();
+        trash::os_limited::restore_all(ours).unwrap();
+        assert_eq!(std::fs::read(file).unwrap(), contents);
     }
 
     /// A folder the trash takes from: on Linux on the home trash's drive, since
@@ -293,8 +300,8 @@ mod tests {
         let other = [std::env::temp_dir(), PathBuf::from("/dev/shm")]
             .into_iter()
             .filter_map(|folder| std::fs::canonicalize(folder).ok())
-            .find(|folder| mount_of(folder, &mounts).map(Path::to_path_buf) != trash_mount)
-            .and_then(|folder| tempfile::tempdir_in(folder).ok());
+            .filter(|folder| mount_of(folder, &mounts).map(Path::to_path_buf) != trash_mount)
+            .find_map(|folder| tempfile::tempdir_in(folder).ok());
         let Some(folder) = other else {
             eprintln!("skipped: no writable folder on another mount than the home trash");
             return;
@@ -304,5 +311,6 @@ mod tests {
 
         assert_eq!(to_trash(std::slice::from_ref(&file)), 1);
         assert!(file.exists(), "a file on another drive left its folder");
+        assert_eq!(std::fs::read(file).unwrap(), b"kept");
     }
 }

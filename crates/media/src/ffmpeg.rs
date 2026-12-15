@@ -147,6 +147,16 @@ pub(crate) mod test_support {
 
     pub(crate) use wirecatch_test_support::real_ffmpeg;
 
+    /// What ffmpeg says about `path` (its streams, chapters and tags).
+    pub(crate) fn describe(ffmpeg: &Path, path: &Path) -> String {
+        let out = std::process::Command::new(ffmpeg)
+            .args(["-hide_banner", "-i"])
+            .arg(path)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    }
+
     /// Makes `path` with `ffmpeg` and `args`, failing the test if it cannot.
     pub(crate) fn make(ffmpeg: &Path, args: &[&str], path: &Path) {
         let status = std::process::Command::new(ffmpeg)

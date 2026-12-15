@@ -54,6 +54,17 @@ async fn segments_done(
     }
 }
 
+/// Waits for progress from a transfer whose response the test controls.
+async fn wait_for_progress(message: &str, ready: impl Fn() -> bool) {
+    tokio::time::timeout(PATIENCE, async {
+        while !ready() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect(message);
+}
+
 /// Serves a media playlist of `count` segments under `prefix`, returning
 /// the segments' bytes.
 fn media_playlist(
@@ -249,8 +260,9 @@ async fn aes_128_segments_are_decrypted_with_explicit_and_sequence_ivs() {
 
 #[tokio::test]
 async fn encrypted_streams_and_files_share_the_servers_request_limit() -> TestResult {
-    use wirecatch_engine::DownloadRequest;
+    use wirecatch_engine::{DownloadRequest, HostProgress};
 
+    const HELD_BYTES: u64 = 128;
     let server = FileServer::start().await;
     let pace = Arc::new(wirecatch_engine::HostPace::default());
     let dir = private_dir("hls-shared-pace")?;
@@ -270,24 +282,69 @@ async fn encrypted_streams_and_files_share_the_servers_request_limit() -> TestRe
     let plain = ts_segment(50, 1000);
     server.put("key", key.to_vec());
     server.put("encrypted.ts", encrypt(&plain, &key, &[0; 16]));
+    server.hold_after("encrypted.ts", HELD_BYTES);
     server.put_typed("stream.m3u8",
         "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF:2,\nencrypted.ts\n#EXT-X-ENDLIST\n",
         MPEGURL);
     server.put("file.bin", "ordinary file");
+    server.put("independent.bin", "independent file");
     server.put("expired.bin", "expired");
     server.fail("expired.bin", 1, 410);
     let mut stream = request(server.url("stream.m3u8"), dir.join("stream.ts"));
     stream.options.host_pace = Some(pace.clone());
+    stream.options.stall_timeout = PATIENCE * 2;
+    let progress = Arc::new(StreamProgress::default());
+    let reading = async {
+        let outcome = download(stream, progress.clone(), CancellationToken::new()).await?;
+        Ok(completed(outcome).0)
+    };
+
     let mut file = DownloadRequest::new(server.url("file.bin"), dir.join("."));
+    let file_progress = Arc::new(HostProgress::default());
     file.options.host_pace = Some(pace.clone());
+    file.options.host_progress = Some(file_progress.clone());
     let mut expired = DownloadRequest::new(server.url("expired.bin"), dir.join("."));
     expired.options.host_pace = Some(pace);
-    let (stream, file, expired) = tokio::time::timeout(
+
+    let competing = async {
+        wait_for_progress("the held encrypted segment never started", || {
+            progress.bytes() >= HELD_BYTES
+        })
+        .await;
+        assert_eq!(progress.bytes(), HELD_BYTES);
+        assert_eq!(progress.segments_done(), 0);
+
+        // The same server can serve another transfer while the encrypted body is held.
+        let mut independent = DownloadRequest::new(server.url("independent.bin"), dir.join("."));
+        independent.options.host_pace = Some(Arc::default());
+        let wirecatch_engine::Outcome::Completed { path, .. } = transfer(independent).await? else {
+            return Err("the independent file did not finish".into());
+        };
+        assert_eq!(std::fs::read(path)?, b"independent file");
+
+        let release = async {
+            wait_for_progress(
+                "the file never reported waiting for server capacity",
+                || {
+                    assert_eq!(server.requests("file.bin"), 0, "requested before admission");
+                    file_progress
+                        .waiting()
+                        .is_some_and(|wait| wait.remaining.is_zero() && wait.retry.is_none())
+                },
+            )
+            .await;
+            assert_eq!(file_progress.connections(), Some(0));
+            server.release("encrypted.ts");
+        };
+        let (file, expired, ()) = tokio::join!(transfer(file), transfer(expired), release);
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>((file, expired))
+    };
+
+    let (stream, (file, expired)) = tokio::time::timeout(
         PATIENCE,
-        Box::pin(async { tokio::join!(run(stream), transfer(file), transfer(expired)) }),
+        Box::pin(async { tokio::try_join!(reading, competing) }),
     )
-    .await?;
-    let (stream, _) = completed(stream?);
+    .await??;
     assert_eq!(std::fs::read(stream)?, plain);
     let wirecatch_engine::Outcome::Completed { path, .. } = file? else {
         return Err("the file did not finish".into());
@@ -299,7 +356,7 @@ async fn encrypted_streams_and_files_share_the_servers_request_limit() -> TestRe
     ));
     assert_eq!(server.requests("expired.bin"), 1);
     assert_eq!(server.requests("key"), 1);
-    assert_eq!(server.max_active(), 1);
+    dir.remove()?;
     Ok(())
 }
 
@@ -672,7 +729,15 @@ async fn a_cut_segment_that_cannot_continue_is_fetched_whole() {
             .unwrap(),
     );
     assert_eq!(std::fs::read(path).unwrap(), segments.concat());
-    assert_eq!(asked_since(&server, before).last(), Some(&None));
+    assert_eq!(
+        asked_since(&server, before),
+        [Some((CUT_AT as u64, None)), None]
+    );
+    let statuses: Vec<_> = server.seen_at("c/seg1.ts")[before..]
+        .iter()
+        .map(|request| request.status)
+        .collect();
+    assert_eq!(statuses, [416, 200]);
     assert_eq!(progress.bytes(), segments.concat().len() as u64);
     dir.remove().unwrap();
 }
@@ -682,8 +747,8 @@ async fn a_cut_segment_that_cannot_continue_is_fetched_whole() {
 async fn resuming_with_a_refreshed_link_keeps_the_segments() {
     let server = FileServer::start().await;
     let segments = media_playlist(&server, "t", 30, 5).unwrap();
-    for i in 0..30 {
-        server.delay(&format!("t/seg{i}.ts"), Duration::from_millis(40));
+    for i in 10..30 {
+        server.hold_after(&format!("t/seg{i}.ts"), 0);
     }
     let signed = |token: &str| {
         let mut text = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n");
@@ -698,17 +763,27 @@ async fn resuming_with_a_refreshed_link_keeps_the_segments() {
     let output = dir.join("v.mp4");
     let mut req = request(server.url("t/index.m3u8"), &output);
     req.options.connections = 2;
+    req.options.stall_timeout = PATIENCE * 2;
 
     let progress = Arc::new(StreamProgress::default());
     let cancel = CancellationToken::new();
     let task = tokio::spawn(download(req.clone(), progress.clone(), cancel.clone()));
     segments_done(&progress, &task, 10).await;
+    // Let both workers reach the hold before counting the post-resume requests.
+    wait_for_progress("both workers did not reach their held segments", || {
+        server.requests("t/seg10.ts") == 1 && server.requests("t/seg11.ts") == 1
+    })
+    .await;
     cancel.cancel();
     let left = match task.await.unwrap().unwrap() {
         Outcome::Paused { segments_left, .. } => segments_left,
         other => panic!("{other:?}"),
     };
+    assert_eq!(left, 20);
     let before = server.seen().len();
+    for i in 10..30 {
+        server.release(&format!("t/seg{i}.ts"));
+    }
 
     // The person refreshes the link: every segment now carries another token.
     server.put_typed("t/index.m3u8", signed("second"), MPEGURL);
@@ -721,11 +796,20 @@ async fn resuming_with_a_refreshed_link_keeps_the_segments() {
     .unwrap();
     let (path, _) = completed(outcome);
     assert_eq!(std::fs::read(path).unwrap(), segments.concat());
-    let fetched = server.seen()[before..]
+    let seen = server.seen();
+    let mut fetched: Vec<_> = seen[before..]
         .iter()
         .filter(|s| s.has_extension("ts"))
-        .count();
-    assert_eq!(fetched, left, "only the missing segments are fetched again");
+        .map(|s| s.path.as_str())
+        .collect();
+    fetched.sort_unstable();
+    assert_eq!(
+        fetched,
+        (10..30)
+            .map(|i| format!("/t/seg{i}.ts"))
+            .collect::<Vec<_>>(),
+        "only the missing segments are fetched again"
+    );
     dir.remove().unwrap();
 }
 
@@ -1443,13 +1527,15 @@ async fn automatic_audio_stays_in_the_video_when_the_default_has_no_address() {
     );
     server.put_typed("v.m3u8", ONE_SEGMENT, MPEGURL);
     server.put_typed("fr.m3u8", ONE_SEGMENT, MPEGURL);
-    server.put("s.ts", ts_segment(1, 1000));
+    let segment = ts_segment(1, 1000);
+    server.put("s.ts", segment.clone());
     let dir = private_dir("hls-default-in-video").unwrap();
-    let outcome = run(request(server.url("m.m3u8"), dir.join("v.ts"))).await;
-    assert!(
-        !matches!(outcome, Err(Error::NeedsFfmpeg)),
-        "French was picked as a separate track"
-    );
+    let outcome = run(request(server.url("m.m3u8"), dir.join("v.ts")))
+        .await
+        .unwrap();
+    let (path, _) = completed(outcome);
+    assert_eq!(std::fs::read(path).unwrap(), segment);
+    assert!(server.requests("v.m3u8") > 0);
     assert_eq!(server.requests("fr.m3u8"), 0);
     dir.remove().unwrap();
 }
@@ -1478,6 +1564,11 @@ async fn audio_with_a_subtitle_codec_is_audio() {
     .await
     .unwrap();
     assert_eq!(info.video.len(), 1, "listed as a video quality");
+    assert_eq!(info.video[0].height, Some(1));
+    assert_eq!(info.video[0].codecs.as_deref(), Some("avc1.640028"));
+    assert_eq!(info.audio.len(), 1, "audio-only variant stays available");
+    assert_eq!(info.audio[0].bandwidth, Some(2));
+    assert_eq!(info.audio[0].codecs.as_deref(), Some("mp4a.40.2,wvtt"));
 }
 
 /// A key's address can carry a signature, and the error reaches what a person reads.

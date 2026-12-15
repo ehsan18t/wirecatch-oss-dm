@@ -524,17 +524,33 @@ mod tests {
 
     #[test]
     fn a_day_heading_tells_the_rows_under_it() {
-        let finished = |id, total, done| DownloadSummary {
+        let finished = |id, completed_at, total, done| DownloadSummary {
             total,
             done,
-            completed_at: download(id).added_at.into(),
+            completed_at: Some(UnixMillis(completed_at)),
             ..row(id, 1, DownloadStatus::Completed)
         };
-        let downloads = [finished(1, Some(100), 100), finished(2, None, 50)];
+        let downloads = [
+            finished(1, 0, Some(100), 100),
+            finished(2, 10, None, 50),
+            finished(3, 86_400_000, Some(70), 70),
+        ];
         let shown = laid(asked(View::All, "", &[]), &downloads);
-        assert!(matches!(shown.lines[0], Line::Day(_)));
-        let day = shown.day(0).expect("the first line is a day");
-        assert_eq!(day.bytes, 150);
-        assert_eq!(day.ids.len(), 2);
+        assert!(
+            shown.lines
+                == [
+                    Line::Day(jiff::civil::date(1970, 1, 2)),
+                    Line::Row(2, None, true),
+                    Line::Day(jiff::civil::date(1970, 1, 1)),
+                    Line::Row(1, None, true),
+                    Line::Row(0, None, true),
+                ]
+        );
+        let newer = shown.day(0).expect("the first line is the later day");
+        assert_eq!(*newer.ids, [DownloadId(3)]);
+        assert_eq!(newer.bytes, 70);
+        let earlier = shown.day(2).expect("the third line is the earlier day");
+        assert_eq!(*earlier.ids, [DownloadId(2), DownloadId(1)]);
+        assert_eq!(earlier.bytes, 150);
     }
 }

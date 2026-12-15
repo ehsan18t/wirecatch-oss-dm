@@ -366,11 +366,16 @@ mod tests {
             row(3, 2, Completed, 0),
         ]);
         assert_in_step(&rows);
+        assert_eq!(rows.tally().size, 200);
+        assert_eq!(rows.tally().done, 20);
+        assert_eq!(rows.tally().running, BTreeSet::from([DownloadId(1)]));
         rows.put(row(1, 1, Downloading, 900));
         assert_in_step(&rows);
         assert_eq!(rows.tally().speed, 900);
         rows.put(row(1, 2, Processing, 0));
         assert_in_step(&rows);
+        assert_eq!(rows.tally_of(QueueId(1)).size, 100);
+        assert_eq!(rows.tally_of(QueueId(2)).size, 100);
         rows.put(row(1, 2, Downloading, 900));
         assert_in_step(&rows);
         rows.put(row(2, 2, Processing, 0));
@@ -470,14 +475,15 @@ mod tests {
     #[test]
     fn the_managers_order_moves_rows_and_keeps_unnamed_ones_last() {
         let mut rows = rows(vec![
-            row(1, 1, DownloadStatus::Queued, 0),
-            row(2, 1, DownloadStatus::Queued, 0),
             row(3, 2, DownloadStatus::Queued, 0),
+            row(1, 1, DownloadStatus::Queued, 0),
+            row(4, 2, DownloadStatus::Queued, 0),
+            row(2, 1, DownloadStatus::Queued, 0),
         ]);
         let before = rows.revision();
         rows.take_order(&[DownloadId(2), DownloadId(1)]);
         let order: Vec<i64> = rows.iter().map(|row| row.id.0).collect();
-        assert_eq!(order, [2, 1, 3]);
+        assert_eq!(order, [2, 1, 3, 4]);
         assert_ne!(rows.revision(), before);
         assert_in_step(&rows);
     }

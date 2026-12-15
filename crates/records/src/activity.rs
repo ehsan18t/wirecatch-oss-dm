@@ -78,11 +78,17 @@ mod tests {
     #[test]
     fn only_the_latest_events_are_kept() {
         let mut activity = Activity::default();
-        for at in 0..=i64::try_from(EVENTS_KEPT).unwrap() {
+        let kept = i64::try_from(EVENTS_KEPT).unwrap();
+        for at in 0..=kept {
             activity.record(UnixMillis(at), Event::Paused);
         }
-        assert_eq!(activity.events().len(), EVENTS_KEPT);
-        assert_eq!(activity.events()[0].at, UnixMillis(1));
+        let latest: Vec<_> = (1..=kept)
+            .map(|at| Happened {
+                at: UnixMillis(at),
+                event: Event::Paused,
+            })
+            .collect();
+        assert_eq!(activity.events(), latest);
     }
 
     #[test]

@@ -767,9 +767,13 @@ mod tests {
             {"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a","abr":128,"url":"u"}
         ]}"#,
         );
-        let (option, _) = &offers[0];
+        let (option, plan) = &offers[0];
         assert_eq!(option.quality, "1080p, 60 fps");
         assert_eq!(option.id, "303+140");
+        let MediaJob::Page { video, audio, .. } = &plan.job else {
+            panic!("not a page download: {:?}", plan.job);
+        };
+        assert_eq!(ids(video.as_ref(), audio.as_ref()), "303+140");
     }
 
     /// A format with its own audio at 60 fps is not taken over the separate pair, so the row does not claim it.
@@ -811,13 +815,36 @@ mod tests {
             {"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a","abr":128,"url":"u"}
         ]}"#,
         );
-        let (option, _) = &offers[0];
+        let (option, plan) = &offers[0];
         let mp4 = option
             .outputs
             .iter()
             .find(|o| o.format == OutputFormat::Mp4)
             .unwrap();
-        assert_ne!(mp4.video, StreamAction::Copy);
+        assert_eq!(mp4.video, StreamAction::Encode);
+        let resolved = plan
+            .resolve(
+                &choice_for(&offers),
+                &selection(&option.id, OutputFormat::Mp4),
+            )
+            .unwrap();
+        let MediaJob::Page {
+            video,
+            audio,
+            output: Some(output),
+            ..
+        } = &resolved.job
+        else {
+            panic!("no conversion: {:?}", resolved.job);
+        };
+        assert_eq!(ids(video.as_ref(), audio.as_ref()), "303+140");
+        assert!(matches!(
+            output.video,
+            VideoAction::Encode {
+                codec: output::VideoCodec::H264,
+                ..
+            }
+        ));
     }
 
     /// An original track ffmpeg may not read must not leave the video silent while a readable one is there.
@@ -1139,16 +1166,14 @@ mod tests {
         let offers = youtube_like();
         let (uhd, _) = &offers[0];
         assert_eq!(uhd.quality, "2160p");
+        let video_formats = [
+            OutputFormat::Original,
+            OutputFormat::Mp4,
+            OutputFormat::Mkv,
+            OutputFormat::Webm,
+        ];
         let formats: Vec<OutputFormat> = uhd.outputs.iter().map(|f| f.format).collect();
-        assert_eq!(
-            formats,
-            [
-                OutputFormat::Original,
-                OutputFormat::Mp4,
-                OutputFormat::Mkv,
-                OutputFormat::Webm
-            ]
-        );
+        assert_eq!(formats, video_formats);
         let video: Vec<StreamAction> = uhd.outputs.iter().map(|f| f.video).collect();
         assert_eq!(
             video,
@@ -1162,6 +1187,9 @@ mod tests {
         assert_eq!(uhd.outputs[0].ext, "webm");
         // 1080p has H.264: MP4 copies it.
         let (full_hd, _) = &offers[1];
+        assert_eq!(full_hd.quality, "1080p");
+        let formats: Vec<OutputFormat> = full_hd.outputs.iter().map(|f| f.format).collect();
+        assert_eq!(formats, video_formats);
         assert!(
             full_hd
                 .outputs

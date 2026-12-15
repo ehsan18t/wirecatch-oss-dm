@@ -93,22 +93,34 @@ async fn number_templates_download_the_chosen_representation() {
         run(request(server.url("dash/manifest.mpd"), dir.join("x.mp4"))).await,
         Err(Error::NeedsFfmpeg)
     ));
-    let mut req = request(server.url("dash/manifest.mpd"), dir.join("best.mp4"));
-    req.audio = Choice::Skip;
-    assert_eq!(
-        saved(run(req).await.unwrap()).unwrap(),
-        expected["v2"],
-        "the best quality by default"
-    );
+    assert_ne!(expected["v1"], expected["a1"]);
+    for (video, audio, rep) in [
+        (Choice::Auto, Choice::Skip, "v2"),
+        (Choice::Track(info.video[0].id.clone()), Choice::Skip, "v1"),
+        (Choice::Skip, Choice::Auto, "a1"),
+    ] {
+        let before = server.seen().len();
+        let mut req = request(
+            server.url("dash/manifest.mpd"),
+            dir.join(format!("{rep}.mp4")),
+        );
+        req.video = video;
+        req.audio = audio;
+        assert_eq!(saved(run(req).await.unwrap()).unwrap(), expected[rep]);
 
-    let mut req = request(server.url("dash/manifest.mpd"), dir.join("low.mp4"));
-    req.video = Choice::Track(info.video[0].id.clone());
-    req.audio = Choice::Skip;
-    assert_eq!(saved(run(req).await.unwrap()).unwrap(), expected["v1"]);
-
-    let mut req = request(server.url("dash/manifest.mpd"), dir.join("audio.mp4"));
-    req.video = Choice::Skip;
-    assert_eq!(saved(run(req).await.unwrap()).unwrap(), expected["a1"]);
+        let seen = server.seen();
+        let mut media: Vec<_> = seen[before..]
+            .iter()
+            .map(|request| request.path.as_str())
+            .filter(|path| *path != "/dash/manifest.mpd")
+            .collect();
+        media.sort_unstable();
+        assert_eq!(
+            media,
+            ["init.mp4", "seg-001.m4s", "seg-002.m4s", "seg-003.m4s"]
+                .map(|name| format!("/dash/{rep}/{name}"))
+        );
+    }
     dir.remove().unwrap();
 }
 
@@ -195,15 +207,26 @@ async fn segment_base_files_are_split_through_their_index() {
     let mut req = request(server.url("sb/manifest.mpd"), dir.join("v.mp4"));
     req.options.connections = 4;
     assert_eq!(saved(run(req).await.unwrap()).unwrap(), file);
-    // The index read, then the head and three subsegments, each by range.
-    assert_eq!(server.requests("sb/video.mp4"), 5);
-    assert!(
-        server
-            .seen()
-            .iter()
-            .filter(|s| s.path == "/sb/video.mp4")
-            .all(|s| s.header("range").is_some())
-    );
+    // Read the index, then the head (including the index) and three subsegments.
+    let seen = server.seen_at("sb/video.mp4");
+    assert_eq!(seen.len(), 5);
+    let index = format!("bytes={index_start}-{index_end}");
+    assert_eq!(seen[0].header("range"), Some(index.as_str()));
+
+    let mut ranges: Vec<_> = seen[1..]
+        .iter()
+        .map(|piece| piece.header("range").expect("each piece has a range"))
+        .collect();
+    ranges.sort_unstable();
+    let mut expected = vec![format!("bytes=0-{index_end}")];
+    let mut start = index_end + 1;
+    for size in sizes {
+        let next = start + u64::from(size);
+        expected.push(format!("bytes={start}-{}", next - 1));
+        start = next;
+    }
+    expected.sort_unstable();
+    assert_eq!(ranges, expected);
     dir.remove().unwrap();
 }
 
