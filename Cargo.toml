@@ -120,6 +120,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Recovery tests hash both the downloaded bytes and the expected bytes. Optimise only the digest version those checks use.
+[profile.test.package."sha2@0.10.9"]
+opt-level = 2
+
 # Running the GPUI app (`cargo ui`): unoptimised, GPUI takes about 20 ms a frame while a dialog animates, below the display's rate. Its own profile, so the dev builds of checks and tests stay unoptimised and quick to compile.
 [profile.ui]
 inherits = "dev"
